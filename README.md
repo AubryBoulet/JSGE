@@ -178,7 +178,7 @@ All contributions are welcome! Here's how you can help:
 | Version | Planned Features | Status |
 | :--- | :--- | :--- |
 | **0.1** | Core engine (Particles, Basic Lighting, Cameras, Scenes) | ✅ Current |
-| **0.2** | Stabilization & Optimization - Fix bugs based on user feedback. Add multitasking for draw phases on different canvases, then synchronize before final render on camera canvas. | 🚧 Planned |
+| **0.2** | Stabilization & Optimization - Fix bugs based on user feedback. | 🚧 Planned |
 | **0.3** | Advanced collision system, Basic audio support, Spritesheets | ⏳ Planned |
 | **0.4** | Advanced lighting with raycasting shadows, Particle improvements | ⏳ Planned |
 | **1.0** | Stable version with full feature set | ⏳ Future |
