@@ -28,8 +28,14 @@ class Scene {
             Element._removeFromDisplayedElement(elem);
     }
     zOrder(elem,zOrder){
-        this.#elements[this.#elements.findIndex((el)=>el.el === elem)].zOrder = zOrder;
-        this.#elements.sort((a,b)=>a.zOrder-b.zOrder);
+        const index = this.#elements.findIndex((el)=>el.el === elem);
+        if(index !== -1){
+            this.#elements[index].zOrder = zOrder;
+            this.#elements.sort((a,b)=>a.zOrder-b.zOrder);
+            if(zOrder > this.#maxZorder) this.#maxZorder = zOrder;
+        } else {
+            console.warn("unable to change zOrder of element " + elem +", not found.")
+        }
     }
     draw(cam){
         cam._addToDrawScene(this.#elements);

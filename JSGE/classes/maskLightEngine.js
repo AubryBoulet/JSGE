@@ -12,8 +12,9 @@ class maskLightEngine {
     #maskCanvas = document.createElement('canvas');
     #RenderCanvas = document.createElement('canvas');
     _renderCanvasUpToDate = false;
+    #lastScroll = {x:0,y:0};
     constructor(mask) {
-        this.#mask = mask;
+        this.#mask = {...this.#mask, ...mask}; // Keep default values (ex: color) for missing properties
         this.#maskCanvas.width = mask.width;
         this.#maskCanvas.height = mask.height;
         this.#RenderCanvas.width = mask.width;
@@ -40,7 +41,14 @@ class maskLightEngine {
 
     // Private methods
     _drawLightEmitters(cam) {
-        this.#updateRenderCanvas();
+        // The mask stays fixed on screen, emitters are in world coordinates and follow the camera scrolling
+        const scrollX = Math.round(cam.scroll.x), scrollY = Math.round(cam.scroll.y);
+        if(scrollX !== this.#lastScroll.x || scrollY !== this.#lastScroll.y){
+            this.#lastScroll.x = scrollX;
+            this.#lastScroll.y = scrollY;
+            this._renderCanvasUpToDate = false;
+        }
+        this.#updateRenderCanvas(cam);
         const ctx = cam.cameraCtx;
         ctx.drawImage(this.#RenderCanvas, this.#mask.x, this.#mask.y);
     }
@@ -48,23 +56,29 @@ class maskLightEngine {
         const maskCtx = this.#maskCanvas.getContext('2d');
         maskCtx.clearRect(0, 0, this.#maskCanvas.width, this.#maskCanvas.height);
         maskCtx.fillStyle = this.#mask.color;
-        maskCtx.fillRect(this.#mask.x, this.#mask.y, this.#mask.width, this.#mask.height);
+        // The mask canvas is drawn at (mask.x, mask.y), so it is filled from its own origin
+        maskCtx.fillRect(0, 0, this.#maskCanvas.width, this.#maskCanvas.height);
     }
-    #updateRenderCanvas() {
+    #updateRenderCanvas(cam) {
         if(this._renderCanvasUpToDate) return;
+        const offsetX = this.#mask.x + this.#lastScroll.x;
+        const offsetY = this.#mask.y + this.#lastScroll.y;
+        // Only keep emitters visible in the camera (scrolling included)
+        const visibleEmitters = this.#lightEmitters.filter(emitter =>
+            cam._isInViex(emitter.x-emitter.radius, emitter.y-emitter.radius, emitter.radius*2, emitter.radius*2));
         const renderCtx = this.#RenderCanvas.getContext('2d');
         renderCtx.clearRect(0, 0, this.#RenderCanvas.width, this.#RenderCanvas.height);
         renderCtx.drawImage(this.#maskCanvas, 0, 0);
         renderCtx.globalCompositeOperation = 'destination-out';
-        for (const emitter of this.#lightEmitters)  { // Make a 'hole' in the mask
+        for (const emitter of visibleEmitters)  { // Make a 'hole' in the mask
             renderCtx.drawImage(emitter._cachCanvas,0,0,emitter.radius*2,emitter.radius*2,
-                emitter.x-emitter.radius,emitter.y-emitter.radius,emitter.radius*2,emitter.radius*2);
+                emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
         }
         renderCtx.globalCompositeOperation = 'source-over';
-        for (const emitter of this.#lightEmitters){ // Apply the light color filter
+        for (const emitter of visibleEmitters){ // Apply the light color filter
             if(emitter.color){
                 renderCtx.drawImage(emitter._cachCanvas,emitter.radius*2,0,emitter.radius*2,emitter.radius*2,
-                    emitter.x-emitter.radius,emitter.y-emitter.radius,emitter.radius*2,emitter.radius*2);
+                    emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
             }
         }
         renderCtx.globalCompositeOperation = 'source-over';
@@ -72,13 +86,16 @@ class maskLightEngine {
     }
     // Setters
     set mask(value) {
-        this.#mask.x = value.x || this.#mask.x;
-        this.#mask.y = value.y || this.#mask.y;
-        this.#mask.width = value.width || this.#mask.width;
-        this.#mask.height = value.height || this.#mask.height;
-        this.#mask.color = value.color || this.#mask.color;
+        // '??' instead of '||' so that 0 is a valid value
+        this.#mask.x = value.x ?? this.#mask.x;
+        this.#mask.y = value.y ?? this.#mask.y;
+        this.#mask.width = value.width ?? this.#mask.width;
+        this.#mask.height = value.height ?? this.#mask.height;
+        this.#mask.color = value.color ?? this.#mask.color;
         this.#maskCanvas.width = this.#mask.width;
         this.#maskCanvas.height = this.#mask.height;
+        this.#RenderCanvas.width = this.#mask.width;
+        this.#RenderCanvas.height = this.#mask.height;
         this.#updateMaskCanvas();
         this._renderCanvasUpToDate = false;
     }

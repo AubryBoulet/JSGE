@@ -5,6 +5,7 @@ class Camera {
     #cameraCanvas;
     #cameraCtx;
     #position={x:0,y:0};
+    #scroll={x:0,y:0};
     #dimensions;
     #backgroundType;
     #backgroundColor;
@@ -22,6 +23,7 @@ class Camera {
     #scenes = [];
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
+    #parentCamera = null;
     #childCameras = [];
     #lightEngine= false;
     #onMouseMouve
@@ -72,29 +74,32 @@ class Camera {
         if(position.x + dimensions.width > parentCamera.dimensions.width || position.y + dimensions.height > parentCamera.dimensions.height) {
             throw new Error("Child camera dimensions exceed parent camera dimensions");
         }
-        const childCamera = new Camera({canvas: parentCamera.canvas, position: {x: position.x + parentCamera.position.x, y: position.y + parentCamera.position.y}, dimensions, backgroundColor, backgroundImage}, 1000/parentCamera.targetFPS);
+        const childCamera = new Camera({canvas: parentCamera.canvas, position: {x: position.x , y: position.y}, dimensions, backgroundColor, backgroundImage}, 1000/parentCamera.targetFPS);
         childCamera.#childCamera = true;
+        childCamera.#parentCamera = parentCamera;
         parentCamera.#childCameras.push(childCamera);
         return childCamera;
     }
+    deleteCamera(camera){
+        Camera.cameras = Camera.cameras.filter((cam) => cam !== camera);
+    }
     clear() {
-        if(!this.#isNewFrame() && !this.childCamera)
+        if(!this.#isNewFrame() && !this.#childCamera)
             return;
-        let x = 0, y = 0, startX = 0, startY = 0, endX = this.dimensions.width, endY = this.dimensions.height
-        if(!this.#childCamera){ // Child cameras will not clear the canvas, they will only draw on top of the parent camera
-            this.ctx.clearRect(x, y, this.dimensions.width, this.dimensions.height);
-            this.cameraCtx.clearRect(0, 0, this.dimensions.width, this.dimensions.height);
+        if(!this.#childCamera){ // Child cameras will not clear the main canvas, they are drawn on top of the parent camera
+            this.ctx.clearRect(this.position.x, this.position.y, this.dimensions.width, this.dimensions.height);
         }
+        this.cameraCtx.clearRect(0, 0, this.dimensions.width, this.dimensions.height); // Every camera clears its own buffer
         if (this.backgroundType === "color" || this.backgroundType === "image") {
             if(this.backgroundType === "image" && this.backgroundImageVelocity) {
                 this.backgroundImagePosition.x += this.backgroundImageVelocity.x;
                 this.backgroundImagePosition.y += this.backgroundImageVelocity.y;
-                if(this.backgroundImageLoop) {
-                    const updates = this.#calcLoop(startX, startY, x, y, endX, endY);
-                    startX=updates.startX; startY=updates.startY; x=updates.x; y=updates.y; endX=updates.endX;endY=updates.endY;
+                if(this.backgroundImageLoop) { // Keep the position in [-tile, tile] to avoid huge values over time
+                    this.backgroundImagePosition.x %= this.backgroundImageDimension.width;
+                    this.backgroundImagePosition.y %= this.backgroundImageDimension.height;
                 }
             }
-            this.#renderClear(startX,startY,x,y,endX,endY)
+            this.#renderClear();
         }
         if(this.#childCameras.length) { // Clear child cameras
             this.#childCameras.forEach((childCamera)=>{
@@ -111,9 +116,30 @@ class Camera {
             this.position.y = newPosition.y;
         }
     }
+    scrollX(value,mode="relative"){
+        if(typeof value !== 'number')
+            throw new Error("Invalid value, must be a number");
+        if(mode !=="relative" && mode !=="absolute")
+            throw new Error("Invalid mode, must be 'relative' or 'absolute'")
+        if(mode === "absolute"){
+            this.#scroll.x = value;
+        } else {
+            this.#scroll.x += value;
+        }
+    }
+    scrollY(value,mode="relative"){
+        if(typeof value !== 'number')
+            throw new Error("Invalid value, must be a number");
+        if(mode !=="relative" && mode !=="absolute")
+            throw new Error("Invalid mode, must be 'relative' or 'absolute'")
+        if(mode === "absolute"){
+            this.#scroll.y = value;
+        } else {
+            this.#scroll.y += value;
+        }
+    }
     drawCameraBorder(color) {
-        const zeroX = this.position.x;
-        const zeroY = this.position.y
+        const {x: zeroX, y: zeroY} = this.canvasPosition; // Absolute position on the main canvas (child cameras included)
         this.ctx.beginPath();
         this.ctx.moveTo(zeroX,zeroY);
         this.ctx.lineTo(this.dimensions.width+zeroX,zeroY);
@@ -131,6 +157,8 @@ class Camera {
             if(typeof this.#onUpdate === 'function'){
                 this.#onUpdate();
             }
+            // World space drawing (affected by scrolling)
+            this.#applyScroll();
             // Process scenes drawing
             if(this.#scenes.length){
                 this.#scenes.forEach((scene)=>{
@@ -162,6 +190,7 @@ class Camera {
                         }
                 });
             }
+            this.#removeScroll();
             // Process child camera drawing
             if(this.#childCameras.length) { // Flip child cameras
                 this.#childCameras.forEach((childCamera)=>{
@@ -174,9 +203,11 @@ class Camera {
             }
             // Process drawing of element with a zOrder > to the light mask zOrder
             if(drawAfterLight.length){
+                this.#applyScroll();
                 for(const item of drawAfterLight){
                     item._processDraw(this);
                 }
+                this.#removeScroll();
             }
             if(this.#childCameras.length){ // Draw the childCamera to the main camera's canvas
                 this.#childCameras.forEach((childCamera)=>{
@@ -213,10 +244,11 @@ class Camera {
         if (!rect.width || !rect.height) return;
         const x = (e.clientX - rect.left) * (cam.canvas.width / rect.width);
         const y = (e.clientY - rect.top) * (cam.canvas.height / rect.height);
-        const inside = x >= cam.position.x && x <= cam.position.x + cam.dimensions.width &&
-                        y >= cam.position.y && y <= cam.position.y + cam.dimensions.height;
+        const origin = cam.canvasPosition; // Child cameras are positioned relative to their parent
+        const inside = x >= origin.x && x <= origin.x + cam.dimensions.width &&
+                        y >= origin.y && y <= origin.y + cam.dimensions.height;
         if (inside) {
-            cam.#cameraMousePosition = { x: x - cam.position.x, y: y - cam.position.y };
+            cam.#cameraMousePosition = { x: x - origin.x, y: y - origin.y };
             if (cam.#onMouseMouve) cam.#onMouseMouve(cam.cameraMousePosition);
             cam.#isMouseOver = true;
         } else {
@@ -224,7 +256,7 @@ class Camera {
         }
         });
     });
-    document.addEventListener("pointerleave", () => {
+    document.documentElement.addEventListener("pointerleave", () => {
         Camera.cameras.forEach((cam) => {
             cam.#isMouseOver = false;
         })
@@ -236,6 +268,20 @@ class Camera {
     _addToDrawScene(scene){
         this.#scenes.push(scene);
     }
+    #applyScroll(){
+        this.cameraCtx.save();
+        this.cameraCtx.translate(-Math.round(this.#scroll.x), -Math.round(this.#scroll.y));
+    }
+    #removeScroll(){
+        this.cameraCtx.restore();
+    }
+    /**
+     * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included
+     */
+    _isInViex(x,y,width,heigth){
+        return((x+width>this.#scroll.x)&&(x<this.#scroll.x+this.dimensions.width)&&
+        (y+heigth>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
+    }
     #isNewFrame(){
         const time = performance.now()
         if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#targetFPS || this.#updateTime===undefined){
@@ -245,65 +291,28 @@ class Camera {
         }
         return false ;
     }
-    #renderClear(startX,startY,x,y,endX,endY){
-        if(this.backgroundType === "color" || !this.backgroundImageLoop){
-            this.cameraCtx.drawImage(this.cacheCanvas, startX, startY,endX,endY,x,y,endX,endY);
-            return
+    #renderClear(){
+        if(this.backgroundType === "color"){
+            this.cameraCtx.drawImage(this.cacheCanvas, 0, 0);
+            return;
         }
-        const width = this.cacheCanvas.width;
-        const height = this.cacheCanvas.height;
-        let loopX = Math.ceil((this.dimensions.width)/ width);
-        let loopY = Math.ceil(this.dimensions.height / height);
-        if(loopX === 1 && this.backgroundImagePosition.x !== 0) loopX++;
-        if(loopY === 1 && this.backgroundImagePosition.y !== 0) loopY++;
-        const firstStartX = this.backgroundImagePosition.x === 0 ? 0 : this.backgroundImagePosition.x > 0 ? 
-            this.backgroundImageDimension.width - this.backgroundImagePosition.x : Math.abs(this.backgroundImagePosition.x);
-        const firstStartY = this.backgroundImagePosition.y === 0 ? 0 : this.backgroundImagePosition.y > 0 ?
-            this.backgroundImageDimension.height - this.backgroundImagePosition.y : Math.abs(this.backgroundImagePosition.y);
-        const firstEndX = this.backgroundImageDimension.width - firstStartX;
-        const firstEndY = this.backgroundImageDimension.height - firstStartY;
-        if(this.dimensions.width -((loopX-2)*width+(width-firstStartX)) > width ) loopX++;
-        if(this.dimensions.height - ((loopY-2)*height+(height-firstStartY)) > height) loopY++
-        let lastEndX = this.dimensions.width - this.backgroundImageDimension.width*(loopX-1)+firstStartX;
-        let lastEndY = this.dimensions.width - this.backgroundImageDimension.height*(loopY-1)+firstStartY;
-        // Draw the 'mosaic' to fill the camera
-        for (let i = 0; i < loopX; i++){
-            for (let j = 0; j < loopY; j++) {
-                let newEndX = i === 0 ? this.backgroundImageDimension.width - firstStartX : i === loopX-1 ? lastEndX : width;
-                if(newEndX > this.#dimensions.width) newEndX = firstStartX > 0 ? this.#dimensions.width : this.#dimensions.width - firstStartX;
-                let newEndY = j === 0 ? this.backgroundImageDimension.height - firstStartY : j === loopY-1 ? lastEndY : height;
-                if(newEndY > this.#dimensions.height) newEndY = firstStartY > 0 ? this.#dimensions.height : this.#dimensions.height - firstStartY;
-                const newStartX = i === 0 ? firstStartX : 0;
-                const newStartY = j === 0 ? firstStartY : 0;
-                const startDrawX = i === 0 ? 0 : width*(i-1)+firstEndX
-                const startDrawY = j === 0 ? 0 : height*(j-1)+firstEndY
-                this.cameraCtx.drawImage(this.cacheCanvas,newStartX,newStartY,newEndX,newEndY,startDrawX,startDrawY,newEndX,newEndY);
-                // if(j == loopY-1) console.log(startDrawY+newEndY)
+        const {width, height} = this.backgroundImageDimension;
+        if(!width || !height) return; // Avoid an infinite tiling loop with an empty image
+        const pos = this.backgroundImagePosition || {x:0, y:0};
+        if(!this.backgroundImageLoop){ // Single image drawn at its position (fill: camera size, imageSize: image size)
+            this.cameraCtx.drawImage(this.cacheCanvas, Math.round(pos.x), Math.round(pos.y));
+            return;
+        }
+        // Loop: tile the image over the whole camera, the first tile starts at (pos mod tile) - tile
+        let startX = ((Math.round(pos.x) % width) + width) % width;
+        let startY = ((Math.round(pos.y) % height) + height) % height;
+        if(startX > 0) startX -= width;
+        if(startY > 0) startY -= height;
+        for(let x = startX; x < this.dimensions.width; x += width){
+            for(let y = startY; y < this.dimensions.height; y += height){
+                this.cameraCtx.drawImage(this.cacheCanvas, x, y); // Parts outside the camera canvas are clipped by the canvas itself
             }
         }
-    }
-    #calcLoop(startX,startY,x,y,endX,endY){
-        if(this.backgroundImagePosition.x > this.backgroundImageDimension.width || this.backgroundImagePosition.x + this.backgroundImageDimension.width < 0) {
-            this.backgroundImagePosition.x = 0
-        }
-        if(this.backgroundImagePosition.y > this.backgroundImageDimension.height || this.backgroundImagePosition.y + this.backgroundImageDimension.height < 0){
-            this.backgroundImagePosition.y = 0;
-        }
-        if(this.backgroundImagePosition.x !== 0){
-            startX = 0; 
-            x = Math.abs(this.backgroundImagePosition.x);// + this.position.x;
-            endX = this.dimensions.width;// - this.backgroundImagePosition.x;
-        } else {
-            startX += Math.abs(this.backgroundImagePosition.x);
-        }
-        if(this.backgroundImagePosition.y !== 0){
-            startY = 0;
-            y = Math.abs(this.backgroundImagePosition.y);// + this.position.y;
-            endY = this.dimensions.height;// - this.backgroundImagePosition.y;
-        } else {
-            startY += Math.abs(this.backgroundImagePosition.y);
-        }
-        return {startX,startY,x,y,endX,endY}
     }
     #updateCacheCanvas() {
         if(this.cacheCanvas) {
@@ -323,6 +332,7 @@ class Camera {
                         this.cacheCanvas.width = this.backgroundImage.width;
                         this.cacheCanvas.height = this.backgroundImage.height;
                         this.backgroundImageDimension = {width: this.backgroundImage.width, height: this.backgroundImage.height};
+                        if(!this.#backgroundImagePosition) this.backgroundImagePosition = {x:0,y:0};
                     }
                     cacheCtx.drawImage(this.backgroundImage, 0, 0, this.#backgroundImageDimension.width, this.#backgroundImageDimension.height);
                 }
@@ -401,7 +411,7 @@ class Camera {
         this.#backgroundImageLoop = loop;
     }
     set backgroundImageFillStyle(style) {
-        if (!style === 'fill' && !style === 'imageSize')
+        if (style !== 'fill' && style !== 'imageSize')
             throw new Error("Invalid style, style must be 'fill' or 'imageSize")
         this.#backgroundImageFillStyle = style
         this.#updateCacheCanvas()
@@ -469,6 +479,9 @@ class Camera {
     get dimensions() {
         return this.#dimensions;
     }
+    get scroll() {
+        return this.#scroll;
+    }
     get ctx() {
         return this.#ctx;
     }
@@ -520,6 +533,15 @@ class Camera {
     get cameraMousePosition(){
         return this.#cameraMousePosition;
     }
+    /** Position of the camera on the main canvas (sum of the parents positions for child cameras) */
+    get canvasPosition(){
+        if(!this.#parentCamera) return {x: this.position.x, y: this.position.y};
+        const parent = this.#parentCamera.canvasPosition;
+        return {x: parent.x + this.position.x, y: parent.y + this.position.y};
+    }
+    get worldMousePosition(){
+        return {x: this.#cameraMousePosition.x + this.#scroll.x, y: this.#cameraMousePosition.y + this.#scroll.y};
+    }
     get onUpdate(){
         return this.#onUpdate;
     }
@@ -530,4 +552,4 @@ class Camera {
         return this.#isMouseOver;
     }
 }
-export  {Camera};
+export  {Camera};

@@ -14,23 +14,14 @@ class Element {
         this.position = position;
         this.scale = scale;       
     }
-    static create(datas, assigns) {
+    static create(datas, assigns, { overwrite = false } = {}) {
         if (assigns && !Array.isArray(assigns)) {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new Element(datas);
 
         if (assigns) {
-            assigns.forEach((assign) => {
-                if (typeof assign !== 'object' || assign === null) {
-                    throw new Error(`Error creating element, ${assign} is not an object!`);
-                }
-                const conflicts = Object.keys(assign).filter(key => element.hasOwnProperty(key));
-                if (conflicts.length > 0) {
-                    console.warn(`Property conflicts: ${conflicts.join(', ')} already exist in element!`);
-                }
-                Object.assign(element, assign);
-            });
+            element.assign(assigns, {overwrite});
         }
         return element;
     }
@@ -59,7 +50,7 @@ class Element {
     }
 
     _processDraw(cam){
-        if(!cam instanceof Camera) throw new Error('Invalide camera object in ',cam);
+        if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
         let width, height
         if(this.sprite.animate){
             throw new Error('Element cannot be animated');
@@ -82,8 +73,7 @@ class Element {
         this.#drawElement(cam,dimension,position);
     }
     #drawElement(camera,dimension,position) {
-        if(position.x > camera.dimensions.width || position.y > camera.dimensions.height || 
-            position.x+dimension.width*this.scale <= 0 || position.y+dimension.height*this.scale <= 0) 
+        if(!camera._isInViex(position.x, position.y, position.width, position.height))
             return
         const ctx = camera.cameraCtx
         let scaleX =1, scaleY =1;

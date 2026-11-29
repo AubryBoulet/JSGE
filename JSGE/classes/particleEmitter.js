@@ -18,6 +18,7 @@ class ParticleEmitter {
     #particles = [] // Array to hold the particles emitted by this emitter
     #lastEmittedTime = 0 // Time past from the last emitted particle, used to control the emission rate
     #endCallback = () => {} // Callback function to be called when the emission is finished
+    #EmitterEnded = true;
 
     constructor(x, y) {
         this.#x = x;
@@ -31,6 +32,7 @@ class ParticleEmitter {
         this.#lastEmittedTime = 0;
         if (typeof endCallback === 'function') {
             this.#endCallback = endCallback;
+            this.#EmitterEnded = false;
         } else {
             throw new Error("endCallback must be a function.");
         }
@@ -61,12 +63,8 @@ class ParticleEmitter {
 
     // Private methods
     _processDraw(cam) {
-        // check if particle is in camera view
-        if (this.#x < cam.x || this.#x > cam.x + cam.width || this.#y < cam.y || this.#y > cam.y + cam.height) {
-            return;
-        }
         this.#updateEmission(cam);
-        const toRemove = [];
+        const toRemove = new Set(); // A Set avoids removing the same index twice
         this.#particles.forEach((particle, index) => {
             particle.x += particle.vx;
             particle.y += particle.vy;
@@ -84,20 +82,21 @@ class ParticleEmitter {
             particle.lifetime -= cam.targetFPS;
             // Remove particle if lifetime is over
             if (particle.lifetime <= 0) {
-                toRemove.push(index);
+                toRemove.add(index);
             }
             // Remove particle if it goes out of camera view
-            if (particle.x <= 0 || particle.x + this.#particleSize.width >= cam.dimensions.width || particle.y <= 0 || particle.y + this.#particleSize.height >= cam.dimensions.height) {
-                toRemove.push(index);
+            if (!cam._isInViex(particle.x, particle.y, this.#particleSize.width, this.#particleSize.height)) {
+                toRemove.add(index);
             }
         });
         // Remove particles marked for removal
-        toRemove.reverse().forEach((index) => {
-            this.#particles.splice(index, 1);
-        });
+        if (toRemove.size) {
+            this.#particles = this.#particles.filter((_, index) => !toRemove.has(index));
+        }
         this.#drawParticles(cam);
-        if(!this.#isEmitting && this.#particles.length === 0) {
+        if(!this.#isEmitting && this.#particles.length === 0 && !this.#EmitterEnded) {
             this.#endCallback(this);
+            this.#EmitterEnded = true;
         }
     }
     #drawParticles(cam) {
@@ -188,7 +187,7 @@ class ParticleEmitter {
             if(value.startColor === null || value.startColor === undefined || value.endColor === null || value.endColor === undefined) {
                 throw new Error("startColor and endColor cannot be null or undefined.");
             }
-            if (value.startColor.startsWith('#') || value.startColor.startsWith('rgb') && value.endColor.startsWith('#') || value.endColor.startsWith('rgb')) {
+            if ((value.startColor.startsWith('#') || value.startColor.startsWith('rgb')) && (value.endColor.startsWith('#') || value.endColor.startsWith('rgb'))) {
                 this.#particleColorRange = value;
             } else {
                 throw new Error("startColor and endColor must be in hex or rgb format.");

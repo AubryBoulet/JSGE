@@ -75,7 +75,7 @@ class Text {
     #getAscent(textMetrics) {
         return textMetrics.fontBoundingBoxAscent
             ?? textMetrics.actualBoundingBoxAscent
-            ?? parseFloat(this.#textInfos.font)   // dernier recours : la taille de la police
+            ?? parseFloat(this.#textInfos.font)   // last resort : font size.
             ?? 16;
     }
     #updateCanvas(){
@@ -162,7 +162,7 @@ class Text {
                         const letterOffsetY = word.waveOffsets[k];
                         if(Array.isArray(word.color))
                             this.#ctx.fillStyle = word.color[k];
-                        this.#ctx.fillText(letter, word.x, word.y + letterOffsetY||0);
+                        this.#ctx.fillText(letter, word.x, word.y + (letterOffsetY||0));
                         const measure = this.#ctx.measureText(letter).width;
                         offsetX += measure;
                         word.x += measure;
@@ -218,7 +218,7 @@ class Text {
                 break;
         }
     }
-    #processColor(effect,word){
+    #processColor(effect,word){ // TODO fix the redraw at every frame issue
         this.#updateCondition(effect);
         word.color=effect.color;
     }
@@ -362,6 +362,7 @@ class Text {
                 // On extrait la chaîne de l'effet, ex: "wave(5,2,5,1.5)"
                 let effectStr = word.substring(2, word.includes(" ") ? word.indexOf(" ") : word.length);
                 
+                if (effectStr === "") break;
                 // Si l'effet est collé au mot sans espace (ex: ${whiteScore:), on ajuste
                 if (effectStr.includes("}")) {
                     effectStr = effectStr.split("}")[0];

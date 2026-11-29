@@ -12,6 +12,7 @@ class Transition {
     #boundAutoUpdate = () =>this.#autoUpdate();
     static #transitions = [];
     static #idCount=0;
+    static #running=false;
     constructor(duration,timingFunction,delay, initialValue, targetValue, callback,endCallback) {
         this.#id = Transition.#idCount;
         Transition.#idCount++;
@@ -24,7 +25,7 @@ class Transition {
         this.#endCallback = endCallback;
         this.#delay = delay;
         Transition.#transitions.push(this);
-        if(Transition.#transitions.length === 1)
+        if(Transition.#running === false)
             this.#autoUpdate()
     }
 
@@ -54,30 +55,32 @@ class Transition {
 
     #autoUpdate(){
     // t: current time, b: beginning value, c: change in value, d: duration
-        Transition.#transitions.forEach((transi,i)=>{
-            const currentTime = performance.now()-transi.#startTime;
+        Transition.#running = true; // Set before the callbacks so a transition created inside one does not start a second loop
+        const finished = [];
+        // Iterate over a copy: callbacks may create/delete transitions while we loop
+        for(const transi of [...Transition.#transitions]){
+            if(!Transition.#transitions.includes(transi)) continue; // Deleted by a previous callback during this frame
+            let currentTime = performance.now()-transi.#startTime;
             if(currentTime < 0)
-                return
-            if(typeof transi.#timingFunction === 'string') {
-                const result =(Bezier[transi.#timingFunction](currentTime,transi.#initialValue,transi.#targetValue,transi.#duration))
-                transi.#callback(result);
-                if(currentTime > transi.#duration){
-                    if(typeof transi.#endCallback === 'function')
-                        transi.#endCallback();
-                    Transition.#transitions.splice(i,1);
-                }
-            } else { // Custom function
-                const result = transi.#timingFunction(currentTime,transi.#initialValue,transi.#targetValue,transi.#duration)
-                transi.#callback(result);
-                if(currentTime > transi.#duration){
-                    if(typeof transi.#endCallback === 'function')
-                        transi.#endCallback();
-                    Transition.#transitions.splice(i,1);
-                }
+                continue;
+            if (currentTime > transi.#duration)
+                currentTime = transi.#duration;
+            const timing = typeof transi.#timingFunction === 'string' ? Bezier[transi.#timingFunction].bind(Bezier) : transi.#timingFunction;
+            transi.#callback(timing(currentTime,transi.#initialValue,transi.#targetValue,transi.#duration));
+            if(currentTime === transi.#duration){
+                if(typeof transi.#endCallback === 'function')
+                    transi.#endCallback();
+                finished.push(transi);
             }
-        })
+        }
+        // Remove finished transitions once the loop is over, so no transition is skipped
+        if(finished.length)
+            Transition.#transitions = Transition.#transitions.filter((transi)=>!finished.includes(transi));
         if(Transition.#transitions.length){
             requestAnimationFrame(this.#boundAutoUpdate)
+            Transition.#running = true;
+        } else {
+            Transition.#running = false;
         }
     }
 

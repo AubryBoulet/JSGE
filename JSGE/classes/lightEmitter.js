@@ -31,6 +31,7 @@ class LightEmitter {
         }
         this.#color = rad;
         this.#sourceMask._renderCanvasUpToDate = false;
+        this.#calculateLineAngle();
     }
 
     // Private methode
@@ -45,12 +46,13 @@ class LightEmitter {
     #updateCanvas(){
         const ctx = this._cachCanvas.getContext('2d');
         ctx.clearRect(0,0,this._cachCanvas.width,this._cachCanvas.height);
-        ctx.beginPath()
+        ctx.beginPath();
         if(this.#angleRange === 360){
             ctx.fillStyle = '#000';
             ctx.arc(this.#radius,this.#radius,this.#radius,0,2 * Math.PI);
             ctx.fill();
             if(this.#color){
+                ctx.beginPath();
                 ctx.fillStyle = this.#color;
                 ctx.arc(this.#radius*3,this.#radius,this.#radius,0,2 * Math.PI);
                 ctx.fill();
@@ -61,7 +63,7 @@ class LightEmitter {
             ctx.arc(this.#radius,this.#radius,this.#radius,this.#lineAngle-(this.#angleRange/2* Math.PI/180),this.#lineAngle+(this.#angleRange/2* Math.PI/180))
             ctx.fill();
             if(this.#color){
-                if(typeof this.#color){
+                if(this.#color){
                     ctx.fillStyle = this.#color;
                     ctx.moveTo(this.#radius*3,this.#radius); // Move to the center of the light source
                     ctx.arc(this.#radius*3,this.#radius,this.#radius,this.#lineAngle-(this.#angleRange/2* Math.PI/180),this.#lineAngle+(this.#angleRange/2* Math.PI/180))
@@ -84,6 +86,8 @@ class LightEmitter {
     }
     set radius(value) {
         this.#radius = value;
+        this._cachCanvas.width = value*4;
+        this._cachCanvas.height = value*2;
         this.#calculateLineAngle();
     }
     set color(value) {
@@ -92,7 +96,7 @@ class LightEmitter {
     }
     set angleRange(value) {
         if (typeof value !== 'number') {
-            throw new Error('angleRange must be an object with start and stop properties.');
+            throw new Error('angleRange must be a number.');
         }
         this.#angleRange = value;
         this.#calculateLineAngle();

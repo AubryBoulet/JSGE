@@ -18,6 +18,7 @@ class Entity {
     #flippedX = false;
     #flippedY = false;
     #autoUpdate = true;
+    #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
         this.position = position;
@@ -26,8 +27,8 @@ class Entity {
         this.gravity = gravity;
         this.acceleration = acceleration;
         this.velocity = velocity;
-        this.currentAcceleration = {x:0,y:0};
-        this.cliped = undefined;
+        this.#currentAcceleration = 0;
+        this.#cliped = undefined;
         this.#gravityAcceleration=gravityAcceleration;
     }
     /*** 
@@ -35,14 +36,14 @@ class Entity {
      * @param {object} datas - An object representing the datas information for entity creation, default values are :{sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,acceleration={x:0,y:0},velocity={x:0,y:0}}
      * @param {Array} assigns - An Array containing object with specific datas (optional). Use this if you want specific information and / or function for this entity (ex: player life, player damage function etc...)
      */
-    static create(datas, assigns) {
+    static create(datas, assigns, { overwrite = false} = {}) {
         if (assigns && !Array.isArray(assigns)) {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(datas);
 
         if (assigns) {
-            entity.assign(assigns);
+            entity.assign(assigns, {overwrite});
         }
         return entity;
     }
@@ -54,7 +55,7 @@ class Entity {
         this.#currentAcceleration = 0;
     }
     addColisionWithEntity(entity,onCollision){
-        if(!entity instanceof Entity) throw new Error('Invalid entity !');
+        if(!(entity instanceof Entity)) throw new Error('Invalid entity !');
         if(typeof onCollision !== "function" ) throw new Error('Invalid collision, must be a function !');
         this.#physics.push({entity:entity,onCollision:onCollision});
     }
@@ -66,7 +67,7 @@ class Entity {
         });
     }
     removeColisionWithEntity(entity){
-        if(!entity instanceof Entity) throw new Error('Invalid entity !');
+        if(!(entity instanceof Entity)) throw new Error('Invalid entity !');
         this.#physics = this.#physics.filter((elem) => elem.entity !== entity);
     }
     update() {
@@ -96,7 +97,7 @@ class Entity {
     
     // Private methodes
     _processDraw(cam){
-        if(!cam instanceof Camera) throw new Error('Invalide camera object in ',cam);
+        if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
         if(this.#autoUpdate)
             this.update();
         let width, height, frame
@@ -124,8 +125,7 @@ class Entity {
         this.#drawEntiry(cam,dimension,position);
     }
     #drawEntiry(camera,dimension,position) {
-        if(position.x > camera.dimensions.width || position.y > camera.dimensions.height || 
-            position.x+dimension.width*this.scale <= 0 || position.y+dimension.height*this.scale <= 0) 
+        if(!camera._isInViex(position.x, position.y, position.width, position.height))
             return
         const ctx = camera.cameraCtx
         let scaleX =1, scaleY =1;
@@ -161,9 +161,9 @@ class Entity {
             this.#currentAcceleration += this.acceleration.x;
             if(this.#currentAcceleration > Math.abs(this.velocity.x)) this.#currentAcceleration = Math.abs(this.velocity.x);
             if(this.velocity.x > 0){
-                this.position.x += this.#currentAcceleration.x;
+                this.position.x += this.#currentAcceleration;
             } else {
-                this.position.x -= this.#currentAcceleration.x;
+                this.position.x -= this.#currentAcceleration;
             }
         } else {
             this.position.x += this.velocity.x
@@ -177,14 +177,19 @@ class Entity {
             this.#currentAcceleration += this.acceleration.y;
             if(this.#currentAcceleration > Math.abs(this.velocity.y)) this.#currentAcceleration = Math.abs(this.velocity.y);
             if(this.velocity.y > 0){
-                this.position.y += this.#currentAcceleration.y;
+                this.position.y += this.#currentAcceleration;
             } else {
-                this.position.y -= this.#currentAcceleration.y;
+                this.position.y -= this.#currentAcceleration;
             }
         } else {
             this.position.y += this.velocity.y
         }
-        if(this.gravity){
+        if(this.gravity && !this.#currentAnimation){ // TODO: gravity system to be reworked, it currently relies on animation hitboxes
+            if(!this.#gravityWarned){
+                console.warn('Gravity ignored: the entity has no currentAnimation (gravity only works with animated entities for now).', this);
+                this.#gravityWarned = true;
+            }
+        } else if(this.gravity){
             //Check if colision with element
             let colide = false;
             Element.displayedElement.forEach((elem)=>{
@@ -226,7 +231,7 @@ class Entity {
         this.physics.forEach(elem => {
             const el = elem.entity
             const onCollision = elem.onCollision
-            if(!el instanceof Entity || !el instanceof Element) {console.error('Invalid physics object'); return};
+            if(!(el instanceof Entity) && !(el instanceof Element)) {console.error('Invalid physics object'); return};
             // Check if the entity is colliding with another entity or element
             const startWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.startWidth * this.scale : 0;
             const endWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.endWidth * this.scale : this.sprite.width * this.scale;
@@ -250,7 +255,7 @@ class Entity {
 
     // Setters
     set sprite(sprite){
-        if(!sprite instanceof Sprite){
+        if(!(sprite instanceof Sprite)){
             throw new Error('Invalide sprite');
         }
         this.#sprite = sprite;
@@ -365,4 +370,4 @@ class Entity {
     }
 }
 
-export  {Entity};
+export  {Entity};

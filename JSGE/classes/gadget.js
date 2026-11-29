@@ -178,9 +178,7 @@ class Gadget {
         if (!(cam instanceof Camera)) throw new Error('Invalid camera object');
         const drawX = this.position.x - this.#shadowOffset.x;
         const drawY = this.position.y - this.#shadowOffset.y;
-        if (drawX > cam.dimensions.width || drawX + this._cachCanvas.width <= 0 ||
-            drawY > cam.dimensions.height || drawY + this._cachCanvas.height <= 0)
-            return;
+        if (!cam._isInViex(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
         if (this.#textValue && this.#textValue._update()) this.#dirty = true;
         this.#update(cam);
         if (this.#dirty) {
@@ -194,7 +192,7 @@ class Gadget {
         );
     }
     #update(cam) {
-        const { x: mouseX, y: mouseY } = cam.cameraMousePosition;
+        const { x: mouseX, y: mouseY } = cam.worldMousePosition;
         const over = cam.isMouseOver &&
             mouseX >= this.position.x - this.#hitbox.width &&
             mouseX <= this.position.x + this.dimension.width + this.#hitbox.width * 2 &&
