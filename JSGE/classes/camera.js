@@ -1,4 +1,5 @@
 import { maskLightEngine } from "./maskLightEngine.js";
+import { Element } from "./element.js";
 class Camera {
     #canvas;
     #ctx;
@@ -21,6 +22,8 @@ class Camera {
     #newFrame= true;
     #drawList = [];
     #scenes = [];
+    #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
+    #frameId = 0; // Incremented each time #visibleElements is rebuilt
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -153,6 +156,9 @@ class Camera {
         const newFrame = this.#newFrame;
         const drawAfterLight = [];
         if(this.#newFrame || this.#childCamera){
+            // Build the visible elements lists (this camera + child cameras) before any update / drawing
+            if(!this.#childCamera)
+                this.#updateVisibleElements();
             // Process onUpdate function
             if(typeof this.#onUpdate === 'function'){
                 this.#onUpdate();
@@ -267,6 +273,28 @@ class Camera {
     }
     _addToDrawScene(scene){
         this.#scenes.push(scene);
+    }
+    #updateVisibleElements(){
+        this.#visibleElements = [];
+        this.#frameId++;
+        this.#scenes.forEach((scene)=>{
+            scene.forEach((item)=>{
+                const el = item.el;
+                if(el instanceof Element &&
+                    this._isInViex(el.position.x, el.position.y, el.sprite.width*el.scale, el.sprite.height*el.scale))
+                    this.#visibleElements.push(el);
+            });
+        });
+        this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
+    }
+    /**
+     * Elements visible by this camera during the current frame
+     */
+    get _visibleElements(){
+        return this.#visibleElements;
+    }
+    get _frameId(){
+        return this.#frameId;
     }
     #applyScroll(){
         this.cameraCtx.save();

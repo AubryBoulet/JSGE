@@ -19,6 +19,7 @@ class Entity {
     #flippedY = false;
     #autoUpdate = true;
     #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
+    #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
         this.position = position;
@@ -75,7 +76,10 @@ class Entity {
         this.#updatePositionX();
         this.#updatePositionY();
         if(this.sprite.animate) this.#updateAnimationFrame();
-        if(this.physic) this.#checkEntityCollision();
+        if(this.physic){
+            this.#checkEntityCollision();
+            this.#checkElementCollision();
+        }
     }
     assign(assigns, { overwrite = false } = {}) {
         assigns.forEach((assign) => {
@@ -98,6 +102,7 @@ class Entity {
     // Private methodes
     _processDraw(cam){
         if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
+        this.#cameras.set(cam, cam._frameId);
         if(this.#autoUpdate)
             this.update();
         let width, height, frame
@@ -233,24 +238,45 @@ class Entity {
             const onCollision = elem.onCollision
             if(!(el instanceof Entity) && !(el instanceof Element)) {console.error('Invalid physics object'); return};
             // Check if the entity is colliding with another entity or element
-            const startWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.startWidth * this.scale : 0;
-            const endWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.endWidth * this.scale : this.sprite.width * this.scale;
-            const startHeight = this.#currentAnimation ? this.#currentAnimation.frameHitBox.startHeight * this.scale : 0;
-            const endHeight = this.#currentAnimation ? this.#currentAnimation.frameHitBox.endHeight * this.scale : this.sprite.height * this.scale;
-            const elStartWidth = el.currentAnimation ? el.currentAnimation.frameHitBox.startWidth * el.scale : 0;
-            const elEndWidth = el.currentAnimation ? el.currentAnimation.frameHitBox.endWidth * el.scale : el.sprite.width * el.scale;
-            const elStartHeight = el.currentAnimation ? el.currentAnimation.frameHitBox.startHeight * el.scale : 0;
-            const elEndHeight = el.currentAnimation ? el.currentAnimation.frameHitBox.endHeight * el.scale : el.sprite.height * el.scale;
-            if(this.position.x + startWidth < el.position.x + elEndWidth &&
-                this.position.x + endWidth > el.position.x + elStartWidth &&
-                this.position.y + startHeight < el.position.y + elEndHeight &&
-                this.position.y + endHeight > el.position.y + elStartHeight) {
+            if(Entity.#isColliding(this, el)) {
                 // Collision detected!
                 if(onCollision && typeof onCollision === 'function') {
                     onCollision(el);
                 }
             }
         })
+    }
+    // Check the collision with the elements (having an onCollision callback) visible by the cameras drawing this entity
+    #checkElementCollision(){
+        const tested = new Set(); // An element can be visible by several cameras
+        this.#cameras.forEach((frameId, cam)=>{
+            // Forget the cameras that stopped drawing this entity (current or previous frame only) or were deleted
+            if(cam._frameId - frameId > 1 || !Camera.cameras.includes(cam)){
+                this.#cameras.delete(cam);
+                return;
+            }
+            cam._visibleElements.forEach((elem)=>{
+                if(tested.has(elem)) return;
+                tested.add(elem);
+                if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
+                if(Entity.#isColliding(this, elem))
+                    elem.onCollision(this, elem);
+            });
+        });
+    }
+    // Hitbox in world coordinates: the current animation hitbox if any, the whole sprite otherwise
+    static #hitBox(obj){
+        const anim = obj.currentAnimation;
+        return {
+            left: obj.position.x + (anim ? anim.frameHitBox.startWidth * obj.scale : 0),
+            right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : obj.sprite.width * obj.scale),
+            top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
+            bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : obj.sprite.height * obj.scale)
+        };
+    }
+    static #isColliding(a, b){
+        const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
+        return A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top;
     }
 
     // Setters

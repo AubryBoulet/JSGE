@@ -7,12 +7,15 @@ class Element {
     #flippedX;
     #flippedY;
     #onGravityContact;
+    #onCollision;
+    #scenes = new Set(); // Scenes in which this element has been placed
     static displayedElement = [];
 
-    constructor({sprite,position={x:0,y:0},scale=1}){
+    constructor({sprite,position={x:0,y:0},scale=1,onCollision=null}){
         this.sprite = sprite;
         this.position = position;
-        this.scale = scale;       
+        this.scale = scale;
+        this.onCollision = onCollision;
     }
     static create(datas, assigns, { overwrite = false } = {}) {
         if (assigns && !Array.isArray(assigns)) {
@@ -26,10 +29,32 @@ class Element {
         return element;
     }
     static _addToDisplayedElement(element){
-        Element.displayedElement.push(element);
+        if(!Element.displayedElement.includes(element))
+            Element.displayedElement.push(element);
     }
     static _removeFromDisplayedElement(element){
         Element.displayedElement = Element.displayedElement.filter((elem)=>elem !== element)
+    }
+    // Called by Scene.add / Scene.remove to keep track of the scenes containing this element
+    // An element stays in displayedElement as long as at least one scene contains it
+    _addScene(scene){
+        this.#scenes.add(scene);
+        Element._addToDisplayedElement(this);
+    }
+    _removeScene(scene){
+        this.#scenes.delete(scene);
+        if(this.#scenes.size === 0)
+            Element._removeFromDisplayedElement(this);
+    }
+    /**
+     * Remove the element from every scene it was placed in
+     * and from the static list of displayed elements.
+     */
+    destroy(){
+        // Iterate over a copy: scene.remove() modifies #scenes
+        [...this.#scenes].forEach((scene)=>scene.remove(this));
+        this.#scenes.clear();
+        Element._removeFromDisplayedElement(this);
     }
     assign(assigns, { overwrite = false } = {}) {
         assigns.forEach((assign) => {
@@ -117,6 +142,15 @@ class Element {
             throw new Error('Invalid callback, must be a function');
         this.#onGravityContact=callback;
     }
+    /**
+     * Callback called at each update of an entity (with physic enabled) colliding with this element,
+     * while the element is visible by a camera: callback(entity, element). Set null to remove it.
+     */
+    set onCollision(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onCollision callback, must be a function or null');
+        this.#onCollision = callback || null;
+    }
 
     // Getters
     get sprite() {
@@ -136,6 +170,13 @@ class Element {
     }
     get onGravityContact(){
         return this.#onGravityContact;
+    }
+    get onCollision(){
+        return this.#onCollision;
+    }
+    // True while the element is placed in at least one scene
+    get _inScene(){
+        return this.#scenes.size > 0;
     }
 }
 

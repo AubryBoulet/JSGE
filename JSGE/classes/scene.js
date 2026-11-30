@@ -7,9 +7,13 @@ class Scene {
         this.#elements=[];
     }
     add(elem,zOrder=0){
+        if(this.#elements.some((el)=>el.el === elem)){
+            console.warn('Scene.add: element already in this scene, ignored. Use zOrder() to change its zOrder.', elem);
+            return;
+        }
         this.#elements.push({el:elem,zOrder:zOrder});
         if(elem instanceof Element)
-            Element._addToDisplayedElement(elem);
+            elem._addScene(this);
         if(zOrder<this.#maxZorder){
             this.#elements.sort((a,b)=>a.zOrder-b.zOrder);
         } else {
@@ -25,7 +29,7 @@ class Scene {
     remove(elem){
         this.#elements=this.#elements.filter((el)=>el.el !== elem);
         if(elem instanceof Element)
-            Element._removeFromDisplayedElement(elem);
+            elem._removeScene(this);
     }
     zOrder(elem,zOrder){
         const index = this.#elements.findIndex((el)=>el.el === elem);
