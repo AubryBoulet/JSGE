@@ -244,7 +244,8 @@ class Camera {
     #setListeners() {
     if (Camera.mouseEvent) return;
     Camera.mouseEvent = true;
-    document.addEventListener("pointermove", (e) => {
+    // Update the mouse position of every camera from a pointer event
+    const updatePointer = (e) => {
         Camera.cameras.forEach((cam) => {
         const rect = cam.canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
@@ -261,8 +262,17 @@ class Camera {
             cam.#isMouseOver = false;
         }
         });
-    });
-    document.documentElement.addEventListener("pointerleave", () => {
+    };
+    // On touch screens a tap fires no pointermove : the position is also updated on pointerdown/pointerup.
+    // Capture phase on window so the position is up to date before any other listener (pointer events are
+    // always dispatched before the compatibility mouse events mousedown/mouseup/click used by the gadgets)
+    window.addEventListener("pointermove", updatePointer, { capture: true });
+    window.addEventListener("pointerdown", updatePointer, { capture: true });
+    window.addEventListener("pointerup", updatePointer, { capture: true });
+    document.documentElement.addEventListener("pointerleave", (e) => {
+        // A touch pointer "leaves" the document right after pointerup, before the click is dispatched :
+        // keep the last tap position (like the sticky :hover of mobile browsers)
+        if (e.pointerType === "touch") return;
         Camera.cameras.forEach((cam) => {
             cam.#isMouseOver = false;
         })

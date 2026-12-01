@@ -90,6 +90,8 @@ class Gadget {
     #drawInfos;
     #textValue;
     #transitions = [];
+    #lastCam = null;                    // camera of the last draw (used to re-test the mouse over on a click)
+    #lastFrameId = 0;                   // frameId of this camera at the last draw
 
     constructor({ position, dimension, value }) {
         this.position = position;
@@ -131,6 +133,7 @@ class Gadget {
         if (Gadget.mouseEvent) return;
         Gadget.mouseEvent = true;
         document.addEventListener('mousedown', () => {
+            Gadget.#refreshMouseOver();
             for (const gadget of Gadget.gadgets) {
                 if (gadget.#mouseOver) {
                     gadget.#active = true;
@@ -149,6 +152,7 @@ class Gadget {
             }
         });
         document.addEventListener('click', () => {
+            Gadget.#refreshMouseOver();
             for (const gadget of Gadget.gadgets) {
                 if (gadget.#mouseOver) {
                     gadget.#mouseClick();
@@ -156,6 +160,16 @@ class Gadget {
                 }
             }
         });
+    }
+    // On mobile a tap does not move the mouse: the camera position has just been updated (pointerdown)
+    // and no frame may have recomputed the mouse over yet, so it is recomputed before handling the click
+    static #refreshMouseOver() {
+        for (const gadget of Gadget.gadgets) {
+            const cam = gadget.#lastCam;
+            // Only the gadgets drawn during the current or previous frame by an existing camera
+            if (!cam || cam._frameId - gadget.#lastFrameId > 1 || !Camera.cameras.includes(cam)) continue;
+            gadget.#update(cam);
+        }
     }
     #mouseEnter(cam) {
         if (typeof this.onMouseEnter === 'function') this.onMouseEnter(cam);
@@ -180,6 +194,8 @@ class Gadget {
         const drawY = this.position.y - this.#shadowOffset.y;
         if (!cam._isInViex(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
         if (this.#textValue && this.#textValue._update()) this.#dirty = true;
+        this.#lastCam = cam;
+        this.#lastFrameId = cam._frameId;
         this.#update(cam);
         if (this.#dirty) {
             this.#dirty = false;
