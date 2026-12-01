@@ -27,15 +27,15 @@ const BEST_KEY = "jsge-flappy-best";
 
 // ============ Camera =================================================
 const canvas = document.querySelector("#gameCanvas");
-const cam = new Camera({ canvas, position: { x: 0, y: 0 }, dimensions: { width: WIDTH, height: HEIGHT }, backgroundColor: "#7ec8e3" });
+const cam = Camera.create({ canvas, position: { x: 0, y: 0 }, dimensions: { width: WIDTH, height: HEIGHT }, backgroundColor: "#7ec8e3" });
 
 // ============ Sprites ================================================
 // Sprite.load returns a promise resolved once the image is loaded.
 // The bird is a sprite sheet: 1 row, 4 columns (wing up, middle, down, middle).
 const [birdSprite, pipeSprite, groundSprite] = await Promise.all([
-    Sprite.load("./assets/bird.png", true),
-    Sprite.load("./assets/pipe.png"),
-    Sprite.load("./assets/ground.png"),
+    Sprite.load({ src: "./assets/bird.png", animate: true }),
+    Sprite.load({ src: "./assets/pipe.png" }),
+    Sprite.load({ src: "./assets/ground.png" }),
 ]);
 birdSprite.animations.column = 4;                       // Recomputes the frame size (75x64)
 birdSprite.animations.createAnimationFrames(0, 3, "flap", 5);
@@ -66,40 +66,30 @@ for (let i = 0; i < Math.ceil(WIDTH / groundSprite.width) + 1; i++) {
 
 // ============ Particles ==============================================
 // Feathers burst when the bird hits something
-const featherEmitter = new ParticleEmitter(0, 0);
-featherEmitter.particleSize = { width: 5, height: 5 };
-featherEmitter.emissionRate = 80;
-featherEmitter.emissionDuration = 0.25;
-featherEmitter.particleLifetime = { min: 400, max: 1000 };
-featherEmitter.particleEmissionSpeed = { min: 1, max: 4 };
-featherEmitter.particleAcceleration = { x: 0, y: 0.08 };
-featherEmitter.particleEmitterAngleRange = { rangeMin: 0, rangeMax: 360 };
-featherEmitter.particleColorRange = { startColor: "#ffd23f", endColor: "#f7882f" };
+const featherEmitter = ParticleEmitter.create({
+    dimensions: { width: 5, height: 5 },
+    emissionRate: 80,
+    emissionDuration: 0.25,                 // seconds
+    lifetime: { min: 0.4, max: 1 },         // seconds
+    speed: { min: 1, max: 4 },
+    acceleration: { x: 0, y: 0.08 },
+    angleRange: { min: 0, max: 360 },
+    colorRange: { startColor: "#ffd23f", endColor: "#f7882f" },
+});
 
 // ============ Scene ==================================================
 // zOrder: pipes (0) < bird (1) < ground (2, hides the bottom of the pipes) < particles (3)
-const scene = new Scene();
+const scene = Scene.create();
 pipePairs.forEach(pair => scene.addArray([pair.top, pair.bottom], 0));
 scene.add(bird, 1);
 scene.addArray(groundTiles, 2);
 scene.add(featherEmitter, 3);
 
 // ============ Texts ==================================================
-const scoreText = new Text("${white 0}", 200, 70);
-scoreText.font = "bold 56px Arial";
-scoreText.textAlign = "center";
-
-const messageText = new Text("", 440, 60);
-messageText.font = "bold 46px Arial";
-messageText.textAlign = "center";
-
-const infoText = new Text("", 440, 40);
-infoText.font = "bold 26px Arial";
-infoText.textAlign = "center";
-
-const hintText = new Text("", 440, 40);
-hintText.font = "bold 22px Arial";
-hintText.textAlign = "center";
+const scoreText = Text.create({ value: "${white 0}", dimensions: { width: 200, height: 70 }, font: "bold 56px Arial", textAlign: "center" });
+const messageText = Text.create({ dimensions: { width: 440, height: 60 }, font: "bold 46px Arial", textAlign: "center" });
+const infoText = Text.create({ dimensions: { width: 440, height: 40 }, font: "bold 26px Arial", textAlign: "center" });
+const hintText = Text.create({ dimensions: { width: 440, height: 40 }, font: "bold 22px Arial", textAlign: "center" });
 
 // ============ Game state =============================================
 // "ready" -> "playing" -> "dying" (falls to the ground) -> "over" -> "ready" ...

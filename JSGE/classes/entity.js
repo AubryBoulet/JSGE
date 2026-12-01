@@ -1,6 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
-import {Element} from './element.js'
+import {GameElement} from './element.js'
+import { applyOptions, checkOptions, checkName } from "./options.js";
 class Entity {
     #sprite;
     #position;
@@ -18,8 +19,10 @@ class Entity {
     #flippedX = false;
     #flippedY = false;
     #autoUpdate = true;
+    #name = null;
     #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
+    // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
         this.position = position;
@@ -32,16 +35,32 @@ class Entity {
         this.#cliped = undefined;
         this.#gravityAcceleration=gravityAcceleration;
     }
-    /*** 
-     * Create a new instance of Entity
-     * @param {object} datas - An object representing the datas information for entity creation, default values are :{sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,acceleration={x:0,y:0},velocity={x:0,y:0}}
-     * @param {Array} assigns - An Array containing object with specific datas (optional). Use this if you want specific information and / or function for this entity (ex: player life, player damage function etc...)
+    /**
+     * Create an entity (an object of the game that can move, be animated and collide)
+     * @param {object} options
+     * @param {Sprite} options.sprite - The sprite of the entity
+     * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
+     * @param {number} options.scale - Scale of the sprite (default 1)
+     * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
+     * @param {boolean} options.flippedY - Draw the sprite flipped vertically (default false)
+     * @param {boolean} options.physic - Enable the collisions (default false)
+     * @param {number} options.gravity - Maximum falling speed, 0 to disable (default 0)
+     * @param {number} options.gravityAcceleration - Falling speed added on each frame (default 1)
+     * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
+     * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
+     * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
+     * @param {string} options.name - Name of the entity (default null)
+     * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
+     * @returns {Entity}
      */
-    static create(datas, assigns, { overwrite = false} = {}) {
+    static create(options, assigns, { overwrite = false} = {}) {
+        options = checkOptions(options, 'Entity');
         if (assigns && !Array.isArray(assigns)) {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
-        const entity = new Entity(datas);
+        const entity = new Entity(options);
+        applyOptions(entity, options, ['flippedX', 'flippedY', 'autoUpdate', 'name'], 'Entity',
+            ['sprite', 'position', 'scale', 'physic', 'gravity', 'gravityAcceleration', 'acceleration', 'velocity']);
 
         if (assigns) {
             entity.assign(assigns, {overwrite});
@@ -130,7 +149,7 @@ class Entity {
         this.#drawEntiry(cam,dimension,position);
     }
     #drawEntiry(camera,dimension,position) {
-        if(!camera._isInViex(position.x, position.y, position.width, position.height))
+        if(!camera._isInView(position.x, position.y, position.width, position.height))
             return
         const ctx = camera.cameraCtx
         let scaleX =1, scaleY =1;
@@ -197,7 +216,7 @@ class Entity {
         } else if(this.gravity){
             //Check if colision with element
             let colide = false;
-            Element.displayedElement.forEach((elem)=>{
+            GameElement.displayedElement.forEach((elem)=>{
                 if(this.position.x+this.#currentAnimation.frameHitBox.startWidth * this.scale < elem.position.x+elem.sprite.width*elem.scale &&
                     this.position.x+this.#currentAnimation.frameHitBox.endWidth * this.scale > elem.position.x
                 ){
@@ -236,7 +255,7 @@ class Entity {
         this.physics.forEach(elem => {
             const el = elem.entity
             const onCollision = elem.onCollision
-            if(!(el instanceof Entity) && !(el instanceof Element)) {console.error('Invalid physics object'); return};
+            if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
             // Check if the entity is colliding with another entity or element
             if(Entity.#isColliding(this, el)) {
                 // Collision detected!
@@ -346,6 +365,9 @@ class Entity {
             this.#flippedY = flipped;
         } else {throw new Error('Invalid value for flippedY, must be a boolean');}
     }
+    set name(name){
+        this.#name = checkName(name);
+    }
     set autoUpdate(autoUpdate){
         if(typeof autoUpdate === 'boolean'){
             this.#autoUpdate=autoUpdate;
@@ -390,6 +412,9 @@ class Entity {
     }
     get flippedY(){
         return this.#flippedY;
+    }
+    get name(){
+        return this.#name;
     }
     get autoUpdate(){
         return this.#autoUpdate;

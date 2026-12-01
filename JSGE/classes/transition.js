@@ -1,4 +1,5 @@
 import { Bezier } from "./bezier.js";
+import { checkOptions, deprecate } from "./options.js";
 class Transition {
     #id;
     #duration;
@@ -13,6 +14,8 @@ class Transition {
     static #transitions = [];
     static #idCount=0;
     static #running=false;
+    static #optionKeys = ['from', 'to', 'duration', 'delay', 'timing', 'onUpdate', 'onEnd'];
+    // Use Transition.create()
     constructor(duration,timingFunction,delay, initialValue, targetValue, callback,endCallback) {
         this.#id = Transition.#idCount;
         Transition.#idCount++;
@@ -29,13 +32,39 @@ class Transition {
             this.#autoUpdate()
     }
 
-    static create(args){
-        const [initialValue, targetValue, timingFunction="linear", callback = ()=>{}, duration=1, delay=0,endCallback = ()=>{}] = args;
-        if(typeof timingFunction !== 'string' && typeof timingFunction !== 'function')
-            throw new Error('Invalid timingFunction type, must be a string or a function.')
-        if(typeof timingFunction === 'string' && typeof Bezier[timingFunction] !== 'function')
-            throw new Error(`Invalid timingFunction, ${timingFunction} does not exist`)
-        const transition = new Transition(duration*1000,timingFunction,delay*1000,initialValue,targetValue-initialValue,callback,endCallback)
+    /**
+     * Create and start a transition: a value going from `from` to `to`
+     * @param {object} options
+     * @param {number} options.from - Initial value
+     * @param {number} options.to - Target value
+     * @param {number} options.duration - Duration in seconds (default 1)
+     * @param {number} options.delay - Delay before the start in seconds (default 0)
+     * @param {string|Function} options.timing - Name of a Bezier timing function (e.g. "easeOutBounce") or a custom function(t, b, c, d) (default "linear")
+     * @param {Function} options.onUpdate - Called on each frame with the current value: onUpdate(value)
+     * @param {Function} options.onEnd - Called when the transition is finished
+     * @returns {number} The id of the transition (see Transition.delete / Transition.reset)
+     */
+    static create(options){
+        if(Array.isArray(options)){
+            deprecate('Transition.create([from, to, timing, onUpdate, duration, delay, onEnd]), use Transition.create({from, to, timing, onUpdate, duration, delay, onEnd})');
+            const [from, to, timing, onUpdate, duration, delay, onEnd] = options;
+            options = {from, to, timing, onUpdate, duration, delay, onEnd};
+        }
+        options = checkOptions(options, 'Transition');
+        for(const key of Object.keys(options)){
+            if(!Transition.#optionKeys.includes(key))
+                console.warn(`[JSGE] Transition.create: unknown option "${key}" ignored`);
+        }
+        const {from, to, timing = "linear", onUpdate = ()=>{}, duration = 1, delay = 0, onEnd = ()=>{}} = options;
+        if(typeof from !== 'number' || typeof to !== 'number')
+            throw new Error('Invalid from / to, must be numbers');
+        if(typeof timing !== 'string' && typeof timing !== 'function')
+            throw new Error('Invalid timing type, must be a string or a function.')
+        if(typeof timing === 'string' && typeof Bezier[timing] !== 'function')
+            throw new Error(`Invalid timing, ${timing} does not exist`)
+        if(typeof onUpdate !== 'function' || typeof onEnd !== 'function')
+            throw new Error('Invalid onUpdate / onEnd, must be functions');
+        const transition = new Transition(duration*1000,timing,delay*1000,from,to-from,onUpdate,onEnd)
         return transition.#id;
     }
 

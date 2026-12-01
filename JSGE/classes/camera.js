@@ -1,5 +1,6 @@
 import { maskLightEngine } from "./maskLightEngine.js";
-import { Element } from "./element.js";
+import { GameElement } from "./element.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName } from "./options.js";
 class Camera {
     #canvas;
     #ctx;
@@ -18,6 +19,8 @@ class Camera {
     #backgroundImageFillStyle;
     #cacheCanvas;
     #targetFPS;
+    #frameDuration; // Duration of a frame in ms (1000 / targetFPS)
+    #name = null;
     #updateTime=undefined;
     #newFrame= true;
     #drawList = [];
@@ -29,23 +32,14 @@ class Camera {
     #parentCamera = null;
     #childCameras = [];
     #lightEngine= false;
-    #onMouseMouve
+    #onMouseMove;
     #onUpdate;
     #postProcess;
     #isMouseOver = false;
     static mouseEvent = false;
     #cameraMousePosition={x:0,y:0}
     static cameras = []
-    /**
-     * Creates a camera object that will be used to render the scene
-     * @param {canvas} string - The canvas element that the camera will render to (must be an ID)
-     * @param {position} object - The position of the camera in the scene (x,y)
-     * @param {dimensions} object - The dimensions of the camera (width,height)
-     * @param {backgroundColor} string - The background color of the camera
-     * @param {backgroundImage} img - The background image of the camera
-     * @param {targetFPS} int - the number of images per secondes the camera will try to stabilize
-     * @returns {void}
-     */
+    // Use Camera.create()
     constructor({canvas,position={x:0,y:0},dimensions={width:100,height:100},backgroundColor=null,backgroundImage=null},targetFPS=60) {
         this.canvas = canvas
         this.ctx = this.canvas.getContext("2d");
@@ -67,21 +61,54 @@ class Camera {
             }
         }
         this.backgroundColor = backgroundColor;
-        this.#targetFPS = 1000/targetFPS;
+        this.targetFPS = targetFPS;
         this.#setListeners();
         Camera.cameras.push(this);
     }
 
     // Public Methodes
-    static createChildCamera(parentCamera, position, dimensions, backgroundColor=null, backgroundImage=null) {
-        if(position.x + dimensions.width > parentCamera.dimensions.width || position.y + dimensions.height > parentCamera.dimensions.height) {
-            throw new Error("Child camera dimensions exceed parent camera dimensions");
+    /**
+     * Create a camera rendering to a canvas
+     * @param {object} options
+     * @param {HTMLCanvasElement} options.canvas - The canvas the camera renders to (ignored for a child camera: the parent canvas is used)
+     * @param {Camera} options.parent - Parent camera: the new camera is a child camera drawn inside its parent (default null)
+     * @param {object} options.position - Position of the camera on the canvas, or inside its parent {x,y} (default {x:0,y:0})
+     * @param {object} options.dimensions - Dimensions of the camera {width,height} (default {width:100,height:100})
+     * @param {string} options.backgroundColor - Background color (default null)
+     * @param {string} options.backgroundImage - Background image path (default null)
+     * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
+     * @param {Function} options.onUpdate - Called on every new frame, before drawing
+     * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
+     * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition)
+     * @param {string} options.name - Name of the camera (default null)
+     * @returns {Camera}
+     */
+    static create(options) {
+        options = checkOptions(options, 'Camera');
+        const { canvas, parent = null, position = {x:0,y:0}, dimensions = {width:100,height:100}, backgroundColor = null, backgroundImage = null, targetFPS } = options;
+        if(parent !== null) {
+            if(!(parent instanceof Camera))
+                throw new Error("Invalid parent, must be a Camera");
+            if(position.x + dimensions.width > parent.dimensions.width || position.y + dimensions.height > parent.dimensions.height)
+                throw new Error("Child camera dimensions exceed parent camera dimensions");
         }
-        const childCamera = new Camera({canvas: parentCamera.canvas, position: {x: position.x , y: position.y}, dimensions, backgroundColor, backgroundImage}, 1000/parentCamera.targetFPS);
-        childCamera.#childCamera = true;
-        childCamera.#parentCamera = parentCamera;
-        parentCamera.#childCameras.push(childCamera);
-        return childCamera;
+        const camera = new Camera({
+            canvas: parent ? parent.canvas : canvas,
+            position: {x: position.x, y: position.y},
+            dimensions, backgroundColor, backgroundImage
+        }, parent ? parent.targetFPS : (targetFPS ?? 60));
+        if(parent) {
+            camera.#childCamera = true;
+            camera.#parentCamera = parent;
+            parent.#childCameras.push(camera);
+        }
+        return applyOptions(camera, options, ['onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
+    }
+    /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
+    static createChildCamera(parentCamera, position, dimensions, backgroundColor=null, backgroundImage=null) {
+        deprecate('Camera.createChildCamera(), use Camera.create({parent, ...})');
+        return Camera.create({parent: parentCamera, position, dimensions, backgroundColor, backgroundImage});
     }
     deleteCamera(camera){
         Camera.cameras = Camera.cameras.filter((cam) => cam !== camera);
@@ -256,7 +283,7 @@ class Camera {
                         y >= origin.y && y <= origin.y + cam.dimensions.height;
         if (inside) {
             cam.#cameraMousePosition = { x: x - origin.x, y: y - origin.y };
-            if (cam.#onMouseMouve) cam.#onMouseMouve(cam.cameraMousePosition);
+            if (cam.#onMouseMove) cam.#onMouseMove(cam.cameraMousePosition);
             cam.#isMouseOver = true;
         } else {
             cam.#isMouseOver = false;
@@ -290,8 +317,8 @@ class Camera {
         this.#scenes.forEach((scene)=>{
             scene.forEach((item)=>{
                 const el = item.el;
-                if(el instanceof Element &&
-                    this._isInViex(el.position.x, el.position.y, el.sprite.width*el.scale, el.sprite.height*el.scale))
+                if(el instanceof GameElement &&
+                    this._isInView(el.position.x, el.position.y, el.sprite.width*el.scale, el.sprite.height*el.scale))
                     this.#visibleElements.push(el);
             });
         });
@@ -316,13 +343,13 @@ class Camera {
     /**
      * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included
      */
-    _isInViex(x,y,width,heigth){
+    _isInView(x,y,width,height){
         return((x+width>this.#scroll.x)&&(x<this.#scroll.x+this.dimensions.width)&&
-        (y+heigth>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
+        (y+height>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
     }
     #isNewFrame(){
         const time = performance.now()
-        if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#targetFPS || this.#updateTime===undefined){
+        if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#frameDuration || this.#updateTime===undefined){
             this.#updateTime = time;
             this.#newFrame = true;
             return true;
@@ -486,16 +513,22 @@ class Camera {
         }
     }
     set targetFPS(targetFPS){
-        this.#targetFPS=1000/targetFPS;
+        if(typeof targetFPS !== 'number' || !(targetFPS > 0))
+            throw new Error("Invalid targetFPS, must be a number > 0");
+        this.#targetFPS = targetFPS;
+        this.#frameDuration = 1000/targetFPS;
     }
     set toleranceDelta(tolerance){
         this.#toleranceDelta=tolerance;
     }
-    set onMouseMouve(callback){
+    set onMouseMove(callback){
         if(typeof callback !== 'function') {
             throw new Error("Invalid callback, must be a function");
         }
-        this.#onMouseMouve = callback;
+        this.#onMouseMove = callback;
+    }
+    set name(name){
+        this.#name = checkName(name);
     }
     set onUpdate(callback){
         if(typeof callback !== 'function'){
@@ -562,11 +595,18 @@ class Camera {
     get targetFPS() {
         return this.#targetFPS;
     }
+    /** Duration of a frame in ms (internal use) */
+    get _frameDuration() {
+        return this.#frameDuration;
+    }
     get toleranceDelta() {
         return this.#toleranceDelta;
     }
-    get onMouseMouve(){
-        return this.#onMouseMouve;
+    get onMouseMove(){
+        return this.#onMouseMove;
+    }
+    get name(){
+        return this.#name;
     }
     get cameraMousePosition(){
         return this.#cameraMousePosition;
@@ -590,4 +630,5 @@ class Camera {
         return this.#isMouseOver;
     }
 }
+deprecatedAlias(Camera, 'onMouseMouve', 'onMouseMove');
 export  {Camera};

@@ -1,3 +1,4 @@
+import { applyOptions, checkOptions, checkName } from "./options.js";
 class Text {
     #textInfos={
         font:"24px arial",
@@ -29,7 +30,9 @@ class Text {
         "grad",
     ]
     #updateEffect=false;
+    #name = null;
     static motionedEffects = ["wave","shake"];
+    // Use Text.create()
     constructor(value,width,height){
         this.#value = value;
         this.#originalValue = value;
@@ -41,6 +44,39 @@ class Text {
         this.#canvas.height = height;
         this.#updateEffect = true;
         this.#updateCanvas();
+    }
+    /**
+     * Create a text, drawn on its own canvas (see text.canvas)
+     * @param {object} options
+     * @param {string} options.value - The text, effects allowed e.g. "${wave hello} ${red world}" (default "")
+     * @param {object} options.dimensions - Dimensions of the text area {width,height} (default {width:100,height:100})
+     * @param {string} options.font - CSS font (default "24px arial")
+     * @param {string} options.color - Text color (default "black")
+     * @param {string} options.textAlign - 'start','end','left','right' or 'center' (default 'start')
+     * @param {string} options.textBaseline - Canvas textBaseline (default 'alphabetic')
+     * @param {string} options.textDirection - 'ltr','rtl' or 'inherit' (default 'inherit')
+     * @param {number} options.lineHeight - Space between two lines in pixels (default 3)
+     * @param {number} options.amplitude - Default amplitude of the effects in pixels (default 5)
+     * @param {number} options.frequency - Default number of frames between two updates of an effect (default 9)
+     * @param {number} options.speed - Default speed of the effects (default 3)
+     * @param {number} options.duration - Default duration of the effects in seconds, 0 for infinite (default 0)
+     * @param {string} options.name - Name of the text (default null)
+     * @returns {Text}
+     */
+    static create(options){
+        options = checkOptions(options, 'Text');
+        const {value = "", dimensions = {width:100, height:100}} = options;
+        if(typeof value !== 'string')
+            throw new Error('Text.create: value must be a string');
+        if(!(dimensions instanceof Object) || typeof dimensions.width !== 'number' || typeof dimensions.height !== 'number')
+            throw new Error('Text.create: dimensions must be {width, height}');
+        const text = new Text("", dimensions.width, dimensions.height);
+        applyOptions(text, options,
+            ['amplitude', 'frequency', 'speed', 'duration', 'font', 'color', 'textAlign', 'textBaseline', 'textDirection', 'lineHeight', 'name'],
+            'Text', ['value', 'dimensions']);
+        // Value set last: the effect parameters above are read when the text effects are parsed
+        text.value = value;
+        return text;
     }
     // Public methodes
     addGradient(name,gradient){
@@ -349,54 +385,54 @@ class Text {
     #checkTextEffects(words) {
         this.#textEffects = [];
         const effectList = [];
-        const activeEffectsStack = []; // Pile pour gérer l'imbrication des effets
-        const cleanWords = []; // Contiendra les mots nettoyés de leurs balises
+        const activeEffectsStack = []; // Stack to handle nested effects
+        const cleanWords = []; // Will hold the words stripped of their tags
 
         for (let i = 0; i < words.length; i++) {
             let word = words[i];
-            let currentWordIndex = cleanWords.length; // L'index réel du mot dans le tableau final
+            let currentWordIndex = cleanWords.length; // Actual index of the word in the final array
 
-            // 1. Détection de l'ouverture d'un ou plusieurs effets (${effect)
+            // 1. Detect the opening of one or more effects (${effect)
             while (word.startsWith("${")) {
                 const endOfTag = word.indexOf(" ") !== -1 ? word.indexOf(" ") : word.length;
-                // On extrait la chaîne de l'effet, ex: "wave(5,2,5,1.5)"
+                // Extract the effect string, e.g. "wave(5,2,5,1.5)"
                 let effectStr = word.substring(2, word.includes(" ") ? word.indexOf(" ") : word.length);
                 
                 if (effectStr === "") break;
-                // Si l'effet est collé au mot sans espace (ex: ${whiteScore:), on ajuste
+                // If the effect is stuck to the word without a space (e.g. ${whiteScore:), adjust it
                 if (effectStr.includes("}")) {
                     effectStr = effectStr.split("}")[0];
                 }
 
-                // On parse et on récupère l'index du nouvel effet dans effectList
+                // Parse it and get the index of the new effect in effectList
                 this.#parseEffect(effectStr, currentWordIndex, effectList);
                 const newEffectIndex = effectList.length - 1;
                 
-                // On pousse l'index de l'effet dans la pile des effets actifs
+                // Push the effect index onto the active effects stack
                 activeEffectsStack.push(newEffectIndex);
 
-                // On retire la balise d'ouverture du mot courant
+                // Remove the opening tag from the current word
                 word = word.substring(word.indexOf(effectStr) + effectStr.length).trim();
                 if (word.startsWith(" ")) word = word.trimStart();
             }
 
-            // 2. Détection de la fermeture d'un ou plusieurs effets (})
+            // 2. Detect the closing of one or more effects (})
             let closingCount = 0;
             while (word.endsWith("}")) {
                 closingCount++;
-                word = word.slice(0, -1); // On retire le '}'
+                word = word.slice(0, -1); // Remove the '}'
             }
 
-            // Si le mot n'est pas devenu vide après nettoyage, on l'ajoute
+            // If the word is not empty after cleaning, add it
             if (word.length > 0) {
                 cleanWords.push(word);
             }
 
-            // 3. Assigner le endIndex aux effets qui se ferment après ce mot
+            // 3. Assign the endIndex to the effects closing after this word
             for (let c = 0; c < closingCount; c++) {
                 if (activeEffectsStack.length > 0) {
                     const effectIndex = activeEffectsStack.pop();
-                    // L'index de fin est le dernier mot ajouté (cleanWords.length - 1)
+                    // The end index is the last added word (cleanWords.length - 1)
                     effectList[effectIndex].endIndex = cleanWords.length - 1;
                 }
             }
@@ -404,9 +440,9 @@ class Text {
 
         this.#textEffects = effectList;
         this.#updateEffect = false;
-        this.#value = cleanWords.join(' '); // Recrée le texte propre complet
+        this.#value = cleanWords.join(' '); // Rebuild the full clean text
         
-        // Remplacer le tableau words original par le tableau nettoyé
+        // Replace the original words array with the cleaned one
         words.length = 0;
         words.push(...cleanWords);
     }
@@ -480,6 +516,28 @@ class Text {
         this.#textInfos.direction = direction;
         this.#updateCanvas();
     }
+    set color(color){
+        this.#textInfos.color = color;
+        this.#updateCanvas();
+    }
+    set lineHeight(lineHeight){
+        if(typeof lineHeight !== 'number')
+            throw new Error('Invalid lineHeight, must be a number');
+        this.#textInfos.lineHeight = lineHeight;
+        this.#updateCanvas();
+    }
+    set dimensions(dimensions){
+        if(!(dimensions instanceof Object) || typeof dimensions.width !== 'number' || typeof dimensions.height !== 'number')
+            throw new Error('Invalid dimensions, must be {width, height}');
+        this.#width = dimensions.width;
+        this.#height = dimensions.height;
+        this.#canvas.width = dimensions.width;
+        this.#canvas.height = dimensions.height;
+        this.#updateCanvas();
+    }
+    set name(name){
+        this.#name = checkName(name);
+    }
     set width(width){
         this.#width = width;
         this.#canvas.width = width;
@@ -518,6 +576,18 @@ class Text {
     }
     get textDirection(){
         return this.#textInfos.direction;
+    }
+    get color(){
+        return this.#textInfos.color;
+    }
+    get lineHeight(){
+        return this.#textInfos.lineHeight;
+    }
+    get dimensions(){
+        return {width: this.#width, height: this.#height};
+    }
+    get name(){
+        return this.#name;
     }
     get canvas(){
         return this.#canvas;

@@ -65,7 +65,7 @@ class maskLightEngine {
         const offsetY = this.#mask.y + this.#lastScroll.y;
         // Only keep emitters visible in the camera (scrolling included)
         const visibleEmitters = this.#lightEmitters.filter(emitter =>
-            cam._isInViex(emitter.x-emitter.radius, emitter.y-emitter.radius, emitter.radius*2, emitter.radius*2));
+            cam._isInView(emitter.x-emitter.radius, emitter.y-emitter.radius, emitter.radius*2, emitter.radius*2));
         const renderCtx = this.#RenderCanvas.getContext('2d');
         renderCtx.clearRect(0, 0, this.#RenderCanvas.width, this.#RenderCanvas.height);
         renderCtx.drawImage(this.#maskCanvas, 0, 0);

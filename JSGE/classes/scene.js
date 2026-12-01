@@ -1,10 +1,33 @@
-import { Element } from "./element.js";
+import { GameElement } from "./element.js";
+import { applyOptions, checkOptions, checkName } from "./options.js";
 
 class Scene {
     #elements
     #maxZorder=0;
+    #name = null;
+    // Use Scene.create()
     constructor(){
         this.#elements=[];
+    }
+    /**
+     * Create a scene: a list of objects (elements, entities, gadgets, particle emitters...) drawn together
+     * @param {object} options
+     * @param {string} options.name - Name of the scene (default null)
+     * @returns {Scene}
+     */
+    static create(options){
+        options = checkOptions(options, 'Scene');
+        return applyOptions(new Scene(), options, ['name'], 'Scene');
+    }
+    /**
+     * Get the first object of the scene having this name
+     * @param {string} name
+     * @returns {object|null}
+     */
+    get(name){
+        if(typeof name !== 'string') return null;
+        const item = this.#elements.find((el)=>el.el.name === name);
+        return item ? item.el : null;
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -12,7 +35,7 @@ class Scene {
             return;
         }
         this.#elements.push({el:elem,zOrder:zOrder});
-        if(elem instanceof Element)
+        if(elem instanceof GameElement)
             elem._addScene(this);
         if(zOrder<this.#maxZorder){
             this.#elements.sort((a,b)=>a.zOrder-b.zOrder);
@@ -21,14 +44,14 @@ class Scene {
         }
     }
     addArray(elems,zOrder=0){
-        if(!Array.isArray(elems)) throw new Error('Invalid elements, must be an array of Element !');
+        if(!Array.isArray(elems)) throw new Error('Invalid elements, must be an array of GameElement !');
         elems.forEach((elem) => {
             this.add(elem,zOrder);
         });
     }
     remove(elem){
         this.#elements=this.#elements.filter((el)=>el.el !== elem);
-        if(elem instanceof Element)
+        if(elem instanceof GameElement)
             elem._removeScene(this);
     }
     zOrder(elem,zOrder){
@@ -43,6 +66,12 @@ class Scene {
     }
     draw(cam){
         cam._addToDrawScene(this.#elements);
+    }
+    set name(name){
+        this.#name = checkName(name);
+    }
+    get name(){
+        return this.#name;
     }
 
 }
