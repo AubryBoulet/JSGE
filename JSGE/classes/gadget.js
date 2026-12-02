@@ -1,6 +1,6 @@
 import { Text } from "./text.js";
 import { Camera } from "./camera.js";
-import { deprecatedAlias, checkName } from "./options.js";
+import { deprecatedAlias, checkName, compact } from "./options.js";
 
 /* ------------------------------------------------------------------
    Normalisation des valeurs de style.
@@ -71,6 +71,29 @@ function normalizePadding(value) {
     return { top, right, bottom, left };
 }
 
+/* ------------------------------------------------------------------
+   Export: normalized values back to the formats accepted by the setters
+------------------------------------------------------------------ */
+function borderRadiusToJSON(radius) {
+    return [radius.tl, radius.tr, radius.bl, radius.br];
+}
+
+function paddingToJSON({ top, right, bottom, left }) {
+    if (top === right && top === bottom && top === left) return top;
+    return [top, right, bottom, left];
+}
+
+function styleToJSON(style) {
+    if (style === null || style === undefined) return null;
+    const out = {};
+    if ('backgroundColor' in style) out.backgroundColor = style.backgroundColor;
+    if ('color' in style) out.color = style.color;
+    if ('border' in style) out.border = style.border ? { ...style.border } : null;
+    if ('borderRadius' in style) out.borderRadius = borderRadiusToJSON(style.borderRadius);
+    if ('boxShadow' in style) out.boxShadow = style.boxShadow.map((shadow) => ({ ...shadow }));
+    return out;
+}
+
 function assertFunction(callback) {
     if (typeof callback !== 'function')
         throw new Error('Invalid callback, must be a function');
@@ -139,6 +162,37 @@ class Gadget {
         Gadget.gadgets = Gadget.gadgets.filter((gadget) => gadget !== this);
         this.#mouseOver = false;
         this.#active = false;
+    }
+
+    /**
+     * Export the gadget: the options of create() (Button / TextArea add their own options).
+     * Callbacks (onClick...) are not exported here, they are handled by Project. Text gradients and transitions are not exported.
+     * hoverStyle / activeStyle are always exported (null included) so the defaults of create() are not applied again.
+     * @returns {object}
+     */
+    toJSON() {
+        const infos = this.#drawInfos;
+        const json = {
+            name: this.#name,
+            value: this.#textValue ? this.#textValue._rawValue : "",
+            position: { x: this.#position.x, y: this.#position.y },
+            dimensions: { width: this.#dimensions.width, height: this.#dimensions.height },
+            backgroundColor: infos.backgroundColor,
+            color: infos.color,
+            border: infos.border ? { ...infos.border } : null,
+            borderRadius: infos.borderRadius ? borderRadiusToJSON(infos.borderRadius) : undefined,
+            boxShadow: infos.boxShadow ? infos.boxShadow.map((shadow) => ({ ...shadow })) : undefined,
+            padding: paddingToJSON(this.#padding),
+        };
+        if (this.#textValue) {
+            json.font = this.#textValue.font;
+            json.textAlign = this.#textValue.textAlign;
+            json.textBaseline = this.#textValue.textBaseline;
+            json.textDirection = this.#textValue.textDirection;
+        }
+        json.hoverStyle = styleToJSON(this.#hoverStyle);
+        json.activeStyle = styleToJSON(this.#activeStyle);
+        return compact(json);
     }
 
     // Events

@@ -29,6 +29,24 @@ class Scene {
         const item = this.#elements.find((el)=>el.el.name === name);
         return item ? item.el : null;
     }
+    /**
+     * Export the scene: its name and its objects, each one with its type and zOrder:
+     * {name, objects:[{type, zOrder, ...object.toJSON()}]}
+     * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
+     * @returns {object}
+     */
+    toJSON(){
+        const objects = [];
+        this.#elements.forEach(({el, zOrder}) => {
+            const type = el?.constructor?.jsonType;
+            if(typeof type !== 'string' || typeof el.toJSON !== 'function'){
+                console.warn('[JSGE] Scene.toJSON: object cannot be exported, ignored', el);
+                return;
+            }
+            objects.push({type, zOrder, ...el.toJSON()});
+        });
+        return {name: this.name, objects};
+    }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
             console.warn('Scene.add: element already in this scene, ignored. Use zOrder() to change its zOrder.', elem);
@@ -72,6 +90,10 @@ class Scene {
     }
     get name(){
         return this.#name;
+    }
+    // Objects of the scene with their zOrder, in drawing order (internal use: export)
+    get _items(){
+        return this.#elements.map(({el, zOrder}) => ({el, zOrder}));
     }
 
 }

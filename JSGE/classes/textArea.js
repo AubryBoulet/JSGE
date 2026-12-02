@@ -2,6 +2,7 @@ import { Gadget } from './gadget.js';
 import { applyOptions, checkOptions } from "./options.js";
 
 class TextArea extends Gadget {
+    static jsonType = 'TextArea'; // Type written in the exported scenes
     // Default style of a text area: no background, no border, no hover / active style
     static #defaultStyle = {
         backgroundColor: "transparent",
@@ -54,6 +55,19 @@ class TextArea extends Gadget {
         const textArea = new TextArea({ position: { x: position.x, y: position.y }, dimensions, value });
         return applyOptions(textArea, { ...TextArea.#defaultStyle, ...options }, TextArea.#optionKeys, 'TextArea',
             ['value', 'position', 'dimensions']);
+    }
+
+    /**
+     * Export the text area: the options of TextArea.create()
+     * @returns {object}
+     */
+    toJSON() {
+        const json = super.toJSON();
+        if (this.value !== undefined) { // Only when the inner text exists (reading _text would create it)
+            json.letterByLetter = this.letterByLetter;
+            json.framesPerLetter = this.framesPerLetter;
+        }
+        return json;
     }
 
     // Public methods

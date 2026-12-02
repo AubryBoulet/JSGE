@@ -75,4 +75,48 @@ function checkName(name) {
     return name;
 }
 
-export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName };
+/**
+ * Check that a value can be written to JSON as is (string, finite number, boolean, null,
+ * array or plain object of such values)
+ */
+function isJSONValue(value) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (Array.isArray(value)) return value.every(isJSONValue);
+    if (typeof value === 'object') {
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) return false; // Class instance (Sprite, Entity, Image...)
+        return Object.values(value).every(isJSONValue);
+    }
+    return false; // function, undefined, symbol, bigint
+}
+
+/**
+ * Export the properties added with assign() (own enumerable properties of the object).
+ * Values that cannot be written to JSON (functions, references to other objects...) are skipped with a warning.
+ * @returns {object|undefined} undefined when there is nothing to export
+ */
+function exportAssigns(target, className) {
+    const assigns = {};
+    for (const key of Object.keys(target)) {
+        const value = target[key];
+        if (isJSONValue(value)) {
+            assigns[key] = structuredClone(value);
+        } else {
+            console.warn(`[JSGE] ${className}.toJSON: assigned property "${key}" cannot be exported to JSON, ignored`);
+        }
+    }
+    return Object.keys(assigns).length ? assigns : undefined;
+}
+
+/**
+ * Remove the undefined values of an exported object (keeps the JSON output clean)
+ */
+function compact(object) {
+    for (const key of Object.keys(object)) {
+        if (object[key] === undefined) delete object[key];
+    }
+    return object;
+}
+
+export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact };

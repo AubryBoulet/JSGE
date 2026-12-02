@@ -1,7 +1,8 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
     #position;
@@ -18,10 +19,13 @@ class Entity {
     #cliped;
     #flippedX = false;
     #flippedY = false;
+    #angle = 0;
+    #origin = null;
     #autoUpdate = true;
     #name = null;
     #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
+    static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
@@ -48,6 +52,9 @@ class Entity {
      * @param {number} options.gravityAcceleration - Falling speed added on each frame (default 1)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
      * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
+     * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
+     * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
+     * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
      * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
      * @param {string} options.name - Name of the entity (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
@@ -59,13 +66,41 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['flippedX', 'flippedY', 'autoUpdate', 'name'], 'Entity',
-            ['sprite', 'position', 'scale', 'physic', 'gravity', 'gravityAcceleration', 'acceleration', 'velocity']);
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'name'], 'Entity',
+            ['sprite', 'position', 'scale', 'physic', 'gravity', 'gravityAcceleration', 'acceleration', 'velocity', 'angle']);
+        if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
         if (assigns) {
             entity.assign(assigns, {overwrite});
         }
         return entity;
+    }
+    /**
+     * Export the entity: the options of Entity.create(), with the sprite given by its name.
+     * The properties added with assign() are exported in `assigns` (JSON values only).
+     * Collisions with other entities (addColisionWithEntity) are not exported.
+     * @returns {object}
+     */
+    toJSON(){
+        const copy = (value) => (value !== null && typeof value === 'object') ? {...value} : value;
+        return compact({
+            name: this.name,
+            sprite: this.sprite?.name ?? null,
+            position: {x: this.position.x, y: this.position.y},
+            scale: this.scale,
+            physic: this.physic,
+            gravity: this.gravity,
+            gravityAcceleration: this.gravityAcceleration,
+            acceleration: copy(this.acceleration),
+            velocity: copy(this.velocity),
+            currentAnimation: this.currentAnimation?.animationName,
+            flippedX: this.flippedX,
+            flippedY: this.flippedY,
+            angle: this.angle,
+            origin: this.origin,
+            autoUpdate: this.autoUpdate,
+            assigns: exportAssigns(this, 'Entity'),
+        });
     }
     // Public methodes
     draw(cam,zOrder=0){
@@ -149,23 +184,7 @@ class Entity {
         this.#drawEntiry(cam,dimension,position);
     }
     #drawEntiry(camera,dimension,position) {
-        if(!camera._isInView(position.x, position.y, position.width, position.height))
-            return
-        const ctx = camera.cameraCtx
-        let scaleX =1, scaleY =1;
-        if(this.flippedX || this.flippedY){
-            if(this.flippedX) {scaleX = -1;position.x = -position.x;position.width = -position.width}
-            if(this.flippedY) {scaleY = -1;position.y = -position.y;position.height = -position.height}
-            ctx.save();
-            ctx.scale(scaleX,scaleY);
-        }
-        ctx.drawImage(this.sprite.image,
-            dimension.x,dimension.y,dimension.width,dimension.height,
-            position.x,position.y,position.width,position.height
-        )
-        if(this.flippedX || this.flippedY){
-            ctx.restore();
-        }
+        drawSprite(camera, this, dimension, position);
     }
     #updateAnimationFrame(){
         this.currentAnimation.elapsedFrames++;
@@ -283,19 +302,32 @@ class Entity {
             });
         });
     }
-    // Hitbox in world coordinates: the current animation hitbox if any, the whole sprite otherwise
+    // Hitbox in world coordinates: the current animation hitbox if any, the whole sprite otherwise,
+    // moved by the rotation (see rotation.js)
     static #hitBox(obj){
         const anim = obj.currentAnimation;
-        return {
+        return moveBox(obj, {
             left: obj.position.x + (anim ? anim.frameHitBox.startWidth * obj.scale : 0),
             right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : obj.sprite.width * obj.scale),
             top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
             bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : obj.sprite.height * obj.scale)
-        };
+        });
     }
     static #isColliding(a, b){
         const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
         return A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top;
+    }
+
+    /**
+     * Rotate the sprite around its origin (see origin), clockwise in degrees.
+     * The hitbox keeps its size and orientation: it only follows its center, rotated around the origin.
+     * @param {number} angle - Angle in degrees
+     * @param {object} options
+     * @param {boolean} options.relative - Add the angle to the current one (default true), false to set it
+     */
+    rotate(angle, { relative = true } = {}) {
+        if (typeof relative !== 'boolean') throw new Error('Invalid relative, must be a boolean');
+        this.#angle = normalizeAngle(relative ? this.#angle + normalizeAngle(angle) : angle);
     }
 
     // Setters
@@ -365,6 +397,9 @@ class Entity {
             this.#flippedY = flipped;
         } else {throw new Error('Invalid value for flippedY, must be a boolean');}
     }
+    set origin(origin){
+        this.#origin = checkOrigin(origin);
+    }
     set name(name){
         this.#name = checkName(name);
     }
@@ -412,6 +447,14 @@ class Entity {
     }
     get flippedY(){
         return this.#flippedY;
+    }
+    /** Rotation angle in degrees, clockwise, in [0, 360[ (read only, see rotate()) */
+    get angle(){
+        return this.#angle;
+    }
+    /** Rotation origin {x, y} in frame pixels, null for the center of the frame */
+    get origin(){
+        return this.#origin ? {...this.#origin} : null;
     }
     get name(){
         return this.#name;

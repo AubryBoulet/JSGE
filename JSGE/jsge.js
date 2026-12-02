@@ -9,8 +9,9 @@ import { Scene } from "./classes/scene.js";
 import { GameElement } from "./classes/element.js";
 import { Text } from "./classes/text.js";
 import { ParticleEmitter } from "./classes/particleEmitter.js";
+import { Project } from "./classes/project.js";
 
-export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter };
+export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project };
 
-const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter };
+const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project };
 export default JSGE;

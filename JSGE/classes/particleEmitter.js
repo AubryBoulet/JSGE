@@ -24,6 +24,8 @@ class ParticleEmitter {
     static #optionKeys = ['position', 'emissionRate', 'particlesPerEmission', 'emissionDuration', 'dimensions', 'lifetime',
         'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'name'];
 
+    static jsonType = 'ParticleEmitter'; // Type written in the exported scenes
+
     // Use ParticleEmitter.create()
     constructor(x = 0, y = 0) {
         this.#position = {x, y};
@@ -49,6 +51,19 @@ class ParticleEmitter {
     static create(options) {
         options = checkOptions(options, 'ParticleEmitter');
         return applyOptions(new ParticleEmitter(), options, ParticleEmitter.#optionKeys, 'ParticleEmitter');
+    }
+
+    /**
+     * Export the emitter: the options of ParticleEmitter.create() (the live particles are not exported)
+     * @returns {object}
+     */
+    toJSON() {
+        const json = {};
+        for (const key of ParticleEmitter.#optionKeys) {
+            const value = this[key];
+            json[key] = (value !== null && typeof value === 'object') ? { ...value } : value;
+        }
+        return json;
     }
 
     // Public methods

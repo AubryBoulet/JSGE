@@ -3,6 +3,8 @@ import { applyOptions, checkOptions, deprecate } from "./options.js";
 class Button extends Gadget {
     #backgroundType = 'color';
     #backgroundInfos;
+    #backgroundImageSrc; // Path given to backgroundImage (exported by toJSON)
+    static jsonType = 'Button'; // Type written in the exported scenes
     // Default style of a button, the options given to Button.create() override it
     static #defaultStyle = {
         borderRadius: [5],
@@ -66,6 +68,16 @@ class Button extends Gadget {
             ['value', 'position', 'dimensions']);
     }
 
+    /**
+     * Export the button: the options of Button.create()
+     * @returns {object}
+     */
+    toJSON() {
+        const json = super.toJSON();
+        if (this.#backgroundImageSrc !== undefined) json.backgroundImage = this.#backgroundImageSrc;
+        return json;
+    }
+
     // Setters
     /**
      * Load an image to use as background.
@@ -75,6 +87,7 @@ class Button extends Gadget {
         if (typeof backgroundImage !== 'string')
             throw new Error('Invalid backgroundImage, must be an image path');
         console.warn('[JSGE] Button.backgroundImage: background images are not rendered yet, the background color is used.');
+        this.#backgroundImageSrc = backgroundImage;
         const img = new Image();
         img.onload = () => {
             this.#backgroundType = 'image';

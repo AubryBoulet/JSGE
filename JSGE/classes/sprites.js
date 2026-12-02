@@ -9,6 +9,7 @@ class Sprite {
     #height;
     #ctx;
     #name = null;
+    #src = null; // Path given to Sprite.load() (image.src returns an absolute URL), null for Sprite.create()
     // Use Sprite.create() or Sprite.load()
     constructor(imageSrc,animate,width,height) {
         if(!imageSrc) {
@@ -30,7 +31,10 @@ class Sprite {
      * Load a sprite from an image (asynchronous)
      * @param {object} options
      * @param {string} options.src - Path of the image
-     * @param {boolean} options.animate - The image is a sprite sheet (default false)
+     * @param {boolean} options.animate - The image is a sprite sheet (default false, true if animations is given)
+     * @param {object} options.animations - Sprite sheet layout and animations, applied once the image is loaded:
+     *   {column, row, frameRate, list:[{name, start, end, frameRate, frameWidth, frameHeight, hitBox:{startWidth,endWidth,startHeight,endHeight}}]}
+     *   (column / row / frameRate default 1, list default [], in list only name / start / end are required)
      * @param {string} options.name - Name of the sprite (default null)
      * @returns {Promise<Sprite>} Resolved once the image is loaded
      */
@@ -40,18 +44,23 @@ class Sprite {
             options = {src: options, animate: legacyAnimate};
         }
         options = checkOptions(options, 'Sprite');
-        const {src, animate = false} = options;
+        const {src} = options;
         if(typeof src !== 'string' || src === '')
             throw new Error('Sprite.load: src must be a non empty string');
+        const animations = Sprite.#checkAnimations(options.animations, 'load');
+        const animate = Sprite.#checkAnimate(options.animate, animations, 'load');
         const sprite = new Sprite(src,animate);
-        applyOptions(sprite, options, ['name'], 'Sprite', ['src', 'animate']);
+        sprite.#src = src;
+        applyOptions(sprite, options, ['name'], 'Sprite', ['src', 'animate', 'animations']);
         return new Promise((resolve, reject) => {
             sprite.image.onload = () => {
                 sprite.#imageLoaded = true;
-                if(sprite.animate) {
+                sprite.initSpriteSheet(); // Size of the whole image, sprite sheet or not (like Sprite.create)
+                if(sprite.animate)
                     sprite.animations.initSpritSheet();
-                } else {
-                    sprite.initSpriteSheet();
+                if(animations) {
+                    try { sprite.#applyAnimations(animations); }
+                    catch(error) { reject(error); return; }
                 }
                 resolve(sprite);
             }
@@ -64,7 +73,8 @@ class Sprite {
      * Create an empty sprite (a canvas to draw on, see sprite.ctx)
      * @param {object} options
      * @param {object} options.dimensions - Dimensions of the sprite {width,height}
-     * @param {boolean} options.animate - The sprite is a sprite sheet (default false)
+     * @param {boolean} options.animate - The sprite is a sprite sheet (default false, true if animations is given)
+     * @param {object} options.animations - Sprite sheet layout and animations, see Sprite.load
      * @param {string} options.name - Name of the sprite (default null)
      * @returns {Sprite}
      */
@@ -74,11 +84,87 @@ class Sprite {
             options = {dimensions: {width: options, height: legacyHeight}, animate: legacyAnimate};
         }
         options = checkOptions(options, 'Sprite');
-        const {dimensions, animate = false} = options;
+        const {dimensions} = options;
         if(!(dimensions instanceof Object) || typeof dimensions.width !== 'number' || typeof dimensions.height !== 'number')
             throw new Error('Sprite.create: dimensions must be {width, height}');
+        const animations = Sprite.#checkAnimations(options.animations, 'create');
+        const animate = Sprite.#checkAnimate(options.animate, animations, 'create');
         const sprite = new Sprite(null,animate,dimensions.width,dimensions.height);
-        return applyOptions(sprite, options, ['name'], 'Sprite', ['dimensions', 'animate']);
+        if(animations) sprite.#applyAnimations(animations);
+        return applyOptions(sprite, options, ['name'], 'Sprite', ['dimensions', 'animate', 'animations']);
+    }
+
+    // animate defaults to true when animations are given, an explicit false with animations is an error
+    static #checkAnimate(animate, animations, method) {
+        if(animate === undefined) return !!animations;
+        if(typeof animate !== 'boolean')
+            throw new Error(`Sprite.${method}: animate must be a boolean`);
+        if(animate === false && animations)
+            throw new Error(`Sprite.${method}: animations given with animate false`);
+        return animate;
+    }
+    // Validate the animations option before any image loading, returns it with its defaults
+    static #checkAnimations(animations, method) {
+        if(animations === undefined || animations === null) return null;
+        const error = (message) => new Error(`Sprite.${method}: animations${message}`);
+        if(typeof animations !== 'object' || Array.isArray(animations))
+            throw error(' must be an object {column, row, frameRate, list}');
+        const {column = 1, row = 1, frameRate = 1, list = []} = animations;
+        const isPositiveInt = (value) => Number.isInteger(value) && value > 0;
+        if(!isPositiveInt(column) || !isPositiveInt(row))
+            throw error('.column and animations.row must be integers > 0');
+        if(typeof frameRate !== 'number' || !(frameRate > 0))
+            throw error('.frameRate must be a number > 0');
+        if(!Array.isArray(list))
+            throw error('.list must be an array');
+        const names = new Set();
+        list.forEach((anim, i) => {
+            if(typeof anim !== 'object' || anim === null)
+                throw error(`.list[${i}] must be an object`);
+            if(typeof anim.name !== 'string' || anim.name === '')
+                throw error(`.list[${i}].name must be a non empty string`);
+            if(names.has(anim.name))
+                throw error(`.list: duplicate animation name "${anim.name}"`);
+            names.add(anim.name);
+            if(!Number.isInteger(anim.start) || !Number.isInteger(anim.end) || anim.start < 0 || anim.end < anim.start || anim.end >= column * row)
+                throw error(`.list[${i}] ("${anim.name}"): start / end must be integers, 0 <= start <= end < column * row`);
+            if(anim.hitBox !== undefined) {
+                const keys = ['startWidth', 'endWidth', 'startHeight', 'endHeight'];
+                if(typeof anim.hitBox !== 'object' || anim.hitBox === null || !keys.every((key) => typeof anim.hitBox[key] === 'number'))
+                    throw error(`.list[${i}] ("${anim.name}"): hitBox must be {startWidth, endWidth, startHeight, endHeight}`);
+            }
+        });
+        return {column, row, frameRate, list};
+    }
+    // Apply a checked animations option (the image size must be known)
+    #applyAnimations({column, row, frameRate, list}) {
+        const animations = this.animations;
+        animations.column = column; // Setters recompute the frame size
+        animations.row = row;
+        animations.frameRate = frameRate;
+        list.forEach((anim) => {
+            animations.createAnimationFrames(anim.start, anim.end, anim.name, anim.frameRate, anim.frameWidth, anim.frameHeight); // Sheet frameRate used by default
+            if(anim.hitBox) {
+                const {startWidth, endWidth, startHeight, endHeight} = anim.hitBox;
+                animations.setAnimationFrameHitBox(anim.name, startWidth, endWidth, startHeight, endHeight);
+            }
+        });
+    }
+
+    /**
+     * Export the sprite: the options of Sprite.load (loaded image) or Sprite.create (the drawing of a created sprite is not exported)
+     * @returns {object}
+     */
+    toJSON() {
+        const json = {name: this.name};
+        if(this.#src !== null) {
+            json.src = this.#src;
+        } else {
+            json.dimensions = {width: this.width, height: this.height};
+        }
+        json.animate = this.animate;
+        if(this.animate) json.animations = this.animations.toJSON();
+        return json;
     }
 
     initSpriteSheet(){
@@ -136,6 +222,10 @@ class Sprite {
     }
     get name() {
         return this.#name;
+    }
+    /** Path given to Sprite.load(), null for a sprite made with Sprite.create() */
+    get src() {
+        return this.#src;
     }
 }
 

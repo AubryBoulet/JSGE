@@ -28,7 +28,7 @@ class Animation {
      * @param {number} frameHeight - The height of each frame (use default frame height if not specified)
      * @returns {void}
      ***/
-    createAnimationFrames(startFrame,endFrame,animationName,frameRate=1,frameWidth=undefined,frameHeight=undefined){
+    createAnimationFrames(startFrame,endFrame,animationName,frameRate=undefined,frameWidth=undefined,frameHeight=undefined){
         const frames = [];
         for (let i = startFrame; i <= endFrame; i++) {
             const row = Math.floor(i / this.column);
@@ -37,6 +37,8 @@ class Animation {
         }
         const animation = {
             frameRate:frameRate || this.frameRate,
+            startFrame:startFrame, // Kept to rebuild the animation (export)
+            endFrame:endFrame,
             currentFrame:0,
             frames:frames,
             animationName:animationName,
@@ -79,6 +81,24 @@ class Animation {
         }
     }
 
+    /**
+     * Export the sprite sheet layout and its animations, in the format of the Sprite.create / Sprite.load animations option
+     * (frameWidth / frameHeight / hitBox only when they differ from the sheet values)
+     * @returns {object} {column, row, frameRate, list:[{name, start, end, frameRate, frameWidth, frameHeight, hitBox}]}
+     */
+    toJSON(){
+        const list = this.#animationFrames.map((animation) => {
+            const anim = {name: animation.animationName, start: animation.startFrame, end: animation.endFrame, frameRate: animation.frameRate};
+            if(animation.frameWidth !== this.frameWidth) anim.frameWidth = animation.frameWidth;
+            if(animation.frameHeight !== this.frameHeight) anim.frameHeight = animation.frameHeight;
+            const box = animation.frameHitBox;
+            if(box.startWidth !== 0 || box.startHeight !== 0 || box.endWidth !== animation.frameWidth || box.endHeight !== animation.frameHeight)
+                anim.hitBox = {startWidth: box.startWidth, endWidth: box.endWidth, startHeight: box.startHeight, endHeight: box.endHeight};
+            return anim;
+        });
+        return {column: this.column, row: this.row, frameRate: this.frameRate, list};
+    }
+
     // Setters
     set image(image) {
         this.#image = image;
@@ -113,6 +133,9 @@ class Animation {
     }
     get column() {
         return this.#column;
+    }
+    get frameRate() {
+        return this.#frameRate;
     }
     get frameWidth() {
         return this.#frameWidth;

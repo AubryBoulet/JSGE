@@ -85,6 +85,30 @@ class Text {
         text.value = value;
         return text;
     }
+    /**
+     * Export the text: the options of Text.create(), the value with its effects markup.
+     * Gradients (addGradient) are not exported.
+     * @returns {object}
+     */
+    toJSON(){
+        return {
+            name: this.name,
+            value: this._rawValue,
+            dimensions: {width: this.#width, height: this.#height},
+            font: this.font,
+            color: this.color,
+            textAlign: this.textAlign,
+            textBaseline: this.textBaseline,
+            textDirection: this.textDirection,
+            lineHeight: this.lineHeight,
+            amplitude: this.amplitude,
+            frequency: this.frequency,
+            speed: this.speed,
+            duration: this.duration,
+            letterByLetter: this.letterByLetter,
+            framesPerLetter: this.framesPerLetter,
+        };
+    }
     // Public methodes
     addGradient(name,gradient){
         this.#gradientRegistry.set(name,gradient);
@@ -660,6 +684,10 @@ class Text {
             if(i < words.length) text += words[i];
         }
         return text;
+    }
+    // The text as it was given, effects markup included (internal use: export)
+    get _rawValue(){
+        return this.#originalValue.replace(/\r\n?/g, '\n');
     }
     get font(){
         return this.#textInfos.font;

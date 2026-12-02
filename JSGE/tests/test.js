@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project } from "../jsge.js";
 
 const results = [];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -701,6 +701,330 @@ await test('text lines', async () => {
     // A word wider than the text: alone on its line, overflowing, no infinite loop
     const narrow = Text.create({ value: 'a MMMMMMMMMM b', dimensions: { width: 60, height: 200 }, font: '30px arial' });
     check('mot trop long : seul sur sa ligne', bands(narrow).length === 3, JSON.stringify(bands(narrow)));
+});
+
+// ---------------------------------------------------------------- Sprite animations option + Entity currentAnimation (import / export groundwork)
+await test('options animations / currentAnimation', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Sheet of 4 columns x 1 row, 10x10 frames: red, blue, red, blue
+    const sheet = Sprite.create({
+        dimensions: { width: 40, height: 10 },
+        animations: {
+            column: 4, frameRate: 6,
+            list: [
+                { name: 'walk', start: 0, end: 3 },
+                { name: 'jump', start: 1, end: 2, frameRate: 2, hitBox: { startWidth: 1, endWidth: 9, startHeight: 2, endHeight: 8 } },
+            ],
+        },
+    });
+    ['red', 'blue', 'red', 'blue'].forEach((color, i) => { sheet.ctx.fillStyle = color; sheet.ctx.fillRect(i * 10, 0, 10, 10); });
+    check('animations : animate implicite', sheet.animate === true);
+    check('animations : taille des frames', sheet.animations.frameWidth === 10 && sheet.animations.frameHeight === 10);
+    const walk = sheet.animations.getAnimationFrame('walk');
+    const jump = sheet.animations.getAnimationFrame('jump');
+    check('animations : start / end mémorisés', walk.startFrame === 0 && walk.endFrame === 3 && jump.startFrame === 1 && jump.endFrame === 2);
+    check('animations : frameRate de la planche par défaut', walk.frameRate === 6 && jump.frameRate === 2, `${walk.frameRate} / ${jump.frameRate}`);
+    check('animations : hitBox', jump.frameHitBox.startWidth === 1 && jump.frameHitBox.endHeight === 8 && walk.frameHitBox.endWidth === 10);
+
+    check('animations : animate false refusé', throws(() => Sprite.create({ dimensions: { width: 40, height: 10 }, animate: false, animations: { column: 4 } })));
+    check('animations : end hors planche refusé', throws(() => Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, list: [{ name: 'a', start: 0, end: 4 }] } })));
+    check('animations : nom en double refusé', throws(() => Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, list: [{ name: 'a', start: 0, end: 1 }, { name: 'a', start: 2, end: 3 }] } })));
+    check('animations : hitBox incomplète refusée', throws(() => Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, list: [{ name: 'a', start: 0, end: 1, hitBox: { startWidth: 0 } }] } })));
+    check('animations : column invalide refusée', throws(() => Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 0 } })));
+
+    // Sprite.load: the animations are applied once the image is loaded
+    const loaded = await Sprite.load({ src: sheet.image.toDataURL(), animations: { column: 4, row: 1, list: [{ name: 'walk', start: 0, end: 3 }] } });
+    check('Sprite.load : animations appliquées', loaded.animate && loaded.animations.frameWidth === 10 && loaded.animations.getAnimationFrame('walk').frames.length === 4);
+    let rejected = false;
+    try { await Sprite.load({ src: sheet.image.toDataURL(), animations: { column: 4, list: [{ name: 'x', start: 0, end: 9 }] } }); } catch { rejected = true; }
+    check('Sprite.load : animations invalides refusées', rejected);
+
+    // Bug fixes: sheet frameRate used by createAnimationFrames, sprite size of an animated loaded sprite
+    const direct = Sprite.create({ dimensions: { width: 40, height: 10 }, animate: true });
+    direct.animations.column = 4;
+    direct.animations.frameRate = 7;
+    direct.animations.createAnimationFrames(0, 3, 'run');
+    direct.animations.createAnimationFrames(0, 1, 'idle', 3);
+    check('Animation : getter frameRate', direct.animations.frameRate === 7);
+    check('Animation : frameRate de la planche par défaut', direct.animations.getAnimationFrame('run').frameRate === 7 && direct.animations.getAnimationFrame('idle').frameRate === 3);
+    const animatedLoad = await Sprite.load({ src: sheet.image.toDataURL(), animate: true });
+    check('Sprite.load animate : width / height renseignés', animatedLoad.width === 40 && animatedLoad.height === 10, `${animatedLoad.width}x${animatedLoad.height}`);
+
+    // Entity.create({currentAnimation})
+    const c = makeCanvas(40, 20, 'Entity currentAnimation (frame 1 = bleu)');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 40, height: 20 }, backgroundColor: '#000' });
+    const en = Entity.create({ sprite: sheet, currentAnimation: 'jump', position: { x: 0, y: 0 } });
+    check('Entity.create : currentAnimation', en.currentAnimation.animationName === 'jump');
+    await frame(cam, () => en.draw(cam));
+    check('Entity.create : currentAnimation dessinée (frame 1)', eq(px(c, 5, 5), BLUE), JSON.stringify(px(c, 5, 5)));
+    check('Entity.create : animation inconnue refusée', throws(() => Entity.create({ sprite: sheet, currentAnimation: 'fly' })));
+});
+
+// ---------------------------------------------------------------- toJSON (import / export): toJSON -> create -> toJSON gives the same result
+await test('toJSON', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const show = (a, b) => JSON.stringify(a) + ' / ' + JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json)); // What a JSON file gives back
+
+    // Sprite (loaded, with animations) and Sprite.create
+    const sheetCanvas = document.createElement('canvas'); sheetCanvas.width = 40; sheetCanvas.height = 20;
+    const src = sheetCanvas.toDataURL();
+    const sheet = await Sprite.load({ src, name: 'hero', animations: { column: 4, row: 2, frameRate: 4,
+        list: [{ name: 'walk', start: 0, end: 3 }, { name: 'jump', start: 4, end: 7, frameRate: 2, hitBox: { startWidth: 1, endWidth: 9, startHeight: 0, endHeight: 10 } }] } });
+    const sheetJSON = sheet.toJSON();
+    check('Sprite.toJSON : src + animations', sheetJSON.src === src && sheetJSON.animate === true && sheetJSON.animations.column === 4 && sheetJSON.animations.row === 2 && sheetJSON.animations.frameRate === 4);
+    check('Sprite.toJSON : liste (hitBox seulement si modifiée)', same(sheetJSON.animations.list, [
+        { name: 'walk', start: 0, end: 3, frameRate: 4 },
+        { name: 'jump', start: 4, end: 7, frameRate: 2, hitBox: { startWidth: 1, endWidth: 9, startHeight: 0, endHeight: 10 } }]), JSON.stringify(sheetJSON.animations.list));
+    const sheet2 = await Sprite.load(roundTrip(sheetJSON));
+    check('Sprite : aller-retour load', same(sheet2.toJSON(), sheetJSON), show(sheet2.toJSON(), sheetJSON));
+    const block = Sprite.create({ dimensions: { width: 12, height: 8 }, name: 'block' });
+    check('Sprite.toJSON : sprite créé', same(block.toJSON(), { name: 'block', dimensions: { width: 12, height: 8 }, animate: false }), JSON.stringify(block.toJSON()));
+    check('Sprite : aller-retour create', same(Sprite.create(roundTrip(block.toJSON())).toJSON(), block.toJSON()));
+
+    // Entity, with assigns (functions and object references skipped with a warning)
+    const en = Entity.create({ sprite: sheet, name: 'player', position: { x: 5, y: 6 }, scale: 2, physic: true, gravity: 3,
+        velocity: { x: 1, y: 0 }, currentAnimation: 'jump', flippedX: true, autoUpdate: false },
+        [{ hp: 3, inventory: ['key', { gold: 2 }], hit() {}, target: block }]);
+    let enJSON;
+    const w = await warnings(() => { enJSON = en.toJSON(); });
+    check('Entity.toJSON : sprite par nom + currentAnimation', enJSON.sprite === 'hero' && enJSON.currentAnimation === 'jump' && enJSON.physic === true && enJSON.flippedX === true);
+    check('Entity.toJSON : assigns JSON seulement', same(enJSON.assigns, { hp: 3, inventory: ['key', { gold: 2 }] }), JSON.stringify(enJSON.assigns));
+    check('Entity.toJSON : assigns non exportables signalés', w.length === 2 && w.some(m => m.includes('"hit"')) && w.some(m => m.includes('"target"')), w.join('|'));
+    check('Entity.toJSON : copie de la position', (enJSON.position.x = 99, en.position.x === 5));
+    enJSON.position.x = 5;
+    const { assigns: enAssigns, ...enOptions } = roundTrip(enJSON);
+    const en2 = Entity.create({ ...enOptions, sprite: sheet }, [enAssigns]);
+    check('Entity : aller-retour', same(en2.toJSON(), enJSON), show(en2.toJSON(), enJSON));
+
+    // GameElement
+    const el = GameElement.create({ sprite: block, name: 'wall', position: { x: 1, y: 2 }, scale: 3, flippedY: true }, [{ solid: true }]);
+    const elJSON = el.toJSON();
+    const { assigns: elAssigns, ...elOptions } = roundTrip(elJSON);
+    const el2 = GameElement.create({ ...elOptions, sprite: block }, [elAssigns]);
+    check('GameElement : aller-retour', elJSON.sprite === 'block' && elJSON.assigns.solid === true && same(el2.toJSON(), elJSON), show(el2.toJSON(), elJSON));
+
+    // Button: value with markup, normalized styles back to the setters formats, null activeStyle kept
+    const button = Button.create({ value: '${red Play}\nnow', name: 'play', position: { x: 10, y: 20 }, dimensions: { width: 100, height: 40 },
+        padding: [2, 4], border: { color: 'blue', lineWidth: 2 }, borderRadius: [5, 6, 7, 8], boxShadow: { offsetX: 2, offsetY: 2, color: '#000' },
+        hoverStyle: { backgroundColor: 'yellow', borderRadius: [10] }, activeStyle: null, font: '20px arial', textAlign: 'center' });
+    const buttonJSON = button.toJSON();
+    check('Button.toJSON : valeur avec effets', buttonJSON.value === '${red Play}\nnow', buttonJSON.value);
+    check('Button.toJSON : styles', same(buttonJSON.padding, [2, 4, 2, 4]) && same(buttonJSON.borderRadius, [5, 6, 7, 8]) &&
+        same(buttonJSON.hoverStyle, { backgroundColor: 'yellow', borderRadius: [10, 10, 10, 10] }) && buttonJSON.activeStyle === null, JSON.stringify(buttonJSON));
+    const button2 = Button.create(roundTrip(buttonJSON));
+    check('Button : aller-retour', same(button2.toJSON(), buttonJSON) && button2.activeStyle === null, show(button2.toJSON(), buttonJSON));
+    check('Button.toJSON : style par défaut', same(Button.create({}).toJSON().hoverStyle, { backgroundColor: 'darkGrey' }));
+    button.destroy(); button2.destroy();
+
+    // TextArea
+    const area = TextArea.create({ value: 'Hello ${wave world}', dimensions: { width: 200, height: 50 }, letterByLetter: true, framesPerLetter: 3, padding: 5 });
+    const areaJSON = area.toJSON();
+    const area2 = TextArea.create(roundTrip(areaJSON));
+    check('TextArea : aller-retour', areaJSON.letterByLetter === true && areaJSON.framesPerLetter === 3 && areaJSON.padding === 5 && same(area2.toJSON(), areaJSON), show(area2.toJSON(), areaJSON));
+    area.destroy(); area2.destroy();
+
+    // Text
+    const text = Text.create({ value: '${shake Hi}\r\nthere', dimensions: { width: 150, height: 60 }, color: 'red', lineHeight: 5, amplitude: 2, letterByLetter: true, name: 'title' });
+    const textJSON = text.toJSON();
+    check('Text : aller-retour', textJSON.value === '${shake Hi}\nthere' && same(Text.create(roundTrip(textJSON)).toJSON(), textJSON), JSON.stringify(textJSON));
+
+    // ParticleEmitter
+    const emitter = ParticleEmitter.create({ position: { x: 3, y: 4 }, emissionRate: 50, emissionDuration: 0, colorRange: { startColor: '#ff0000', endColor: '#0000ff' }, name: 'fx' });
+    const emitterJSON = emitter.toJSON();
+    check('ParticleEmitter : aller-retour', emitterJSON.emissionRate === 50 && same(ParticleEmitter.create(roundTrip(emitterJSON)).toJSON(), emitterJSON), JSON.stringify(emitterJSON));
+
+    // Camera (+ child camera: parent by name, no targetFPS) and the new background options
+    const c = makeCanvas(200, 100, 'Camera.toJSON');
+    const cam = Camera.create({ canvas: c, name: 'main', dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30 });
+    const child = Camera.create({ parent: cam, name: 'mini', position: { x: 10, y: 10 }, dimensions: { width: 50, height: 50 },
+        backgroundImage: src, backgroundImageFillStyle: 'imageSize', backgroundImageLoop: true, backgroundImageVelocity: { x: 1, y: 0 } });
+    const camJSON = cam.toJSON(), childJSON = child.toJSON();
+    check('Camera.toJSON', same(camJSON, { name: 'main', position: { x: 0, y: 0 }, dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30 }), JSON.stringify(camJSON));
+    check('Camera.toJSON : caméra enfant', childJSON.parent === 'main' && childJSON.targetFPS === undefined && childJSON.backgroundImage === src &&
+        childJSON.backgroundImageFillStyle === 'imageSize' && childJSON.backgroundImageLoop === true && same(childJSON.backgroundImageVelocity, { x: 1, y: 0 }), JSON.stringify(childJSON));
+    const cam2 = Camera.create({ ...roundTrip(camJSON), canvas: c });
+    const child2 = Camera.create({ ...roundTrip(childJSON), parent: cam2 });
+    check('Camera : aller-retour', same(cam2.toJSON(), camJSON) && same(child2.toJSON(), childJSON), show(child2.toJSON(), childJSON));
+    [cam, child, cam2, child2].forEach(camera => camera.deleteCamera(camera));
+
+    // Scene: type + zOrder of each object, objects without toJSON skipped with a warning
+    const scene = Scene.create({ name: 'level1' });
+    scene.add(en, 2); scene.add(el); scene.add(emitter, 5);
+    scene.add({ _processDraw() {} }, 1);
+    let sceneJSON;
+    const sw = await warnings(() => { sceneJSON = JSON.parse(JSON.stringify(scene)); });
+    check('Scene.toJSON : types et zOrder', sceneJSON.name === 'level1' &&
+        same(sceneJSON.objects.map(o => [o.type, o.zOrder, o.name]), [['GameElement', 0, 'wall'], ['Entity', 2, 'player'], ['ParticleEmitter', 5, 'fx']]), JSON.stringify(sceneJSON.objects.map(o => [o.type, o.zOrder])));
+    check('Scene.toJSON : objet non exportable signalé', sw.some(m => m.includes('cannot be exported')), sw.join('|'));
+});
+
+// ---------------------------------------------------------------- Rotation of entities and elements
+await test('rotation', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // ---- Values
+    const e = Entity.create({ sprite: rectSprite(10, 10) });
+    check('rotation : défaut angle 0, origin null', e.angle === 0 && e.origin === null);
+    e.rotate(90);
+    e.rotate(300);
+    check('rotation : rotate relatif + normalisé (90 + 300 = 30)', e.angle === 30, e.angle);
+    e.rotate(-45);
+    check('rotation : angle négatif (30 - 45 = 345)', e.angle === 345, e.angle);
+    e.rotate(450, { relative: false });
+    check('rotation : rotate absolu normalisé (450 -> 90)', e.angle === 90, e.angle);
+    check('rotation : angle en lecture seule', throws(() => { e.angle = 5; }) && e.angle === 90);
+    check('rotation : valeurs invalides refusées', throws(() => e.rotate('a')) && throws(() => e.rotate(NaN)) && throws(() => e.rotate(10, { relative: 1 })) &&
+        throws(() => { e.origin = { x: 'a', y: 0 }; }) && e.angle === 90);
+    const ce = Entity.create({ sprite: rectSprite(10, 10), angle: -90, origin: { x: 1, y: 2 } });
+    const cg = GameElement.create({ sprite: rectSprite(10, 10), angle: 720.5, origin: { x: 3, y: 4 } });
+    check('rotation : options angle / origin de create()', ce.angle === 270 && ce.origin.x === 1 && ce.origin.y === 2 && cg.angle === 0.5 && cg.origin.x === 3, JSON.stringify([ce.angle, ce.origin, cg.angle]));
+
+    // ---- Rendering: sprite 40x20 red | blue at 30,40 (center 50,50)
+    const c = makeCanvas(100, 100, 'rotation : 90° centre (rouge en haut) ');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const bar = GameElement.create({ sprite: rectSprite(40, 20, 'red', 'blue'), position: { x: 30, y: 40 }, angle: 90 });
+    scene.add(bar);
+    await frame(cam, () => scene.draw(cam));
+    check('rotation rendu : 90° autour du centre', eq(px(c, 50, 35), RED) && eq(px(c, 50, 65), BLUE) && eq(px(c, 35, 50), BLACK), JSON.stringify([px(c, 50, 35), px(c, 50, 65), px(c, 35, 50)]));
+    bar.flippedX = true;
+    await frame(cam, () => scene.draw(cam));
+    check('rotation rendu : 90° + flippedX', eq(px(c, 50, 35), BLUE) && eq(px(c, 50, 65), RED), JSON.stringify([px(c, 50, 35), px(c, 50, 65)]));
+    bar.flippedX = false;
+    bar.origin = { x: 0, y: 0 }; // Top left corner (30,40): the bar now covers x 10-30, y 40-80
+    await frame(cam, () => scene.draw(cam));
+    check('rotation rendu : origin coin haut-gauche', eq(px(c, 20, 45), RED) && eq(px(c, 20, 75), BLUE) && eq(px(c, 50, 50), BLACK), JSON.stringify([px(c, 20, 45), px(c, 20, 75), px(c, 50, 50)]));
+    // Out of view before the rotation, in view after it (rotated around an origin far from the sprite)
+    const far = GameElement.create({ sprite: rectSprite(10, 10), position: { x: -50, y: 45 }, origin: { x: 55, y: 5 }, angle: 180 });
+    scene.remove(bar); scene.add(far);
+    await frame(cam, () => scene.draw(cam));
+    check('rotation rendu : culling sur la zone tournée', eq(px(c, 55, 50), RED), JSON.stringify(px(c, 55, 50)));
+
+    // ---- Hitbox: unchanged around the center, moved around another origin
+    const hits = (a, b) => { let n = 0; a.addColisionWithEntity(b, () => n++); a.update(); return n; };
+    const spin = Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45 });
+    check('rotation hitbox : rotation sur son centre, hitbox inchangée', hits(spin, Entity.create({ sprite: rectSprite(10, 10), position: { x: 11, y: 0 } })) === 0 &&
+        hits(Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45 }), Entity.create({ sprite: rectSprite(10, 10), position: { x: 9, y: 0 } })) === 1);
+    const arm = () => Entity.create({ sprite: rectSprite(10, 10), physic: true, origin: { x: 0, y: 0 }, angle: 180 }); // Box moved to -10..0
+    check('rotation hitbox : déplacée autour d\'un autre origin', hits(arm(), Entity.create({ sprite: rectSprite(4, 4), position: { x: -6, y: -6 } })) === 1 &&
+        hits(arm(), Entity.create({ sprite: rectSprite(4, 4), position: { x: 4, y: 4 } })) === 0);
+    const c2 = makeCanvas(100, 100, 'rotation : onCollision élément tourné');
+    const cam2 = Camera.create({ canvas: c2, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const touched = [];
+    const door = GameElement.create({ sprite: rectSprite(20, 20), position: { x: 30, y: 30 }, origin: { x: 0, y: 0 }, angle: 180, onCollision: (ent) => touched.push(ent) }); // Box 10-30
+    const scene2 = Scene.create(); scene2.add(door);
+    const inside = Entity.create({ sprite: rectSprite(4, 4), physic: true, position: { x: 15, y: 15 } });
+    const before = Entity.create({ sprite: rectSprite(4, 4), physic: true, position: { x: 40, y: 40 } });
+    await frame(cam2, () => { scene2.draw(cam2); inside.draw(cam2); before.draw(cam2); });
+    check('rotation hitbox : onCollision d\'un élément tourné', touched.includes(inside) && !touched.includes(before), touched.length);
+
+    // ---- Export
+    const ej = ce.toJSON();
+    check('rotation : toJSON angle / origin', ej.angle === 270 && ej.origin.x === 1 && e.toJSON().origin === null && cg.toJSON().angle === 0.5);
+    const rs = Sprite.create({ name: 'rs', dimensions: { width: 4, height: 4 } });
+    const rScene = Scene.create({ name: 'r' });
+    rScene.add(Entity.create({ sprite: rs, name: 'turned', angle: 30, origin: { x: 1, y: 1 } }));
+    rScene.add(Entity.create({ sprite: rs, name: 'straight' }));
+    let rjson;
+    await warnings(() => { rjson = JSON.parse(JSON.stringify(Project.create({ scenes: [rScene] }))); });
+    const [turned, straight] = rjson.scenes[0].objects;
+    check('rotation : Project exporte angle / origin, omis par défaut', turned.angle === 30 && turned.origin.x === 1 && !('angle' in straight) && !('origin' in straight), JSON.stringify(rjson.scenes[0].objects));
+    const rBack = (await Project.load(rjson)).scene('r').get('turned');
+    check('rotation : Project.load relit angle / origin', rBack.angle === 30 && rBack.origin.y === 1);
+    cam.deleteCamera(cam); cam2.deleteCamera(cam2);
+});
+
+// ---------------------------------------------------------------- Project: export / import of sprites, cameras and scenes
+await test('Project', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const handlers = { start() {}, hit() {}, tick() {} };
+
+    // ---- Export
+    const c = makeCanvas(60, 30, 'Project');
+    const red = await Sprite.load({ src: 'fixtures/project/assets/red.png' }); // Unnamed, path relative to the page
+    const blank = Sprite.create({ dimensions: { width: 4, height: 4 }, name: 'blank' });
+    const cam = Camera.create({ canvas: c, dimensions: { width: 60, height: 30 }, backgroundColor: '#000000', onUpdate: handlers.tick }); // Unnamed parent
+    const child = Camera.create({ parent: cam, name: 'mini', dimensions: { width: 10, height: 10 }, onMouseMove: () => {} });
+    const scene = Scene.create({ name: 'level1' });
+    const block = GameElement.create({ sprite: red, name: 'block', position: { x: 2, y: 3 }, onCollision: handlers.hit }, [{ solid: true }]);
+    const player = Entity.create({ sprite: blank, name: 'player', position: { x: 20, y: 3 } });
+    const play = Button.create({ name: 'play', value: 'Play', position: { x: 100, y: 0 }, dimensions: { width: 30, height: 10 }, onClick: handlers.start });
+    scene.add(block); scene.add(player, 1); scene.add(play, 2);
+
+    const project = Project.create({ cameras: [child], scenes: [scene], handlers, baseUrl: 'fixtures/project/level.json' });
+    let json;
+    const w = await warnings(() => { json = roundTrip(project); });
+    check('Project.toJSON : en-tête', json.format === 'jsge' && json.version === 1);
+    check('Project.toJSON : sprites des scènes ajoutés et nommés', same(json.sprites.map(s => s.name), ['sprite1', 'blank']) && red.name === 'sprite1', JSON.stringify(json.sprites.map(s => s.name)));
+    check('Project.toJSON : chemin relatif au JSON', json.sprites[0].src === 'assets/red.png', json.sprites[0].src);
+    check('Project.toJSON : sprite créé signalé', w.some(m => m.includes('"blank"') && m.includes('Sprite.create')), w.join('|'));
+    check('Project.toJSON : caméra parente ajoutée, nommée, avant l\'enfant', same(json.cameras.map(c => `${c.name}<${c.parent ?? ''}`), ['camera1<', 'mini<camera1']), JSON.stringify(json.cameras));
+    check('Project.toJSON : callbacks par nom', json.cameras[0].onUpdate === 'tick' && json.scenes[0].objects[0].onCollision === 'hit' && json.scenes[0].objects[2].onClick === 'start', JSON.stringify(json.scenes[0].objects.map(o => o.onClick ?? o.onCollision)));
+    check('Project.toJSON : callback hors handlers signalé', json.cameras[1].onMouseMove === undefined && w.some(m => m.includes('"mini".onMouseMove')), w.join('|'));
+    check('Project.toJSON : pas de canvas', !('canvas' in json.cameras[0]));
+
+    // ---- Only the values that differ from the defaults are exported (unless defaults: true)
+    const playerJSON = json.scenes[0].objects[1];
+    check('Project.toJSON : valeurs par défaut omises (entité)', same(Object.keys(playerJSON), ['type', 'zOrder', 'name', 'sprite', 'position']), JSON.stringify(playerJSON));
+    check('Project.toJSON : valeurs par défaut omises (caméra, élément)', !('targetFPS' in json.cameras[0]) && !('position' in json.cameras[0]) && json.cameras[0].backgroundColor === '#000000' &&
+        !('scale' in json.scenes[0].objects[0]) && json.scenes[0].objects[0].assigns.solid === true, JSON.stringify([json.cameras[0], json.scenes[0].objects[0]]));
+    check('Project.toJSON : valeurs par défaut omises (sprite)', same(json.sprites[0], { name: 'sprite1', src: 'assets/red.png' }), JSON.stringify(json.sprites[0]));
+    const camCount = Camera.cameras.length, gadgetCount = Button.gadgets.length;
+    let full;
+    await warnings(() => { full = roundTrip(Project.create({ cameras: [child], scenes: [scene], handlers, baseUrl: 'fixtures/project/level.json', defaults: true })); });
+    check('Project.toJSON : defaults true exporte tout', full.scenes[0].objects[1].scale === 1 && full.scenes[0].objects[1].gravity === 0 && full.cameras[0].targetFPS === 60 && full.sprites[0].animate === false,
+        JSON.stringify(full.scenes[0].objects[1]));
+    check('Project.toJSON : objets vierges supprimés', Camera.cameras.length === camCount && Button.gadgets.length === gadgetCount, `${Camera.cameras.length}/${camCount} ${Button.gadgets.length}/${gadgetCount}`);
+    const sheet = await Sprite.load({ name: 'sheet', src: 'fixtures/project/assets/red.png', animations: { frameRate: 3, list: [{ name: 'a', start: 0, end: 0 }, { name: 'b', start: 0, end: 0, frameRate: 7 }] } });
+    const sheetJSON = roundTrip(Project.create({ sprites: [sheet], baseUrl: 'fixtures/project/level.json' })).sprites[0];
+    check('Project.toJSON : animations sans valeurs par défaut', same(sheetJSON, { name: 'sheet', src: 'assets/red.png', animations: { frameRate: 3, list: [{ name: 'a', start: 0, end: 0 }, { name: 'b', start: 0, end: 0, frameRate: 7 }] } }), JSON.stringify(sheetJSON));
+    const sheetBack = (await Project.load({ format: 'jsge', version: 1, sprites: [sheetJSON] }, { baseUrl: 'fixtures/project/level.json' })).sprite('sheet');
+    check('Project.load : animations allégées relues', sheetBack.animate === true && sheetBack.animations.getAnimationFrame('a').frameRate === 3 && sheetBack.animations.getAnimationFrame('b').frameRate === 7,
+        JSON.stringify(sheetBack.toJSON()));
+    child.deleteCamera(child); cam.deleteCamera(cam);
+
+    // ---- Import from the object (same baseUrl): exporting again gives the same JSON
+    const c2 = makeCanvas(60, 30, 'Project.load (objet)');
+    const loaded = await Project.load(json, { canvas: c2, handlers, baseUrl: 'fixtures/project/level.json' });
+    let json2;
+    await warnings(() => { json2 = roundTrip(loaded); });
+    check('Project.load : aller-retour identique', same(json2, json), JSON.stringify(json2).slice(0, 300));
+    const lBlock = loaded.scene('level1').get('block');
+    check('Project.load : références résolues', lBlock.sprite === loaded.sprite('sprite1') && lBlock.onCollision === handlers.hit && lBlock.solid === true &&
+        loaded.camera('mini')._parentCamera === loaded.camera('camera1') && loaded.camera('camera1').onUpdate === handlers.tick);
+    check('Project.load : chemin résolu par rapport au JSON', loaded.sprite('sprite1').src.endsWith('/JSGE/tests/fixtures/project/assets/red.png'), loaded.sprite('sprite1').src);
+    check('Project.load : zOrder', same(loaded.scene('level1')._items.map(i => [i.el.name, i.zOrder]), [['block', 0], ['player', 1], ['play', 2]]));
+    loaded.scene('level1').get('play').destroy(); play.destroy();
+    loaded.cameras.forEach(camera => camera.deleteCamera(camera));
+
+    // ---- Import from a file URL, then render
+    const c3 = makeCanvas(40, 20, 'Project.load (fichier) : carré rouge en 10,5 x2');
+    let fromFile;
+    const lw = await warnings(async () => { fromFile = await Project.load('fixtures/project/level.json', { canvas: c3, handlers: { start: handlers.start } }); });
+    check('Project.load(url) : handler manquant signalé', lw.some(m => m.includes('"tick"')) && fromFile.camera('main').onUpdate === undefined, lw.join('|'));
+    check('Project.load(url) : objets créés', fromFile.scene('level1').get('play').onClick === handlers.start && fromFile.scene('level1').get('block').scale === 2);
+    const fileCam = fromFile.camera('main');
+    await frame(fileCam, () => fromFile.scene('level1').draw(fileCam));
+    check('Project.load(url) : rendu', eq(px(c3, 12, 7), RED) && eq(px(c3, 17, 12), RED) && eq(px(c3, 5, 5), BLACK), JSON.stringify([px(c3, 12, 7), px(c3, 5, 5)]));
+    check('Project.load(url) : réexport avec les chemins d\'origine', fromFile.toJSON().sprites[0].src === 'assets/red.png', fromFile.toJSON().sprites[0].src);
+    fromFile.scene('level1').get('play').destroy();
+    fileCam.deleteCamera(fileCam);
+
+    // ---- Errors
+    const base = { format: 'jsge', version: 1 };
+    check('Project.load : format invalide', (await rejects(() => Project.load({ version: 1 }))).includes('not a JSGE project'));
+    check('Project.load : version trop récente', (await rejects(() => Project.load({ ...base, version: 2 }))).includes('unsupported version 2'));
+    check('Project.load : sprite inconnu', (await rejects(() => Project.load({ ...base, scenes: [{ objects: [{ type: 'Entity', name: 'e', sprite: 'nope' }] }] }))).includes('scenes[0].objects[0] ("e"): sprite "nope" not found'));
+    check('Project.load : type inconnu', (await rejects(() => Project.load({ ...base, scenes: [{ objects: [{ type: 'Text' }] }] }))).includes('unknown type "Text"'));
+    check('Project.load : canvas manquant', (await rejects(() => Project.load({ ...base, cameras: [{ name: 'a' }] }))).includes('no canvas'));
+    check('Project.load : parent manquant', (await rejects(() => Project.load({ ...base, cameras: [{ name: 'b', parent: 'x' }] }, { canvas: c3 }))).includes('parent camera not found'));
+    check('Project.load : image introuvable', (await rejects(() => Project.load({ ...base, sprites: [{ name: 's', src: 'missing.png' }] }))).includes('sprites[0] ("s")'));
+    check('Project.load : fichier introuvable', (await rejects(() => Project.load('fixtures/project/missing.json'))).includes('404'));
+    const dup = Sprite.create({ dimensions: { width: 1, height: 1 }, name: 'same' });
+    const dup2 = Sprite.create({ dimensions: { width: 1, height: 1 }, name: 'same' });
+    check('Project.toJSON : noms de sprites en double', (await rejects(() => Project.create({ sprites: [dup, dup2] }).toJSON())).includes('two different sprites named "same"'));
 });
 
 window.__results = results;
