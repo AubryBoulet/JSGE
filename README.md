@@ -20,13 +20,13 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
 ## ⚡ **Key Features**
    Feature | Description | Docs |
  |---------|-------------|------|
- | 🎇 **Particle System** | Create fire, smoke, explosions with precise control over speed, color, lifetime | [View](https://aubryboulet.github.io/docJSGE/pages/particleEmitter.html) |
- | 💡 **Light Engine** | **Basic** mask-based lighting system for visual effects. *Note: This is a lightweight implementation without true shadow casting. A raycasting-based shadow system is planned for future versions.* | [View](https://aubryboulet.github.io/docJSGE/pages/maskLightEngine.html) |
- | 📹 **Nested Cameras** | Parallax and filter effects with child cameras. Child cameras do **not** clear their content automatically - parent camera handles this. | [View](https://aubryboulet.github.io/docJSGE/pages/camera.html) |
- | 🎭 **Scene Management** | Optimized element organization with automatic z-order sorting | [View](https://aubryboulet.github.io/docJSGE/pages/scene.html) |
- | 🎨 **Animated Backgrounds** | Parallax, loops, velocity for dynamic backgrounds | [View](https://aubryboulet.github.io/docJSGE/pages/camera.html) |
- | 🔄 **Smooth Transitions** | Large library of easing functions | [View](https://aubryboulet.github.io/docJSGE/pages/transition.html) |
- | 🎮 **Entity System** | Game object management with position, physics, and collisions | [View](https://aubryboulet.github.io/docJSGE/pages/entity.html) |
+ | 🎇 **Particle System** | Create fire, smoke, explosions with precise control over speed, color, lifetime | [View](https://jsgedocumentation.netlify.app/pages/particleemitter) |
+ | 💡 **Light Engine** | **Basic** mask-based lighting system for visual effects. *Note: This is a lightweight implementation without true shadow casting. A raycasting-based shadow system is planned for future versions.* | [View](https://jsgedocumentation.netlify.app/pages/masklightengine) |
+ | 📹 **Nested Cameras** | Parallax and filter effects with child cameras. Child cameras do **not** clear their content automatically - parent camera handles this. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+ | 🎭 **Scene Management** | Optimized element organization with automatic z-order sorting | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
+ | 🎨 **Animated Backgrounds** | Parallax, loops, velocity for dynamic backgrounds | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+ | 🔄 **Smooth Transitions** | Large library of easing functions | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
+ | 🎮 **Entity System** | Game object management with position, physics, and collisions | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
 
 ---
 
@@ -127,7 +127,7 @@ gameLoop();
 
 📖 Complete Documentation
 
-👉 [Read the full documentation](https://jsge.netlify.app/)
+👉 [Read the full documentation](https://jsgedocumentation.netlify.app/)
 
 The documentation includes:
 
