@@ -1,4 +1,7 @@
 import { maskLightEngine } from "./maskLightEngine.js";
+import { GameElement } from "./element.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact } from "./options.js";
+import { drawBounds, moveBox } from "./rotation.js";
 class Camera {
     #canvas;
     #ctx;
@@ -10,6 +13,7 @@ class Camera {
     #backgroundType;
     #backgroundColor;
     #backgroundImage;
+    #backgroundImageSrc = null; // Path given to backgroundImage (exported by toJSON)
     #backgroundImageVelocity;
     #backgroundImagePosition;
     #backgroundImageLoop;
@@ -17,32 +21,27 @@ class Camera {
     #backgroundImageFillStyle;
     #cacheCanvas;
     #targetFPS;
+    #frameDuration; // Duration of a frame in ms (1000 / targetFPS)
+    #name = null;
     #updateTime=undefined;
     #newFrame= true;
     #drawList = [];
     #scenes = [];
+    #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
+    #frameId = 0; // Incremented each time #visibleElements is rebuilt
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
     #childCameras = [];
     #lightEngine= false;
-    #onMouseMouve
+    #onMouseMove;
     #onUpdate;
     #postProcess;
     #isMouseOver = false;
     static mouseEvent = false;
     #cameraMousePosition={x:0,y:0}
     static cameras = []
-    /**
-     * Creates a camera object that will be used to render the scene
-     * @param {canvas} string - The canvas element that the camera will render to (must be an ID)
-     * @param {position} object - The position of the camera in the scene (x,y)
-     * @param {dimensions} object - The dimensions of the camera (width,height)
-     * @param {backgroundColor} string - The background color of the camera
-     * @param {backgroundImage} img - The background image of the camera
-     * @param {targetFPS} int - the number of images per secondes the camera will try to stabilize
-     * @returns {void}
-     */
+    // Use Camera.create()
     constructor({canvas,position={x:0,y:0},dimensions={width:100,height:100},backgroundColor=null,backgroundImage=null},targetFPS=60) {
         this.canvas = canvas
         this.ctx = this.canvas.getContext("2d");
@@ -64,21 +63,78 @@ class Camera {
             }
         }
         this.backgroundColor = backgroundColor;
-        this.#targetFPS = 1000/targetFPS;
+        this.targetFPS = targetFPS;
         this.#setListeners();
         Camera.cameras.push(this);
     }
 
     // Public Methodes
-    static createChildCamera(parentCamera, position, dimensions, backgroundColor=null, backgroundImage=null) {
-        if(position.x + dimensions.width > parentCamera.dimensions.width || position.y + dimensions.height > parentCamera.dimensions.height) {
-            throw new Error("Child camera dimensions exceed parent camera dimensions");
+    /**
+     * Create a camera rendering to a canvas
+     * @param {object} options
+     * @param {HTMLCanvasElement} options.canvas - The canvas the camera renders to (ignored for a child camera: the parent canvas is used)
+     * @param {Camera} options.parent - Parent camera: the new camera is a child camera drawn inside its parent (default null)
+     * @param {object} options.position - Position of the camera on the canvas, or inside its parent {x,y} (default {x:0,y:0})
+     * @param {object} options.dimensions - Dimensions of the camera {width,height} (default {width:100,height:100})
+     * @param {string} options.backgroundColor - Background color (default null)
+     * @param {string} options.backgroundImage - Background image path (default null)
+     * @param {string} options.backgroundImageFillStyle - 'fill' (stretched to the camera size, default) or 'imageSize'
+     * @param {boolean} options.backgroundImageLoop - Tile the background image over the camera (default false)
+     * @param {object} options.backgroundImageVelocity - Scrolling of the background image in pixels per frame {x,y} (default none)
+     * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
+     * @param {Function} options.onUpdate - Called on every new frame, before drawing
+     * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
+     * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition)
+     * @param {string} options.name - Name of the camera (default null)
+     * @returns {Camera}
+     */
+    static create(options) {
+        options = checkOptions(options, 'Camera');
+        const { canvas, parent = null, position = {x:0,y:0}, dimensions = {width:100,height:100}, backgroundColor = null, backgroundImage = null, targetFPS } = options;
+        if(parent !== null) {
+            if(!(parent instanceof Camera))
+                throw new Error("Invalid parent, must be a Camera");
+            if(position.x + dimensions.width > parent.dimensions.width || position.y + dimensions.height > parent.dimensions.height)
+                throw new Error("Child camera dimensions exceed parent camera dimensions");
         }
-        const childCamera = new Camera({canvas: parentCamera.canvas, position: {x: position.x , y: position.y}, dimensions, backgroundColor, backgroundImage}, 1000/parentCamera.targetFPS);
-        childCamera.#childCamera = true;
-        childCamera.#parentCamera = parentCamera;
-        parentCamera.#childCameras.push(childCamera);
-        return childCamera;
+        const camera = new Camera({
+            canvas: parent ? parent.canvas : canvas,
+            position: {x: position.x, y: position.y},
+            dimensions, backgroundColor, backgroundImage
+        }, parent ? parent.targetFPS : (targetFPS ?? 60));
+        if(parent) {
+            camera.#childCamera = true;
+            camera.#parentCamera = parent;
+            parent.#childCameras.push(camera);
+        }
+        return applyOptions(camera, options,
+            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
+    }
+    /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
+    static createChildCamera(parentCamera, position, dimensions, backgroundColor=null, backgroundImage=null) {
+        deprecate('Camera.createChildCamera(), use Camera.create({parent, ...})');
+        return Camera.create({parent: parentCamera, position, dimensions, backgroundColor, backgroundImage});
+    }
+    /**
+     * Export the camera: the options of Camera.create(), the parent camera given by its name.
+     * The canvas and the callbacks (onUpdate, postProcess, onMouseMove) are not exported here, they are handled by Project.
+     * @returns {object}
+     */
+    toJSON() {
+        const velocity = this.#backgroundImageVelocity;
+        return compact({
+            name: this.name,
+            parent: this.#parentCamera ? this.#parentCamera.name : undefined,
+            position: {x: this.position.x, y: this.position.y},
+            dimensions: {width: this.dimensions.width, height: this.dimensions.height},
+            backgroundColor: this.backgroundColor ?? undefined,
+            backgroundImage: this.#backgroundImageSrc ?? undefined,
+            backgroundImageFillStyle: this.#backgroundImageFillStyle,
+            backgroundImageLoop: this.#backgroundImageLoop,
+            backgroundImageVelocity: velocity ? {x: velocity.x, y: velocity.y} : undefined,
+            targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
+        });
     }
     deleteCamera(camera){
         Camera.cameras = Camera.cameras.filter((cam) => cam !== camera);
@@ -153,6 +209,9 @@ class Camera {
         const newFrame = this.#newFrame;
         const drawAfterLight = [];
         if(this.#newFrame || this.#childCamera){
+            // Build the visible elements lists (this camera + child cameras) before any update / drawing
+            if(!this.#childCamera)
+                this.#updateVisibleElements();
             // Process onUpdate function
             if(typeof this.#onUpdate === 'function'){
                 this.#onUpdate();
@@ -238,7 +297,8 @@ class Camera {
     #setListeners() {
     if (Camera.mouseEvent) return;
     Camera.mouseEvent = true;
-    document.addEventListener("pointermove", (e) => {
+    // Update the mouse position of every camera from a pointer event
+    const updatePointer = (e) => {
         Camera.cameras.forEach((cam) => {
         const rect = cam.canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
@@ -249,14 +309,23 @@ class Camera {
                         y >= origin.y && y <= origin.y + cam.dimensions.height;
         if (inside) {
             cam.#cameraMousePosition = { x: x - origin.x, y: y - origin.y };
-            if (cam.#onMouseMouve) cam.#onMouseMouve(cam.cameraMousePosition);
+            if (cam.#onMouseMove) cam.#onMouseMove(cam.cameraMousePosition);
             cam.#isMouseOver = true;
         } else {
             cam.#isMouseOver = false;
         }
         });
-    });
-    document.documentElement.addEventListener("pointerleave", () => {
+    };
+    // On touch screens a tap fires no pointermove : the position is also updated on pointerdown/pointerup.
+    // Capture phase on window so the position is up to date before any other listener (pointer events are
+    // always dispatched before the compatibility mouse events mousedown/mouseup/click used by the gadgets)
+    window.addEventListener("pointermove", updatePointer, { capture: true });
+    window.addEventListener("pointerdown", updatePointer, { capture: true });
+    window.addEventListener("pointerup", updatePointer, { capture: true });
+    document.documentElement.addEventListener("pointerleave", (e) => {
+        // A touch pointer "leaves" the document right after pointerup, before the click is dispatched :
+        // keep the last tap position (like the sticky :hover of mobile browsers)
+        if (e.pointerType === "touch") return;
         Camera.cameras.forEach((cam) => {
             cam.#isMouseOver = false;
         })
@@ -268,6 +337,35 @@ class Camera {
     _addToDrawScene(scene){
         this.#scenes.push(scene);
     }
+    // The drawn sprite (rotation included) or its hitbox (moved by the rotation) is in view
+    #isElementInView(el){
+        const width = el.sprite.width*el.scale, height = el.sprite.height*el.scale;
+        const drawn = drawBounds(el, el.position.x, el.position.y, width, height);
+        const box = moveBox(el, {left: el.position.x, right: el.position.x + width, top: el.position.y, bottom: el.position.y + height});
+        return this._isInView(drawn.x, drawn.y, drawn.width, drawn.height) ||
+            this._isInView(box.left, box.top, box.right - box.left, box.bottom - box.top);
+    }
+    #updateVisibleElements(){
+        this.#visibleElements = [];
+        this.#frameId++;
+        this.#scenes.forEach((scene)=>{
+            scene.forEach((item)=>{
+                const el = item.el;
+                if(el instanceof GameElement && this.#isElementInView(el))
+                    this.#visibleElements.push(el);
+            });
+        });
+        this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
+    }
+    /**
+     * Elements visible by this camera during the current frame
+     */
+    get _visibleElements(){
+        return this.#visibleElements;
+    }
+    get _frameId(){
+        return this.#frameId;
+    }
     #applyScroll(){
         this.cameraCtx.save();
         this.cameraCtx.translate(-Math.round(this.#scroll.x), -Math.round(this.#scroll.y));
@@ -278,13 +376,13 @@ class Camera {
     /**
      * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included
      */
-    _isInViex(x,y,width,heigth){
+    _isInView(x,y,width,height){
         return((x+width>this.#scroll.x)&&(x<this.#scroll.x+this.dimensions.width)&&
-        (y+heigth>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
+        (y+height>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
     }
     #isNewFrame(){
         const time = performance.now()
-        if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#targetFPS || this.#updateTime===undefined){
+        if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#frameDuration || this.#updateTime===undefined){
             this.#updateTime = time;
             this.#newFrame = true;
             return true;
@@ -382,6 +480,7 @@ class Camera {
         this.#updateCacheCanvas();
     }
     set backgroundImage(backgroundImage) {
+        this.#backgroundImageSrc = backgroundImage;
         try {
             const img = new Image();
             img.src = backgroundImage;
@@ -448,16 +547,22 @@ class Camera {
         }
     }
     set targetFPS(targetFPS){
-        this.#targetFPS=1000/targetFPS;
+        if(typeof targetFPS !== 'number' || !(targetFPS > 0))
+            throw new Error("Invalid targetFPS, must be a number > 0");
+        this.#targetFPS = targetFPS;
+        this.#frameDuration = 1000/targetFPS;
     }
     set toleranceDelta(tolerance){
         this.#toleranceDelta=tolerance;
     }
-    set onMouseMouve(callback){
+    set onMouseMove(callback){
         if(typeof callback !== 'function') {
             throw new Error("Invalid callback, must be a function");
         }
-        this.#onMouseMouve = callback;
+        this.#onMouseMove = callback;
+    }
+    set name(name){
+        this.#name = checkName(name);
     }
     set onUpdate(callback){
         if(typeof callback !== 'function'){
@@ -524,11 +629,18 @@ class Camera {
     get targetFPS() {
         return this.#targetFPS;
     }
+    /** Duration of a frame in ms (internal use) */
+    get _frameDuration() {
+        return this.#frameDuration;
+    }
     get toleranceDelta() {
         return this.#toleranceDelta;
     }
-    get onMouseMouve(){
-        return this.#onMouseMouve;
+    get onMouseMove(){
+        return this.#onMouseMove;
+    }
+    get name(){
+        return this.#name;
     }
     get cameraMousePosition(){
         return this.#cameraMousePosition;
@@ -551,5 +663,10 @@ class Camera {
     get isMouseOver(){
         return this.#isMouseOver;
     }
+    // Parent camera of a child camera, null otherwise (internal use: export)
+    get _parentCamera(){
+        return this.#parentCamera;
+    }
 }
+deprecatedAlias(Camera, 'onMouseMouve', 'onMouseMove');
 export  {Camera};

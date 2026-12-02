@@ -10,7 +10,7 @@
  const canvas = document.querySelector("#gameCanvas");
 
  // Create camera (multiple cameras can be created, for this game one is enouth)
- const gameCam = new Camera({canvas:canvas,position:{x:0,y:0},dimensions:{width:1000,height:600},backgroundColor:"black"});
+ const gameCam = Camera.create({canvas:canvas,position:{x:0,y:0},dimensions:{width:1000,height:600},backgroundColor:"black"});
  // Default camera's FPS is set to 60 you can change this target
  // gameCam.targetFPS = 120
 
@@ -19,12 +19,13 @@
  const blockWidth = 50;
  const blockHeight = 20;
  // Create sprites 
- const blueBlock = Sprite.create(blockWidth,blockHeight);
- const redBlock = Sprite.create(blockWidth,blockHeight);
- const greenBlock = Sprite.create(blockWidth,blockHeight);
- const yellowBlock = Sprite.create(blockWidth,blockHeight);
- const ball = Sprite.create(10,10);
- const paddle = Sprite.create(100,30);
+ const blockDimensions = {width:blockWidth, height:blockHeight};
+ const blueBlock = Sprite.create({dimensions:blockDimensions});
+ const redBlock = Sprite.create({dimensions:blockDimensions});
+ const greenBlock = Sprite.create({dimensions:blockDimensions});
+ const yellowBlock = Sprite.create({dimensions:blockDimensions});
+ const ball = Sprite.create({dimensions:{width:10, height:10}});
+ const paddle = Sprite.create({dimensions:{width:100, height:30}});
 
  // Draw inside the created sprites
 
@@ -71,7 +72,7 @@
                 const newEmitter = hitEmitter.clone(); // Clone the hitEmitter to create a new one, this will allow to have multiple particle emitters at the same time
                 newEmitter.x = ballEntity.position.x+5;
                 newEmitter.y = ballEntity.position.y-5;
-                newEmitter.particleColorRange = {startColor : this.blockColor, endColor: this.blockColor}
+                newEmitter.colorRange = {startColor : this.blockColor, endColor: this.blockColor}
                 newEmitter.startEmission((emitter) => {
                     mainScene.remove(emitter); // Remove the emitter from the scene when the emission is finished
                 })
@@ -81,7 +82,7 @@
             hitEmitter.x = ballEntity.position.x+5;
             hitEmitter.y = ballEntity.position.y-5;
             // Set the particles color to the impacted block
-            hitEmitter.particleColorRange = {startColor : this.blockColor, endColor: this.blockColor}
+            hitEmitter.colorRange = {startColor : this.blockColor, endColor: this.blockColor}
             // Tell the particle emitter to start generating particles, it will automaticly stop emitting if emissionDuration is specified
             hitEmitter.startEmission()
         } else {
@@ -89,7 +90,7 @@
                 const newEmitter = destroyEmitter.clone(); // Clone the destroyEmitter to create a new one, this will allow to have multiple particle emitters at the same time
                 newEmitter.x = this.position.x + this.sprite.width/2;
                 newEmitter.y = this.position.y + this.sprite.height/2;
-                newEmitter.particleColorRange = {startColor : this.blockColor, endColor: this.blockColor}
+                newEmitter.colorRange = {startColor : this.blockColor, endColor: this.blockColor}
                 newEmitter.startEmission((emitter) => {
                     mainScene.remove(emitter); // Remove the emitter from the scene when the emission is finished
                 })
@@ -98,7 +99,7 @@
             }
             destroyEmitter.x = this.position.x + this.sprite.width/2;
             destroyEmitter.y = this.position.y + this.sprite.height/2;
-            destroyEmitter.particleColorRange = {startColor : this.blockColor, endColor: this.blockColor}
+            destroyEmitter.colorRange = {startColor : this.blockColor, endColor: this.blockColor}
             destroyEmitter.startEmission()
             // remove the block from the scene and remove the colision detection with the ball
             mainScene.remove(this);
@@ -146,21 +147,23 @@
 
 
  // Create a particle emitter for creating an impact effect when the ball hit a block
- const hitEmitter = new ParticleEmitter(0,0);
- hitEmitter.particleSize = {width:5, height:5};
- hitEmitter.emissionRate = 50;
- hitEmitter.emissionDuration= 0.5;
- hitEmitter.particleAcceleration = {x:0,y:0.05};
- hitEmitter.particleLifetime = {min: 500, max:1500};
+ const hitEmitter = ParticleEmitter.create({
+    dimensions: {width:5, height:5},
+    emissionRate: 50,
+    emissionDuration: 0.5, // seconds
+    acceleration: {x:0, y:0.05},
+    lifetime: {min:0.5, max:1.5}, // seconds
+ });
 
  // Create a particle emitter for creating an impact effect when a block is destroyed
- const destroyEmitter = new ParticleEmitter(0,0);
- destroyEmitter.particleSize = {width:5, height:5};
- destroyEmitter.emissionRate = 100;
- destroyEmitter.emissionDuration= 1;
- destroyEmitter.particleAcceleration = {x:0,y:0.05};
- destroyEmitter.particleLifetime = {min: 500, max:1500};
- destroyEmitter.particleEmitterAngleRange = {rangeMin:0,rangeMax:360};
+ const destroyEmitter = ParticleEmitter.create({
+    dimensions: {width:5, height:5},
+    emissionRate: 100,
+    emissionDuration: 1, // seconds
+    acceleration: {x:0, y:0.05},
+    lifetime: {min:0.5, max:1.5}, // seconds
+    angleRange: {min:0, max:360},
+ });
 
  // Generate blocks, ball and paddle entities
  const blockArray = generateBlocks(4,20);
@@ -238,7 +241,7 @@
 
  // Create the main scene and add all entities in it, this will help simplify the rendering section and increase performance
  // If you use scene instead of direct entity drawing, the zOrder is calculate once, with entity direct draw, zOrder is recalculate on every frame.
- const mainScene = new Scene();
+ const mainScene = Scene.create();
  // Add the block array to the scene
  mainScene.addArray(blockArray);
  // Add the ball, paddle and particle emitters to the scene
@@ -248,7 +251,7 @@
  mainScene.add(destroyEmitter,1) // Specifie zOrder to ensure the particles will always be displayed over the blocks (default zOrder is 0)
  
  // Tricky but functional way to display the score text with the text class.
- const scoreText = new Text("${white Score: "+score+"}", 300,50); // Create a new text whith white color with value, width and height
+ const scoreText = Text.create({value:"${white Score: "+score+"}", dimensions:{width:300, height:50}}); // Create a new text in white color with its value and dimensions
 
 
  // Main game loop

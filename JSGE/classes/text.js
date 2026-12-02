@@ -1,3 +1,4 @@
+import { applyOptions, checkOptions, checkName } from "./options.js";
 class Text {
     #textInfos={
         font:"24px arial",
@@ -29,7 +30,13 @@ class Text {
         "grad",
     ]
     #updateEffect=false;
+    #name = null;
+    // Letter by letter display: `visible` characters are drawn, one more every `framesPerLetter` calls of _update()
+    #reveal = { enabled:false, framesPerLetter:1, visible:Infinity, frames:0, total:0 };
+    #remaining = Infinity; // Characters left to draw during the current #updateCanvas()
+    #lineBreaks = new Map(); // Line breaks typed by the user (\n): index of the word starting a new line -> number of breaks
     static motionedEffects = ["wave","shake"];
+    // Use Text.create()
     constructor(value,width,height){
         this.#value = value;
         this.#originalValue = value;
@@ -42,9 +49,77 @@ class Text {
         this.#updateEffect = true;
         this.#updateCanvas();
     }
+    /**
+     * Create a text, drawn on its own canvas (see text.canvas)
+     * @param {object} options
+     * @param {string} options.value - The text, effects allowed e.g. "${wave hello} ${red world}" (default "")
+     * @param {object} options.dimensions - Dimensions of the text area {width,height} (default {width:100,height:100})
+     * @param {string} options.font - CSS font (default "24px arial")
+     * @param {string} options.color - Text color (default "black")
+     * @param {string} options.textAlign - 'start','end','left','right' or 'center' (default 'start')
+     * @param {string} options.textBaseline - Canvas textBaseline (default 'alphabetic')
+     * @param {string} options.textDirection - 'ltr','rtl' or 'inherit' (default 'inherit')
+     * @param {number} options.lineHeight - Space between two lines in pixels (default 3)
+     * @param {number} options.amplitude - Default amplitude of the effects in pixels (default 5)
+     * @param {number} options.frequency - Default number of frames between two updates of an effect (default 9)
+     * @param {number} options.speed - Default speed of the effects (default 3)
+     * @param {number} options.duration - Default duration of the effects in seconds, 0 for infinite (default 0)
+     * @param {boolean} options.letterByLetter - Display the text letter by letter instead of all at once (default false)
+     * @param {number} options.framesPerLetter - Letter by letter: number of frames between two letters (default 1)
+     * @param {string} options.name - Name of the text (default null)
+     * @returns {Text}
+     */
+    static create(options){
+        options = checkOptions(options, 'Text');
+        const {value = "", dimensions = {width:100, height:100}} = options;
+        if(typeof value !== 'string')
+            throw new Error('Text.create: value must be a string');
+        if(!(dimensions instanceof Object) || typeof dimensions.width !== 'number' || typeof dimensions.height !== 'number')
+            throw new Error('Text.create: dimensions must be {width, height}');
+        const text = new Text("", dimensions.width, dimensions.height);
+        applyOptions(text, options,
+            ['amplitude', 'frequency', 'speed', 'duration', 'font', 'color', 'textAlign', 'textBaseline', 'textDirection', 'lineHeight',
+                'letterByLetter', 'framesPerLetter', 'name'],
+            'Text', ['value', 'dimensions']);
+        // Value set last: the effect parameters above are read when the text effects are parsed
+        text.value = value;
+        return text;
+    }
+    /**
+     * Export the text: the options of Text.create(), the value with its effects markup.
+     * Gradients (addGradient) are not exported.
+     * @returns {object}
+     */
+    toJSON(){
+        return {
+            name: this.name,
+            value: this._rawValue,
+            dimensions: {width: this.#width, height: this.#height},
+            font: this.font,
+            color: this.color,
+            textAlign: this.textAlign,
+            textBaseline: this.textBaseline,
+            textDirection: this.textDirection,
+            lineHeight: this.lineHeight,
+            amplitude: this.amplitude,
+            frequency: this.frequency,
+            speed: this.speed,
+            duration: this.duration,
+            letterByLetter: this.letterByLetter,
+            framesPerLetter: this.framesPerLetter,
+        };
+    }
     // Public methodes
     addGradient(name,gradient){
         this.#gradientRegistry.set(name,gradient);
+    }
+    /**
+     * Letter by letter display: show the whole text at once (e.g. to skip a dialog animation)
+     */
+    revealAll(){
+        if(this.#reveal.visible >= this.#reveal.total) return;
+        this.#reveal.visible = Infinity;
+        this.#updateCanvas();
     }
 
     // Private methodes
@@ -54,6 +129,7 @@ class Text {
         this.#updateCanvas();
     }
     _update(){ // Check if the text effects need to be updated, useful for animations
+        this.#updateReveal();
         if(this.#forceUpdate){ // Useful for internal call only, like gadget class, to force the update of the canvas
             this.#forceUpdate = false;
             return true;
@@ -72,6 +148,20 @@ class Text {
             }
         }
     }
+    // Letter by letter display: show one more character every framesPerLetter frames
+    #updateReveal(){
+        const reveal = this.#reveal;
+        if(!reveal.enabled || reveal.visible >= reveal.total) return;
+        reveal.frames++;
+        if(reveal.frames < reveal.framesPerLetter) return;
+        reveal.frames = 0;
+        reveal.visible++;
+        this.#updateCanvas(); // Sets #forceUpdate, so _update() reports the change
+    }
+    #restartReveal(){
+        this.#reveal.visible = this.#reveal.enabled ? 0 : Infinity;
+        this.#reveal.frames = 0;
+    }
     #getAscent(textMetrics) {
         return textMetrics.fontBoundingBoxAscent
             ?? textMetrics.actualBoundingBoxAscent
@@ -84,13 +174,19 @@ class Text {
         this.#ctx.textAlign = this.#textInfos.align;
         this.#ctx.textBaseline = this.#textInfos.baseline;
         this.#ctx.direction = this.#textInfos.direction;
-        const words = this.#value.split(' ');
+        // The \n become separate tokens, turned into #lineBreaks by #checkTextEffects (the clean #value has none)
+        const words = this.#updateEffect
+            ? this.#value.replace(/\r\n?/g, '\n').replace(/\n/g, ' \n ').split(' ')
+            : this.#value.split(' ');
         if(this.#updateEffect)
             this.#checkTextEffects(words);
         const textMetrics = this.#ctx.measureText(this.#value);
         const lines = this.#makeMultilineText(words);
         const rows = lines.length;
         const{x,y} = this.#calcPosition(textMetrics,rows);
+        // Letter by letter: the layout is computed on the whole text, so words do not move while appearing
+        this.#reveal.total = lines.reduce((sum, line) => sum + line.str.length, 0);
+        this.#remaining = this.#reveal.visible;
         let offsetY = 0;
         let wordIndex = 0;
         for(let i=0;i<lines.length;i++){
@@ -113,9 +209,21 @@ class Text {
             this.#ctx.textAlign = 'left'; // Set textAlign to 'left' for individual word rendering
             this.#drawTextEffect(x,y,offsetY,offsetX,line,i,textMetrics,wordIndex,words);
         } else {
-            this.#ctx.textAlign = this.#textInfos.align;
+            const lineY = y+i*this.#getAscent(textMetrics)+this.#textInfos.lineHeight*i+offsetY;
             this.#ctx.fillStyle = this.#textInfos.color
-            this.#ctx.fillText(line.str,x,y+i*this.#getAscent(textMetrics)+this.#textInfos.lineHeight*i+offsetY);
+            if(this.#remaining >= line.str.length){
+                this.#ctx.textAlign = this.#textInfos.align;
+                this.#ctx.fillText(line.str,x,lineY);
+            } else if(this.#remaining > 0){
+                // Partial line: drawn from the left edge of the whole line, so the alignment does not shift it
+                const lineWidth = this.#ctx.measureText(line.str).width;
+                const startX = this.#textInfos.align === 'center' ? x - lineWidth / 2
+                    : this.#textInfos.align === 'end' || this.#textInfos.align === 'right' ? x - lineWidth
+                    : x;
+                this.#ctx.textAlign = 'left';
+                this.#ctx.fillText(line.str.slice(0, this.#remaining),startX,lineY);
+            }
+            this.#remaining -= line.str.length;
         }
     }
     #drawTextEffect(x,y,offsetY,offsetX,line,i,textMetrics,wordIndex,words){
@@ -154,6 +262,8 @@ class Text {
                 this.#processWaveEffect(waveEffect,word);
             }
             // Drawing methode
+            const shown = this.#remaining; // Letter by letter: number of characters of this word that can be drawn
+            this.#remaining -= words[j].length + (j < line.length - 1 ? 1 : 0); // The word and the space after it
             if(word.display){
                 if(Array.isArray(word.text)){
                     if(typeof word.color === 'string' || typeof word.color === 'object')
@@ -162,7 +272,8 @@ class Text {
                         const letterOffsetY = word.waveOffsets[k];
                         if(Array.isArray(word.color))
                             this.#ctx.fillStyle = word.color[k];
-                        this.#ctx.fillText(letter, word.x, word.y + (letterOffsetY||0));
+                        if(k < shown)
+                            this.#ctx.fillText(letter, word.x, word.y + (letterOffsetY||0));
                         const measure = this.#ctx.measureText(letter).width;
                         offsetX += measure;
                         word.x += measure;
@@ -170,7 +281,8 @@ class Text {
                     offsetX += this.#ctx.measureText(' ').width;
                 } else {
                     this.#ctx.fillStyle = word.color
-                    this.#ctx.fillText(word.text, word.x, word.y);
+                    if(shown > 0)
+                        this.#ctx.fillText(shown >= word.text.length ? word.text : word.text.slice(0, shown), word.x, word.y);
                     offsetX += this.#ctx.measureText(word.text + " ").width;
                 }
             } else { // Still increase offsetX even if the word is not displayed
@@ -318,85 +430,99 @@ class Text {
         let effectFound = false;
         let amplidudeEffect = false;
         let wordCount = 0;
+        const pushLine = () => {
+            lines.push({str:currentLine.trim(),offset:currentOffset,effect:effectFound,amplitudeEffect:amplidudeEffect,length:wordCount});
+            currentLine = '';
+            currentOffset = 0;
+            effectFound = false;
+            amplidudeEffect = false;
+            wordCount = 0;
+        };
         for (let i = 0; i < words.length; i++) {
+            // Line breaks typed by the user (\n) before this word, several in a row make empty lines
+            for (let b = this.#lineBreaks.get(i) || 0; b > 0; b--)
+                pushLine();
             const word = words[i];
             const testLine = currentLine + word + ' ';
-            const textMetrics = this.#ctx.measureText(testLine);
-            if (textMetrics.width > this.#width && i > 0) {
-                lines.push({str:currentLine.trim(),offset:currentOffset,effect:effectFound,amplitudeEffect:amplidudeEffect,length:wordCount});
-                currentLine = '';
-                currentOffset = 0;
-                effectFound = false;
-                amplidudeEffect = false;
-                wordCount = 0;
-                i--; // Re-evaluate the current word in the next iteration
+            // Automatic wrap: the word goes to the next line. A word wider than the text width
+            // stays alone on its line and overflows (it would never fit on any line)
+            if (currentLine !== '' && this.#ctx.measureText(testLine).width > this.#width) {
+                pushLine();
+                currentLine = word + ' ';
             } else {
-                this.#textEffects.forEach((effect) => { // search for effects in the current line
-                    if(i >= effect.startIndex && i <= effect.endIndex){ // check if effect is in the line
-                        effectFound = true;
-                        if(currentOffset < effect.amplitude) // check if the current offset is less than the amplitude of the effect
-                            currentOffset = effect.amplitude;
-                        amplidudeEffect = true;
-                    }
-                })
                 currentLine = testLine;
-                wordCount++;
             }
+            this.#textEffects.forEach((effect) => { // search for effects in the current line
+                if(i >= effect.startIndex && i <= effect.endIndex){ // check if effect is in the line
+                    effectFound = true;
+                    if(currentOffset < effect.amplitude) // check if the current offset is less than the amplitude of the effect
+                        currentOffset = effect.amplitude;
+                    amplidudeEffect = true;
+                }
+            })
+            wordCount++;
         }
+        for (let b = this.#lineBreaks.get(words.length) || 0; b > 0; b--) // Line breaks at the end of the text
+            pushLine();
         lines.push({str:currentLine.trim(),offset:currentOffset,effect:effectFound,amplitudeEffect:amplidudeEffect,length:wordCount});
         return lines;
     }
     #checkTextEffects(words) {
         this.#textEffects = [];
+        this.#lineBreaks = new Map();
         const effectList = [];
-        const activeEffectsStack = []; // Pile pour gérer l'imbrication des effets
-        const cleanWords = []; // Contiendra les mots nettoyés de leurs balises
+        const activeEffectsStack = []; // Stack to handle nested effects
+        const cleanWords = []; // Will hold the words stripped of their tags
 
         for (let i = 0; i < words.length; i++) {
             let word = words[i];
-            let currentWordIndex = cleanWords.length; // L'index réel du mot dans le tableau final
+            if (word === '\n') { // Forced line break: the next word starts a new line
+                this.#lineBreaks.set(cleanWords.length, (this.#lineBreaks.get(cleanWords.length) || 0) + 1);
+                continue;
+            }
+            let currentWordIndex = cleanWords.length; // Actual index of the word in the final array
 
-            // 1. Détection de l'ouverture d'un ou plusieurs effets (${effect)
+            // 1. Detect the opening of one or more effects (${effect)
             while (word.startsWith("${")) {
                 const endOfTag = word.indexOf(" ") !== -1 ? word.indexOf(" ") : word.length;
-                // On extrait la chaîne de l'effet, ex: "wave(5,2,5,1.5)"
+                // Extract the effect string, e.g. "wave(5,2,5,1.5)"
                 let effectStr = word.substring(2, word.includes(" ") ? word.indexOf(" ") : word.length);
                 
                 if (effectStr === "") break;
-                // Si l'effet est collé au mot sans espace (ex: ${whiteScore:), on ajuste
+                // If the effect is stuck to the word without a space (e.g. ${whiteScore:), adjust it
                 if (effectStr.includes("}")) {
                     effectStr = effectStr.split("}")[0];
                 }
 
-                // On parse et on récupère l'index du nouvel effet dans effectList
+                // Parse it and get the index of the new effect in effectList
                 this.#parseEffect(effectStr, currentWordIndex, effectList);
                 const newEffectIndex = effectList.length - 1;
                 
-                // On pousse l'index de l'effet dans la pile des effets actifs
+                // Push the effect index onto the active effects stack
                 activeEffectsStack.push(newEffectIndex);
 
-                // On retire la balise d'ouverture du mot courant
+                // Remove the opening tag from the current word
                 word = word.substring(word.indexOf(effectStr) + effectStr.length).trim();
                 if (word.startsWith(" ")) word = word.trimStart();
             }
 
-            // 2. Détection de la fermeture d'un ou plusieurs effets (})
+            // 2. Detect the closing of one or more effects (})
             let closingCount = 0;
             while (word.endsWith("}")) {
                 closingCount++;
-                word = word.slice(0, -1); // On retire le '}'
+                word = word.slice(0, -1); // Remove the '}'
             }
 
-            // Si le mot n'est pas devenu vide après nettoyage, on l'ajoute
+            // If the word is not empty after cleaning, add it
             if (word.length > 0) {
                 cleanWords.push(word);
             }
 
-            // 3. Assigner le endIndex aux effets qui se ferment après ce mot
+            // 3. Assign the endIndex to the effects closing after this word
             for (let c = 0; c < closingCount; c++) {
                 if (activeEffectsStack.length > 0) {
                     const effectIndex = activeEffectsStack.pop();
-                    // L'index de fin est le dernier mot ajouté (cleanWords.length - 1)
+                    // The end index is the last added word (cleanWords.length - 1)
                     effectList[effectIndex].endIndex = cleanWords.length - 1;
                 }
             }
@@ -404,9 +530,9 @@ class Text {
 
         this.#textEffects = effectList;
         this.#updateEffect = false;
-        this.#value = cleanWords.join(' '); // Recrée le texte propre complet
+        this.#value = cleanWords.join(' '); // Rebuild the full clean text
         
-        // Remplacer le tableau words original par le tableau nettoyé
+        // Replace the original words array with the cleaned one
         words.length = 0;
         words.push(...cleanWords);
     }
@@ -462,6 +588,7 @@ class Text {
         this.#value = value;
         this.#originalValue = value;
         this.#updateEffect = true;
+        this.#restartReveal(); // A new text appears from its first letter
         this.#updateCanvas();
     }
     set font(font){
@@ -479,6 +606,28 @@ class Text {
     set textDirection(direction){
         this.#textInfos.direction = direction;
         this.#updateCanvas();
+    }
+    set color(color){
+        this.#textInfos.color = color;
+        this.#updateCanvas();
+    }
+    set lineHeight(lineHeight){
+        if(typeof lineHeight !== 'number')
+            throw new Error('Invalid lineHeight, must be a number');
+        this.#textInfos.lineHeight = lineHeight;
+        this.#updateCanvas();
+    }
+    set dimensions(dimensions){
+        if(!(dimensions instanceof Object) || typeof dimensions.width !== 'number' || typeof dimensions.height !== 'number')
+            throw new Error('Invalid dimensions, must be {width, height}');
+        this.#width = dimensions.width;
+        this.#height = dimensions.height;
+        this.#canvas.width = dimensions.width;
+        this.#canvas.height = dimensions.height;
+        this.#updateCanvas();
+    }
+    set name(name){
+        this.#name = checkName(name);
     }
     set width(width){
         this.#width = width;
@@ -502,10 +651,43 @@ class Text {
     set duration(duration) {
         this.#effectInfos.duration = duration;
     }
+    /**
+     * Display the text letter by letter (true) or all at once (false, default).
+     * Enabling it restarts the display from the first letter.
+     */
+    set letterByLetter(enabled){
+        if(typeof enabled !== 'boolean')
+            throw new Error('Invalid letterByLetter, must be a boolean');
+        this.#reveal.enabled = enabled;
+        this.#restartReveal();
+        this.#updateCanvas();
+    }
+    /**
+     * Number of frames between the appearance of two letters (letter by letter display)
+     */
+    set framesPerLetter(frames){
+        if(typeof frames !== 'number' || !(frames >= 1))
+            throw new Error('Invalid framesPerLetter, must be a number >= 1');
+        this.#reveal.framesPerLetter = frames;
+    }
 
     // Getters
+    // The text without markup, with its \n line breaks
     get value(){
-        return this.#value;
+        if(this.#lineBreaks.size === 0) return this.#value;
+        const words = this.#value.split(' ');
+        let text = '';
+        for(let i = 0; i <= words.length; i++){
+            const breaks = this.#lineBreaks.get(i) || 0;
+            if(i > 0 && i < words.length) text += breaks ? '' : ' ';
+            text += '\n'.repeat(breaks);
+            if(i < words.length) text += words[i];
+        }
+        return text;
+    }
+    // The text as it was given, effects markup included (internal use: export)
+    get _rawValue(){
+        return this.#originalValue.replace(/\r\n?/g, '\n');
     }
     get font(){
         return this.#textInfos.font;
@@ -518,6 +700,18 @@ class Text {
     }
     get textDirection(){
         return this.#textInfos.direction;
+    }
+    get color(){
+        return this.#textInfos.color;
+    }
+    get lineHeight(){
+        return this.#textInfos.lineHeight;
+    }
+    get dimensions(){
+        return {width: this.#width, height: this.#height};
+    }
+    get name(){
+        return this.#name;
     }
     get canvas(){
         return this.#canvas;
@@ -542,6 +736,16 @@ class Text {
     }
     get duration(){
         return this.#effectInfos.duration;
+    }
+    get letterByLetter(){
+        return this.#reveal.enabled;
+    }
+    get framesPerLetter(){
+        return this.#reveal.framesPerLetter;
+    }
+    /** True once every letter is displayed (always true without letter by letter display) */
+    get revealed(){
+        return this.#reveal.visible >= this.#reveal.total;
     }
     get effects(){
         if(this.#textEffects.length>0){

@@ -1,0 +1,122 @@
+// Shared helpers for the X.create(options) API
+
+const warned = new Set();
+
+/**
+ * Log a deprecation warning, only once per message
+ */
+function deprecate(message) {
+    if (warned.has(message)) return;
+    warned.add(message);
+    console.warn(`[JSGE] Deprecated: ${message}`);
+}
+
+/**
+ * Apply the options of a create() call through the public setters of the target.
+ * The keys are applied in the order of the `keys` list (some setters depend on others).
+ * @param {object} target - The object being created
+ * @param {object} options - The options given to create()
+ * @param {string[]} keys - The options handled by the setters, in application order
+ * @param {string} className - Used in the error / warning messages
+ * @param {string[]} consumed - Options already handled by the constructor (not applied, not reported as unknown)
+ */
+function applyOptions(target, options, keys, className, consumed = []) {
+    if (options === undefined || options === null) return target;
+    if (typeof options !== 'object' || Array.isArray(options))
+        throw new Error(`${className}.create: options must be an object`);
+    for (const key of Object.keys(options)) {
+        if (!keys.includes(key) && !consumed.includes(key))
+            console.warn(`[JSGE] ${className}.create: unknown option "${key}" ignored`);
+    }
+    for (const key of keys) {
+        if (options[key] !== undefined) target[key] = options[key];
+    }
+    return target;
+}
+
+/**
+ * Check that options is a plain object (or undefined) and return it
+ */
+function checkOptions(options, className) {
+    if (options === undefined || options === null) return {};
+    if (typeof options !== 'object' || Array.isArray(options))
+        throw new Error(`${className}.create: options must be an object`);
+    return options;
+}
+
+/**
+ * Keep an old property name working: it forwards to the new one and logs a deprecation warning
+ * @param {Function} cls - The class
+ * @param {string} oldName - The deprecated property name
+ * @param {string} newName - The new property name
+ * @param {object} convert - Optional {get, set} value converters (old unit <-> new unit)
+ */
+function deprecatedAlias(cls, oldName, newName, convert = {}) {
+    const message = `${cls.name}.${oldName}, use ${newName}`;
+    Object.defineProperty(cls.prototype, oldName, {
+        get() {
+            deprecate(message);
+            return convert.get ? convert.get(this[newName]) : this[newName];
+        },
+        set(value) {
+            deprecate(message);
+            this[newName] = convert.set ? convert.set(value) : value;
+        },
+        configurable: true,
+    });
+}
+
+/**
+ * Validate an object name (string or null)
+ */
+function checkName(name) {
+    if (name !== null && typeof name !== 'string')
+        throw new Error('Invalid name, must be a string or null');
+    return name;
+}
+
+/**
+ * Check that a value can be written to JSON as is (string, finite number, boolean, null,
+ * array or plain object of such values)
+ */
+function isJSONValue(value) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (Array.isArray(value)) return value.every(isJSONValue);
+    if (typeof value === 'object') {
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) return false; // Class instance (Sprite, Entity, Image...)
+        return Object.values(value).every(isJSONValue);
+    }
+    return false; // function, undefined, symbol, bigint
+}
+
+/**
+ * Export the properties added with assign() (own enumerable properties of the object).
+ * Values that cannot be written to JSON (functions, references to other objects...) are skipped with a warning.
+ * @returns {object|undefined} undefined when there is nothing to export
+ */
+function exportAssigns(target, className) {
+    const assigns = {};
+    for (const key of Object.keys(target)) {
+        const value = target[key];
+        if (isJSONValue(value)) {
+            assigns[key] = structuredClone(value);
+        } else {
+            console.warn(`[JSGE] ${className}.toJSON: assigned property "${key}" cannot be exported to JSON, ignored`);
+        }
+    }
+    return Object.keys(assigns).length ? assigns : undefined;
+}
+
+/**
+ * Remove the undefined values of an exported object (keeps the JSON output clean)
+ */
+function compact(object) {
+    for (const key of Object.keys(object)) {
+        if (object[key] === undefined) delete object[key];
+    }
+    return object;
+}
+
+export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact };

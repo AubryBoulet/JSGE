@@ -1,0 +1,5 @@
+# Dependencies, installed with `npm install`
+node_modules/
+
+# Screenshot written by run.mjs on every run
+shot.png

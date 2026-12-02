@@ -1,6 +1,8 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
-import {Element} from './element.js'
+import {GameElement} from './element.js'
+import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
     #position;
@@ -17,8 +19,14 @@ class Entity {
     #cliped;
     #flippedX = false;
     #flippedY = false;
+    #angle = 0;
+    #origin = null;
     #autoUpdate = true;
+    #name = null;
     #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
+    #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
+    static jsonType = 'Entity'; // Type written in the exported scenes
+    // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
         this.position = position;
@@ -31,21 +39,68 @@ class Entity {
         this.#cliped = undefined;
         this.#gravityAcceleration=gravityAcceleration;
     }
-    /*** 
-     * Create a new instance of Entity
-     * @param {object} datas - An object representing the datas information for entity creation, default values are :{sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,acceleration={x:0,y:0},velocity={x:0,y:0}}
-     * @param {Array} assigns - An Array containing object with specific datas (optional). Use this if you want specific information and / or function for this entity (ex: player life, player damage function etc...)
+    /**
+     * Create an entity (an object of the game that can move, be animated and collide)
+     * @param {object} options
+     * @param {Sprite} options.sprite - The sprite of the entity
+     * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
+     * @param {number} options.scale - Scale of the sprite (default 1)
+     * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
+     * @param {boolean} options.flippedY - Draw the sprite flipped vertically (default false)
+     * @param {boolean} options.physic - Enable the collisions (default false)
+     * @param {number} options.gravity - Maximum falling speed, 0 to disable (default 0)
+     * @param {number} options.gravityAcceleration - Falling speed added on each frame (default 1)
+     * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
+     * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
+     * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
+     * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
+     * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
+     * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
+     * @param {string} options.name - Name of the entity (default null)
+     * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
+     * @returns {Entity}
      */
-    static create(datas, assigns, { overwrite = false} = {}) {
+    static create(options, assigns, { overwrite = false} = {}) {
+        options = checkOptions(options, 'Entity');
         if (assigns && !Array.isArray(assigns)) {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
-        const entity = new Entity(datas);
+        const entity = new Entity(options);
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'name'], 'Entity',
+            ['sprite', 'position', 'scale', 'physic', 'gravity', 'gravityAcceleration', 'acceleration', 'velocity', 'angle']);
+        if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
         if (assigns) {
             entity.assign(assigns, {overwrite});
         }
         return entity;
+    }
+    /**
+     * Export the entity: the options of Entity.create(), with the sprite given by its name.
+     * The properties added with assign() are exported in `assigns` (JSON values only).
+     * Collisions with other entities (addColisionWithEntity) are not exported.
+     * @returns {object}
+     */
+    toJSON(){
+        const copy = (value) => (value !== null && typeof value === 'object') ? {...value} : value;
+        return compact({
+            name: this.name,
+            sprite: this.sprite?.name ?? null,
+            position: {x: this.position.x, y: this.position.y},
+            scale: this.scale,
+            physic: this.physic,
+            gravity: this.gravity,
+            gravityAcceleration: this.gravityAcceleration,
+            acceleration: copy(this.acceleration),
+            velocity: copy(this.velocity),
+            currentAnimation: this.currentAnimation?.animationName,
+            flippedX: this.flippedX,
+            flippedY: this.flippedY,
+            angle: this.angle,
+            origin: this.origin,
+            autoUpdate: this.autoUpdate,
+            assigns: exportAssigns(this, 'Entity'),
+        });
     }
     // Public methodes
     draw(cam,zOrder=0){
@@ -75,7 +130,10 @@ class Entity {
         this.#updatePositionX();
         this.#updatePositionY();
         if(this.sprite.animate) this.#updateAnimationFrame();
-        if(this.physic) this.#checkEntityCollision();
+        if(this.physic){
+            this.#checkEntityCollision();
+            this.#checkElementCollision();
+        }
     }
     assign(assigns, { overwrite = false } = {}) {
         assigns.forEach((assign) => {
@@ -98,6 +156,7 @@ class Entity {
     // Private methodes
     _processDraw(cam){
         if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
+        this.#cameras.set(cam, cam._frameId);
         if(this.#autoUpdate)
             this.update();
         let width, height, frame
@@ -125,23 +184,7 @@ class Entity {
         this.#drawEntiry(cam,dimension,position);
     }
     #drawEntiry(camera,dimension,position) {
-        if(!camera._isInViex(position.x, position.y, position.width, position.height))
-            return
-        const ctx = camera.cameraCtx
-        let scaleX =1, scaleY =1;
-        if(this.flippedX || this.flippedY){
-            if(this.flippedX) {scaleX = -1;position.x = -position.x;position.width = -position.width}
-            if(this.flippedY) {scaleY = -1;position.y = -position.y;position.height = -position.height}
-            ctx.save();
-            ctx.scale(scaleX,scaleY);
-        }
-        ctx.drawImage(this.sprite.image,
-            dimension.x,dimension.y,dimension.width,dimension.height,
-            position.x,position.y,position.width,position.height
-        )
-        if(this.flippedX || this.flippedY){
-            ctx.restore();
-        }
+        drawSprite(camera, this, dimension, position);
     }
     #updateAnimationFrame(){
         this.currentAnimation.elapsedFrames++;
@@ -192,7 +235,7 @@ class Entity {
         } else if(this.gravity){
             //Check if colision with element
             let colide = false;
-            Element.displayedElement.forEach((elem)=>{
+            GameElement.displayedElement.forEach((elem)=>{
                 if(this.position.x+this.#currentAnimation.frameHitBox.startWidth * this.scale < elem.position.x+elem.sprite.width*elem.scale &&
                     this.position.x+this.#currentAnimation.frameHitBox.endWidth * this.scale > elem.position.x
                 ){
@@ -231,26 +274,60 @@ class Entity {
         this.physics.forEach(elem => {
             const el = elem.entity
             const onCollision = elem.onCollision
-            if(!(el instanceof Entity) && !(el instanceof Element)) {console.error('Invalid physics object'); return};
+            if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
             // Check if the entity is colliding with another entity or element
-            const startWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.startWidth * this.scale : 0;
-            const endWidth = this.#currentAnimation ? this.#currentAnimation.frameHitBox.endWidth * this.scale : this.sprite.width * this.scale;
-            const startHeight = this.#currentAnimation ? this.#currentAnimation.frameHitBox.startHeight * this.scale : 0;
-            const endHeight = this.#currentAnimation ? this.#currentAnimation.frameHitBox.endHeight * this.scale : this.sprite.height * this.scale;
-            const elStartWidth = el.currentAnimation ? el.currentAnimation.frameHitBox.startWidth * el.scale : 0;
-            const elEndWidth = el.currentAnimation ? el.currentAnimation.frameHitBox.endWidth * el.scale : el.sprite.width * el.scale;
-            const elStartHeight = el.currentAnimation ? el.currentAnimation.frameHitBox.startHeight * el.scale : 0;
-            const elEndHeight = el.currentAnimation ? el.currentAnimation.frameHitBox.endHeight * el.scale : el.sprite.height * el.scale;
-            if(this.position.x + startWidth < el.position.x + elEndWidth &&
-                this.position.x + endWidth > el.position.x + elStartWidth &&
-                this.position.y + startHeight < el.position.y + elEndHeight &&
-                this.position.y + endHeight > el.position.y + elStartHeight) {
+            if(Entity.#isColliding(this, el)) {
                 // Collision detected!
                 if(onCollision && typeof onCollision === 'function') {
                     onCollision(el);
                 }
             }
         })
+    }
+    // Check the collision with the elements (having an onCollision callback) visible by the cameras drawing this entity
+    #checkElementCollision(){
+        const tested = new Set(); // An element can be visible by several cameras
+        this.#cameras.forEach((frameId, cam)=>{
+            // Forget the cameras that stopped drawing this entity (current or previous frame only) or were deleted
+            if(cam._frameId - frameId > 1 || !Camera.cameras.includes(cam)){
+                this.#cameras.delete(cam);
+                return;
+            }
+            cam._visibleElements.forEach((elem)=>{
+                if(tested.has(elem)) return;
+                tested.add(elem);
+                if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
+                if(Entity.#isColliding(this, elem))
+                    elem.onCollision(this, elem);
+            });
+        });
+    }
+    // Hitbox in world coordinates: the current animation hitbox if any, the whole sprite otherwise,
+    // moved by the rotation (see rotation.js)
+    static #hitBox(obj){
+        const anim = obj.currentAnimation;
+        return moveBox(obj, {
+            left: obj.position.x + (anim ? anim.frameHitBox.startWidth * obj.scale : 0),
+            right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : obj.sprite.width * obj.scale),
+            top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
+            bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : obj.sprite.height * obj.scale)
+        });
+    }
+    static #isColliding(a, b){
+        const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
+        return A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top;
+    }
+
+    /**
+     * Rotate the sprite around its origin (see origin), clockwise in degrees.
+     * The hitbox keeps its size and orientation: it only follows its center, rotated around the origin.
+     * @param {number} angle - Angle in degrees
+     * @param {object} options
+     * @param {boolean} options.relative - Add the angle to the current one (default true), false to set it
+     */
+    rotate(angle, { relative = true } = {}) {
+        if (typeof relative !== 'boolean') throw new Error('Invalid relative, must be a boolean');
+        this.#angle = normalizeAngle(relative ? this.#angle + normalizeAngle(angle) : angle);
     }
 
     // Setters
@@ -320,6 +397,12 @@ class Entity {
             this.#flippedY = flipped;
         } else {throw new Error('Invalid value for flippedY, must be a boolean');}
     }
+    set origin(origin){
+        this.#origin = checkOrigin(origin);
+    }
+    set name(name){
+        this.#name = checkName(name);
+    }
     set autoUpdate(autoUpdate){
         if(typeof autoUpdate === 'boolean'){
             this.#autoUpdate=autoUpdate;
@@ -364,6 +447,17 @@ class Entity {
     }
     get flippedY(){
         return this.#flippedY;
+    }
+    /** Rotation angle in degrees, clockwise, in [0, 360[ (read only, see rotate()) */
+    get angle(){
+        return this.#angle;
+    }
+    /** Rotation origin {x, y} in frame pixels, null for the center of the frame */
+    get origin(){
+        return this.#origin ? {...this.#origin} : null;
+    }
+    get name(){
+        return this.#name;
     }
     get autoUpdate(){
         return this.#autoUpdate;

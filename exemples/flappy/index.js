@@ -1,12 +1,17 @@
 /*** Flappy sample for JSGE V0.1
  A small "tap to fly" game: keep the bird in the air and fly between the pipes.
- Shows: animated sprite sheets, entity collisions, object pooling, a scrolling ground,
- particle emitters, Text effects and a simple game state machine.
+ Shows: loading a project file (Project.load), animated sprite sheets, entity collisions,
+ object pooling, a scrolling ground, particle emitters, Text effects and a simple game state machine.
  Controls: click / tap / Space / Arrow up.
  All the graphics in ./assets were generated locally with ComfyUI.
+
+ The sprites, the camera and the scene (pipes, bird, ground tiles, feathers emitter) are described
+ in flappy.json. This file only holds the game logic: it gets the loaded objects by their name.
+ The camera callbacks are written as handler names in the JSON ("onUpdate": "update"),
+ the functions are given to Project.load with the handlers option.
  */
 
-import { Camera, Sprite, Scene, Entity, Text, ParticleEmitter } from "../../JSGE/jsge.js";
+import { Project, Text } from "../../JSGE/jsge.js";
 
 // ============ Settings ===============================================
 const WIDTH = 480;
@@ -19,87 +24,48 @@ const MAX_FALL_SPEED = 11;
 const SCROLL_SPEED = 2.6;                // Pipes and ground speed (pixels per frame)
 const PIPE_GAP = 170;                    // Vertical space between a top and a bottom pipe
 const PIPE_SPACING = 240;                // Horizontal distance between two pipe pairs
-const PIPE_PAIRS = 3;                    // Pairs in the pool (enough to fill the screen)
+const PIPE_PAIRS = 3;                    // Pairs in the pool (pipeTop1 / pipeBottom1 ... in flappy.json)
 const GAP_MARGIN = 110;                  // Minimum distance between the gap and the top / the ground
-const BIRD_SCALE = 0.8;
+const BIRD_SCALE = 0.8;                  // Same as the bird scale in flappy.json
 const BIRD_X = 110;
+const FLAP_ANGLE = -35;                  // Beak up right after a flap (degrees, clockwise)
+const DIVE_ANGLE = 35;                   // Beak down, maximum angle while falling
+const DIVE_SPEED = 2.5;                  // Degrees added each frame while falling
 const BEST_KEY = "jsge-flappy-best";
 
-// ============ Camera =================================================
+// ============ Project ================================================
+// Project.load returns a promise resolved once every sprite image is loaded.
+// The image paths in the JSON are relative to the JSON file.
 const canvas = document.querySelector("#gameCanvas");
-const cam = new Camera({ canvas, position: { x: 0, y: 0 }, dimensions: { width: WIDTH, height: HEIGHT }, backgroundColor: "#7ec8e3" });
+const project = await Project.load("./flappy.json", { canvas, handlers: { update, drawHud } });
+const cam = project.camera("main");
+const scene = project.scene("game");
+const pipeSprite = project.sprite("pipe");
+const groundSprite = project.sprite("ground");
 
-// ============ Sprites ================================================
-// Sprite.load returns a promise resolved once the image is loaded.
-// The bird is a sprite sheet: 1 row, 4 columns (wing up, middle, down, middle).
-const [birdSprite, pipeSprite, groundSprite] = await Promise.all([
-    Sprite.load("./assets/bird.png", true),
-    Sprite.load("./assets/pipe.png"),
-    Sprite.load("./assets/ground.png"),
-]);
-birdSprite.animations.column = 4;                       // Recomputes the frame size (75x64)
-birdSprite.animations.createAnimationFrames(0, 3, "flap", 5);
-// The wing takes a lot of room in the frame: keep the hitbox on the body only (frame coordinates, before scaling)
-birdSprite.animations.setAnimationFrameHitBox("flap", 38, 70, 24, 56);
-
-// ============ Entities ===============================================
-const bird = Entity.create({ sprite: birdSprite, position: { x: BIRD_X, y: HEIGHT / 2 }, scale: BIRD_SCALE, physic: true });
-bird.currentAnimation = "flap";
+// The bird sprite sheet (4 frames, "flap" animation and its hitbox on the body only) is set in the JSON
+const bird = scene.get("bird");
 let birdSpeedY = 0; // We handle the bird physic ourselves (simple and frame based)
 
 // Pipes pool: instead of creating / deleting pipes, the same entities are moved back to the right
 // side of the screen once they leave it on the left.
-// The pipe sprite has its cap on top: the top pipe is the same sprite, flipped vertically.
+// The pipe sprite has its cap on top: the top pipes are flipped vertically (flippedY in the JSON).
 const pipePairs = [];
-for (let i = 0; i < PIPE_PAIRS; i++) {
-    const top = Entity.create({ sprite: pipeSprite, position: { x: 0, y: 0 } });
-    top.flippedY = true;
-    const bottom = Entity.create({ sprite: pipeSprite, position: { x: 0, y: 0 } });
-    pipePairs.push({ top, bottom, scored: false });
+for (let i = 1; i <= PIPE_PAIRS; i++) {
+    pipePairs.push({ top: scene.get("pipeTop" + i), bottom: scene.get("pipeBottom" + i), scored: false });
 }
 
-// Ground: enough tiles to cover the screen width + one, moved together and wrapped around
-const groundTiles = [];
-for (let i = 0; i < Math.ceil(WIDTH / groundSprite.width) + 1; i++) {
-    groundTiles.push(Entity.create({ sprite: groundSprite, position: { x: i * groundSprite.width, y: GROUND_Y } }));
-}
+// Ground: tiles covering the screen width + one, moved together and wrapped around
+const groundTiles = [scene.get("ground1"), scene.get("ground2")];
 
-// ============ Particles ==============================================
 // Feathers burst when the bird hits something
-const featherEmitter = new ParticleEmitter(0, 0);
-featherEmitter.particleSize = { width: 5, height: 5 };
-featherEmitter.emissionRate = 80;
-featherEmitter.emissionDuration = 0.25;
-featherEmitter.particleLifetime = { min: 400, max: 1000 };
-featherEmitter.particleEmissionSpeed = { min: 1, max: 4 };
-featherEmitter.particleAcceleration = { x: 0, y: 0.08 };
-featherEmitter.particleEmitterAngleRange = { rangeMin: 0, rangeMax: 360 };
-featherEmitter.particleColorRange = { startColor: "#ffd23f", endColor: "#f7882f" };
-
-// ============ Scene ==================================================
-// zOrder: pipes (0) < bird (1) < ground (2, hides the bottom of the pipes) < particles (3)
-const scene = new Scene();
-pipePairs.forEach(pair => scene.addArray([pair.top, pair.bottom], 0));
-scene.add(bird, 1);
-scene.addArray(groundTiles, 2);
-scene.add(featherEmitter, 3);
+const featherEmitter = scene.get("feathers");
 
 // ============ Texts ==================================================
-const scoreText = new Text("${white 0}", 200, 70);
-scoreText.font = "bold 56px Arial";
-scoreText.textAlign = "center";
-
-const messageText = new Text("", 440, 60);
-messageText.font = "bold 46px Arial";
-messageText.textAlign = "center";
-
-const infoText = new Text("", 440, 40);
-infoText.font = "bold 26px Arial";
-infoText.textAlign = "center";
-
-const hintText = new Text("", 440, 40);
-hintText.font = "bold 22px Arial";
-hintText.textAlign = "center";
+const scoreText = Text.create({ value: "${white 0}", dimensions: { width: 200, height: 70 }, font: "bold 56px Arial", textAlign: "center" });
+const messageText = Text.create({ dimensions: { width: 440, height: 60 }, font: "bold 46px Arial", textAlign: "center" });
+const infoText = Text.create({ dimensions: { width: 440, height: 40 }, font: "bold 26px Arial", textAlign: "center" });
+const hintText = Text.create({ dimensions: { width: 440, height: 40 }, font: "bold 22px Arial", textAlign: "center" });
 
 // ============ Game state =============================================
 // "ready" -> "playing" -> "dying" (falls to the ground) -> "over" -> "ready" ...
@@ -141,6 +107,7 @@ function reset() {
     bird.position.x = BIRD_X;
     bird.position.y = HEIGHT / 2 - 40;
     bird.frameRate = 5;
+    bird.rotate(0, { relative: false });
     // First pair starts outside the screen, on the right
     pipePairs.forEach((pair, i) => placePair(pair, WIDTH + 120 + i * PIPE_SPACING));
     setScore(0);
@@ -154,6 +121,7 @@ function flap() {
     }
     if (state === "playing") {
         birdSpeedY = FLAP_FORCE;
+        bird.rotate(FLAP_ANGLE, { relative: false }); // Sharp tilt up
         bird.frameRate = 3; // Faster wing beat right after a flap
     } else if (state === "over" && restartDelay === 0) {
         reset();
@@ -213,6 +181,12 @@ function updateBird() {
     birdSpeedY = Math.min(birdSpeedY + GRAVITY, MAX_FALL_SPEED);
     bird.position.y += birdSpeedY;
     if (birdSpeedY > 0 && state === "playing") bird.frameRate = 5;
+    // Falling: the beak goes down progressively, up to DIVE_ANGLE.
+    // bird.angle is in [0, 360[: 325 means -35, bring it back to [-180, 180[ to compare
+    if (birdSpeedY > 0) {
+        const angle = bird.angle >= 180 ? bird.angle - 360 : bird.angle;
+        if (angle < DIVE_ANGLE) bird.rotate(Math.min(DIVE_SPEED, DIVE_ANGLE - angle));
+    }
     // Ceiling
     if (bird.position.y < -20) { bird.position.y = -20; birdSpeedY = 0; }
     // Ground: bottom of the hitbox touches the ground
@@ -224,7 +198,8 @@ function updateBird() {
     }
 }
 
-cam.onUpdate = () => {
+// Camera onUpdate handler (see flappy.json)
+function update() {
     frame++;
     switch (state) {
         case "ready": // Idle: the bird floats, the ground scrolls
@@ -242,10 +217,11 @@ cam.onUpdate = () => {
     }
     if (flash > 0) flash = Math.max(0, flash - 0.05);
     if (restartDelay > 0 && --restartDelay === 0) hintText.value = "${blink(0,30) ${white Click to restart}}";
-};
+}
 
 // ============ HUD (drawn on top of everything) =======================
-cam.postProcess = (camera) => {
+// Camera postProcess handler (see flappy.json)
+function drawHud(camera) {
     const ctx = camera.cameraCtx;
     scoreText._update();   // Needed to animate the text effects
     messageText._update();
@@ -266,7 +242,7 @@ cam.postProcess = (camera) => {
         ctx.fillStyle = `rgba(255,255,255,${flash})`;
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
     }
-};
+}
 
 // ============ Inputs =================================================
 canvas.addEventListener("pointerdown", (e) => { e.preventDefault(); flap(); });

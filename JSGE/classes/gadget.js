@@ -1,5 +1,6 @@
 import { Text } from "./text.js";
 import { Camera } from "./camera.js";
+import { deprecatedAlias, checkName, compact } from "./options.js";
 
 /* ------------------------------------------------------------------
    Normalisation des valeurs de style.
@@ -45,19 +46,52 @@ function normalizeShadow({ offsetX = 0, offsetY = 0, color = "#fff", blur = 0, i
 function normalizeBoxShadow(value) {
     if (Array.isArray(value)) {
         if (value.length === 0) return [];
-        if (Array.isArray(value[0])) {          // tableau de tableaux
+        if (Array.isArray(value[0])) {          // array of arrays
             return value.map(([offsetX, offsetY, color, blur, inset]) =>
                 normalizeShadow({ offsetX, offsetY, color, blur, inset }));
         }
-        if (typeof value[0] === 'object') {     // tableau d'objets
+        if (typeof value[0] === 'object') {     // array of objects
             return value.map(normalizeShadow);
         }
-        const [offsetX, offsetY, color, blur, inset] = value;   // une seule ombre sous forme de tableau
+        const [offsetX, offsetY, color, blur, inset] = value;   // a single shadow given as an array
         return [normalizeShadow({ offsetX, offsetY, color, blur, inset })];
     }
     if (typeof value === 'object' && value !== null)
         return [normalizeShadow(value)];
     throw new Error('Invalid boxShadow value. Use an object, an array of objects, or an array of arrays.');
+}
+
+// Padding as in CSS: a number, [vertical, horizontal] or [top, right, bottom, left]
+function normalizePadding(value) {
+    const values = typeof value === 'number' ? [value] : value;
+    if (!Array.isArray(values) || values.length < 1 || values.length > 4 || values.length === 3 ||
+        values.some((v) => typeof v !== 'number' || !(v >= 0)))
+        throw new Error('Invalid padding, must be a number >= 0, [vertical, horizontal] or [top, right, bottom, left]');
+    const [top, right = top, bottom = top, left = right] = values;
+    return { top, right, bottom, left };
+}
+
+/* ------------------------------------------------------------------
+   Export: normalized values back to the formats accepted by the setters
+------------------------------------------------------------------ */
+function borderRadiusToJSON(radius) {
+    return [radius.tl, radius.tr, radius.bl, radius.br];
+}
+
+function paddingToJSON({ top, right, bottom, left }) {
+    if (top === right && top === bottom && top === left) return top;
+    return [top, right, bottom, left];
+}
+
+function styleToJSON(style) {
+    if (style === null || style === undefined) return null;
+    const out = {};
+    if ('backgroundColor' in style) out.backgroundColor = style.backgroundColor;
+    if ('color' in style) out.color = style.color;
+    if ('border' in style) out.border = style.border ? { ...style.border } : null;
+    if ('borderRadius' in style) out.borderRadius = borderRadiusToJSON(style.borderRadius);
+    if ('boxShadow' in style) out.boxShadow = style.boxShadow.map((shadow) => ({ ...shadow }));
+    return out;
 }
 
 function assertFunction(callback) {
@@ -68,34 +102,38 @@ function assertFunction(callback) {
 
 class Gadget {
     #position = { x: 0, y: 0 };
-    #dimension = { width: 0, height: 0 };
+    #dimensions = { width: 0, height: 0 };
     #hitbox = { width: 8, height: 8 };
     static mouseEvent = false;
     static shadowCanvas = document.createElement('canvas');
     static shadowCtx = this.shadowCanvas.getContext('2d');
     static gadgets = [];
     _cachCanvas;
-    #shadowOffset = { x: 0, y: 0 };     // marge gauche/haut occupée par les ombres dans le cache
-    #dirty = false;                     // le cache doit être redessiné (une seule fois par frame)
-    #renderStyle;                       // style réellement utilisé pour le dernier dessin
-    #hoverStyle = null;                 // surcharge appliquée pendant le survol
-    #activeStyle = null;                // surcharge appliquée pendant l'appui
+    #shadowOffset = { x: 0, y: 0 };     // left/top margin taken by the shadows in the cache
+    #dirty = false;                     // the cache must be redrawn (only once per frame)
+    #renderStyle;                       // style actually used for the last draw
+    #hoverStyle = null;                 // override applied while hovered
+    #activeStyle = null;                // override applied while pressed
     #mouseOver = false;
     #active = false;
     #onMouseOver;
     #onMouseEnter;
     #onMouseLeave;
     #onClick;
-    #onActived;
+    #onPress;
+    #name = null;
     #drawInfos;
     #textValue;
     #transitions = [];
+    #lastCam = null;                    // camera of the last draw (used to re-test the mouse over on a click)
+    #lastFrameId = 0;                   // frameId of this camera at the last draw
+    #padding = { top: 0, right: 0, bottom: 0, left: 0 }; // Space between the edges and the text
 
-    constructor({ position, dimension, value }) {
+    constructor({ position, dimensions, value }) {
         this.position = position;
-        this.dimension = dimension;
+        this.dimensions = dimensions;
         if (value !== "") {
-            this.#textValue = new Text(value, this.#dimension.width, this.#dimension.height);
+            this.#textValue = this.#createText(value);
         }
         this._cachCanvas = document.createElement('canvas');
         this.#drawInfos = { border: null, boxShadow: null, backgroundColor: "#fff", color: "#000", font: null, borderRadius: null };
@@ -126,16 +164,48 @@ class Gadget {
         this.#active = false;
     }
 
+    /**
+     * Export the gadget: the options of create() (Button / TextArea add their own options).
+     * Callbacks (onClick...) are not exported here, they are handled by Project. Text gradients and transitions are not exported.
+     * hoverStyle / activeStyle are always exported (null included) so the defaults of create() are not applied again.
+     * @returns {object}
+     */
+    toJSON() {
+        const infos = this.#drawInfos;
+        const json = {
+            name: this.#name,
+            value: this.#textValue ? this.#textValue._rawValue : "",
+            position: { x: this.#position.x, y: this.#position.y },
+            dimensions: { width: this.#dimensions.width, height: this.#dimensions.height },
+            backgroundColor: infos.backgroundColor,
+            color: infos.color,
+            border: infos.border ? { ...infos.border } : null,
+            borderRadius: infos.borderRadius ? borderRadiusToJSON(infos.borderRadius) : undefined,
+            boxShadow: infos.boxShadow ? infos.boxShadow.map((shadow) => ({ ...shadow })) : undefined,
+            padding: paddingToJSON(this.#padding),
+        };
+        if (this.#textValue) {
+            json.font = this.#textValue.font;
+            json.textAlign = this.#textValue.textAlign;
+            json.textBaseline = this.#textValue.textBaseline;
+            json.textDirection = this.#textValue.textDirection;
+        }
+        json.hoverStyle = styleToJSON(this.#hoverStyle);
+        json.activeStyle = styleToJSON(this.#activeStyle);
+        return compact(json);
+    }
+
     // Events
     #setListeners() {
         if (Gadget.mouseEvent) return;
         Gadget.mouseEvent = true;
         document.addEventListener('mousedown', () => {
+            Gadget.#refreshMouseOver();
             for (const gadget of Gadget.gadgets) {
                 if (gadget.#mouseOver) {
                     gadget.#active = true;
                     gadget.#dirty = true;
-                    gadget.#isActived();
+                    gadget.#pressed();
                     break;
                 }
             }
@@ -149,6 +219,7 @@ class Gadget {
             }
         });
         document.addEventListener('click', () => {
+            Gadget.#refreshMouseOver();
             for (const gadget of Gadget.gadgets) {
                 if (gadget.#mouseOver) {
                     gadget.#mouseClick();
@@ -156,6 +227,16 @@ class Gadget {
                 }
             }
         });
+    }
+    // On mobile a tap does not move the mouse: the camera position has just been updated (pointerdown)
+    // and no frame may have recomputed the mouse over yet, so it is recomputed before handling the click
+    static #refreshMouseOver() {
+        for (const gadget of Gadget.gadgets) {
+            const cam = gadget.#lastCam;
+            // Only the gadgets drawn during the current or previous frame by an existing camera
+            if (!cam || cam._frameId - gadget.#lastFrameId > 1 || !Camera.cameras.includes(cam)) continue;
+            gadget.#update(cam);
+        }
     }
     #mouseEnter(cam) {
         if (typeof this.onMouseEnter === 'function') this.onMouseEnter(cam);
@@ -169,8 +250,8 @@ class Gadget {
     #mouseClick() {
         if (typeof this.onClick === 'function') this.onClick();
     }
-    #isActived() {
-        if (typeof this.onActived === 'function') this.onActived();
+    #pressed() {
+        if (typeof this.onPress === 'function') this.onPress();
     }
 
     // Frame processing
@@ -178,8 +259,10 @@ class Gadget {
         if (!(cam instanceof Camera)) throw new Error('Invalid camera object');
         const drawX = this.position.x - this.#shadowOffset.x;
         const drawY = this.position.y - this.#shadowOffset.y;
-        if (!cam._isInViex(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
+        if (!cam._isInView(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
         if (this.#textValue && this.#textValue._update()) this.#dirty = true;
+        this.#lastCam = cam;
+        this.#lastFrameId = cam._frameId;
         this.#update(cam);
         if (this.#dirty) {
             this.#dirty = false;
@@ -195,9 +278,9 @@ class Gadget {
         const { x: mouseX, y: mouseY } = cam.worldMousePosition;
         const over = cam.isMouseOver &&
             mouseX >= this.position.x - this.#hitbox.width &&
-            mouseX <= this.position.x + this.dimension.width + this.#hitbox.width * 2 &&
+            mouseX <= this.position.x + this.dimensions.width + this.#hitbox.width * 2 &&
             mouseY >= this.position.y - this.#hitbox.height &&
-            mouseY <= this.position.y + this.dimension.height + this.#hitbox.height * 2;
+            mouseY <= this.position.y + this.dimensions.height + this.#hitbox.height * 2;
 
         if (over) {
             if (!this.#mouseOver) {
@@ -256,11 +339,20 @@ class Gadget {
     }
     #updateCachCanvas() {
         this.#renderStyle = this.#currentStyle();
-        const b = this.#computeShadowBounds();
+        this.#syncTextColor();
+        const b =this.#computeShadowBounds();
         this.#shadowOffset = { x: b.left, y: b.top };
-        this._cachCanvas.width  = this.#dimension.width  + b.left + b.right;
-        this._cachCanvas.height = this.#dimension.height + b.top  + b.bottom;
+        this._cachCanvas.width  = this.#dimensions.width  + b.left + b.right;
+        this._cachCanvas.height = this.#dimensions.height + b.top  + b.bottom;
         this.#drawCachCanvas();
+    }
+    // Apply the color of the current style (base, hover or active) to the inner text,
+    // so leaving the hover/active state restores the base color
+    #syncTextColor() {
+        if (!this.#textValue) return;
+        const color = this.#renderStyle.color;
+        if (color !== undefined && this.#textValue.color !== color)
+            this.#textValue.color = color;
     }
     #drawCachCanvas() {
         const ctx = this._cachCanvas.getContext('2d');
@@ -279,7 +371,9 @@ class Gadget {
     }
     #drawGadgetText(ctx, x, y) {
         if (!this.#textValue) return;
-        ctx.drawImage(this.#textValue.canvas, x, y, this.#textValue.canvas.width, this.#textValue.canvas.height);
+        const canvas = this.#textValue.canvas;
+        if (!canvas.width || !canvas.height) return;    // Padding larger than the gadget
+        ctx.drawImage(canvas, x + this.#padding.left, y + this.#padding.top, canvas.width, canvas.height);
     }
     #drawBoxShadow(ctx, shadow, origin) {
         const x = origin.x + shadow.offsetX;
@@ -287,10 +381,10 @@ class Gadget {
         if (shadow.blur) {
             const m = this.#blurMargin(shadow.blur);
             const sc = Gadget.shadowCanvas;
-            sc.width  = this.#dimension.width  + m * 2;
-            sc.height = this.#dimension.height + m * 2;
+            sc.width  = this.#dimensions.width  + m * 2;
+            sc.height = this.#dimensions.height + m * 2;
             this.#drawCustomRec(Gadget.shadowCtx, m, m, shadow.color, false,
-                                this.#dimension.width, this.#dimension.height, shadow.blur);
+                                this.#dimensions.width, this.#dimensions.height, shadow.blur);
             ctx.drawImage(sc, x - m, y - m);
         } else {
             this.#drawCustomRec(ctx, x, y, shadow.color);
@@ -298,13 +392,13 @@ class Gadget {
     }
     #drawInsetBoxShadow(ctx, boxShadow, offset = { x: 0, y: 0 }) {
         ctx.fillStyle = boxShadow.color;
-        const wx = boxShadow.offsetX >= 0 ? offset.x : this.#dimension.width + -boxShadow.offsetX;
-        const hy = boxShadow.offsetY >= 0 ? offset.y : this.#dimension.height - boxShadow.offsetY;
+        const wx = boxShadow.offsetX >= 0 ? offset.x : this.#dimensions.width + -boxShadow.offsetX;
+        const hy = boxShadow.offsetY >= 0 ? offset.y : this.#dimensions.height - boxShadow.offsetY;
         const hx = boxShadow.offsetX >= 0 ? offset.x + boxShadow.offsetX : offset.x;
-        ctx.fillRect(wx, offset.y, boxShadow.offsetX, this.#dimension.height);
-        ctx.fillRect(hx, hy, this.#dimension.width - offset.x, boxShadow.offsetY);
+        ctx.fillRect(wx, offset.y, boxShadow.offsetX, this.#dimensions.height);
+        ctx.fillRect(hx, hy, this.#dimensions.width - offset.x, boxShadow.offsetY);
     }
-    #drawCustomRec(ctx, x, y, color, border = false, width = this.#dimension.width, height = this.#dimension.height, blur = false) {
+    #drawCustomRec(ctx, x, y, color, border = false, width = this.#dimensions.width, height = this.#dimensions.height, blur = false) {
         const lineWidth = border ? this.#renderStyle.border.lineWidth : 0;
         const arc = this.#renderStyle.borderRadius ? this.#renderStyle.borderRadius : { tl: 0, tr: 0, bl: 0, br: 0 };
         width += (x - lineWidth); height += (y - lineWidth);
@@ -336,17 +430,24 @@ class Gadget {
             throw new Error("Invalid position object, position must be {x,y}");
         this.#position = position;
     }
-    set dimension(dimension) {
-        if (!(dimension instanceof Object) || !('width' in dimension) || !('height' in dimension))
-            throw new Error("Invalid dimension object, dimension must be {width,height}");
-        this.#dimension = dimension;
+    set dimensions(dimensions) {
+        if (!(dimensions instanceof Object) || !('width' in dimensions) || !('height' in dimensions))
+            throw new Error("Invalid dimensions object, dimensions must be {width,height}");
+        this.#dimensions = dimensions;
+        if (this.#textValue) this.#textValue.dimensions = this.#innerDimensions();
         this.#dirty = true;
     }
+    set padding(value) {
+        this.#padding = normalizePadding(value);
+        if (this.#textValue) this.#textValue.dimensions = this.#innerDimensions();
+        this.#dirty = true;
+    }
+    set name(name) { this.#name = checkName(name); }
     set onMouseOver(callback) { this.#onMouseOver = assertFunction(callback); }
     set onMouseEnter(callback) { this.#onMouseEnter = assertFunction(callback); }
     set onMouseLeave(callback) { this.#onMouseLeave = assertFunction(callback); }
     set onClick(callback) { this.#onClick = assertFunction(callback); }
-    set onActived(callback) { this.#onActived = assertFunction(callback); }
+    set onPress(callback) { this.#onPress = assertFunction(callback); }
 
     set border(value) {
         this.#drawInfos.border = normalizeBorder(value, this.#drawInfos.backgroundColor);
@@ -384,7 +485,7 @@ class Gadget {
         if (this.#textValue) {
             this.#textValue.value = value;
         } else {
-            this.#textValue = new Text(value, this.#dimension.width, this.#dimension.height);
+            this.#textValue = this.#createText(value);
             this.#dirty = true;
         }
     }
@@ -410,11 +511,24 @@ class Gadget {
     }
     #ensureText() {
         if (!this.#textValue) {
-            this.#textValue = new Text("", this.#dimension.width, this.#dimension.height);
+            this.#textValue = this.#createText("");
             this.#dirty = true;
         }
         return this.#textValue;
     }
+    // Size of the text area: the dimensions minus the padding
+    #innerDimensions() {
+        return {
+            width: Math.max(0, this.#dimensions.width - this.#padding.left - this.#padding.right),
+            height: Math.max(0, this.#dimensions.height - this.#padding.top - this.#padding.bottom),
+        };
+    }
+    #createText(value) {
+        const { width, height } = this.#innerDimensions();
+        return new Text(value, width, height);
+    }
+    // Inner Text of the gadget, created if needed (internal use, for the subclasses like TextArea)
+    get _text() { return this.#ensureText(); }
     set transition(transition) {
         if (!Array.isArray(transition))
             throw new Error('Invalid value, transition must be an array');
@@ -432,11 +546,13 @@ class Gadget {
 
     // Getters
     get position() { return this.#position; }
-    get dimension() { return this.#dimension; }
+    get dimensions() { return this.#dimensions; }
+    get padding() { return { ...this.#padding }; }
+    get name() { return this.#name; }
     get onMouseEnter() { return this.#onMouseEnter; }
     get onMouseLeave() { return this.#onMouseLeave; }
     get onMouseOver() { return this.#onMouseOver; }
-    get onActived() { return this.#onActived; }
+    get onPress() { return this.#onPress; }
     get mouseOver() { return this.#mouseOver; }
     get onClick() { return this.#onClick; }
     get border() { return this.#drawInfos.border; }
@@ -452,5 +568,7 @@ class Gadget {
     get textDirection() { return this.#textValue?.textDirection; }
     get transitions() { return this.#transitions; }
 }
+deprecatedAlias(Gadget, 'dimension', 'dimensions');
+deprecatedAlias(Gadget, 'onActived', 'onPress');
 
 export { Gadget };

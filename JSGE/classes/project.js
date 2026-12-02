@@ -1,0 +1,474 @@
+import { Camera } from "./camera.js";
+import { Sprite } from "./sprites.js";
+import { Scene } from "./scene.js";
+import { Entity } from "./entity.js";
+import { GameElement } from "./element.js";
+import { Button } from "./button.js";
+import { TextArea } from "./textArea.js";
+import { ParticleEmitter } from "./particleEmitter.js";
+import { checkOptions, applyOptions } from "./options.js";
+
+// Classes that can be placed in an exported scene, by their jsonType
+const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter };
+
+// Callback options of each type: exported as handler names
+const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
+const CALLBACKS = {
+    Camera: ['onUpdate', 'postProcess', 'onMouseMove'],
+    Button: GADGET_CALLBACKS,
+    TextArea: GADGET_CALLBACKS,
+    GameElement: ['onCollision'],
+    Entity: [],
+    ParticleEmitter: [],
+};
+
+// Options holding an image path: relative to the JSON file
+const PATH_KEYS = { Sprite: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'] };
+
+const hasProtocol = (path) => /^[a-z][a-z0-9+.-]*:/i.test(path);
+
+function deepEqual(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => deepEqual(a[key], b[key]));
+}
+
+/**
+ * Remove from json the options having the same value as in defaults (the export of a blank object).
+ * Only whole options are removed: an object option is written entirely as soon as one of its values differs.
+ */
+function removeDefaults(json, defaults, keep = []) {
+    Object.keys(json).forEach((key) => {
+        if (!keep.includes(key) && key in defaults && deepEqual(json[key], defaults[key])) delete json[key];
+    });
+    return json;
+}
+
+/**
+ * Remove the default values of an exported sprite (see Sprite.load: animate is implied by animations,
+ * column / row / frameRate default 1, the frameRate of an animation defaults to the sheet frameRate)
+ */
+function removeSpriteDefaults(json) {
+    if (json.name === null) delete json.name;
+    if (json.animations) {
+        delete json.animate;
+        const animations = json.animations;
+        ['column', 'row'].forEach((key) => { if (animations[key] === 1) delete animations[key]; });
+        const frameRate = animations.frameRate ?? 1;
+        if (animations.frameRate === 1) delete animations.frameRate;
+        (animations.list ?? []).forEach((anim) => { if (anim.frameRate === frameRate) delete anim.frameRate; });
+        if (Array.isArray(animations.list) && animations.list.length === 0) delete animations.list;
+    } else if (json.animate === false) {
+        delete json.animate;
+    }
+    return json;
+}
+
+/**
+ * Resolve a path read in a JSON file against the URL of this file
+ */
+function resolvePath(path, baseUrl) {
+    if (typeof path !== 'string' || hasProtocol(path)) return path;
+    return new URL(path, baseUrl).href;
+}
+
+/**
+ * Write a path relative to the URL of the JSON file (same origin only, data: / blob: URLs are kept as is)
+ */
+function relativePath(path, baseUrl) {
+    if (typeof path !== 'string') return path;
+    let url;
+    try { url = new URL(path, document.baseURI); } catch { return path; }
+    if (url.protocol === 'data:' || url.protocol === 'blob:') return path;
+    const base = new URL(baseUrl, document.baseURI);
+    if (url.protocol !== base.protocol || url.host !== base.host) return url.href;
+    const from = base.pathname.split('/').slice(0, -1); // Directory of the JSON file
+    const to = url.pathname.split('/');
+    let i = 0;
+    while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+    return [...Array(from.length - i).fill('..'), ...to.slice(i)].join('/') + url.search + url.hash;
+}
+
+/**
+ * Give a unique name (prefix1, prefix2...) to the objects without name
+ */
+function nameObjects(objects, prefix) {
+    const used = new Set(objects.map((obj) => obj.name).filter((name) => name !== null));
+    let index = 1;
+    objects.forEach((obj) => {
+        if (obj.name !== null) return;
+        while (used.has(prefix + index)) index++;
+        obj.name = prefix + index;
+        used.add(obj.name);
+    });
+}
+
+function checkUniqueNames(objects, what) {
+    const seen = new Set();
+    objects.forEach((obj) => {
+        if (seen.has(obj.name))
+            throw new Error(`Project: two different ${what} named "${obj.name}", names must be unique`);
+        seen.add(obj.name);
+    });
+}
+
+/**
+ * Blank objects (created with no option) giving the default values of each type, by their export.
+ * Cameras and gadgets register themselves in global lists: destroy() removes them.
+ */
+class Blanks {
+    #json = new Map();
+    #objects = [];
+
+    // Export of a blank object of this type (Entity / GameElement need a sprite: the one of the exported object)
+    get(type, sprite) {
+        const key = (type === 'Entity' || type === 'GameElement') ? sprite : type;
+        if (!this.#json.has(type)) this.#json.set(type, new Map());
+        const cache = this.#json.get(type);
+        if (!cache.has(key)) {
+            const blank = this.#create(type, sprite);
+            this.#objects.push(blank);
+            cache.set(key, blank.toJSON());
+        }
+        return cache.get(key);
+    }
+    destroy() {
+        this.#objects.forEach((obj) => {
+            if (obj instanceof Camera) obj.deleteCamera(obj);
+            else if (typeof obj.destroy === 'function') obj.destroy();
+        });
+        this.#objects = [];
+    }
+    #create(type, sprite) {
+        if (type === 'Camera') return Camera.create({ canvas: document.createElement('canvas') });
+        if (type === 'Entity' || type === 'GameElement') return SCENE_TYPES[type].create({ sprite });
+        return SCENE_TYPES[type].create({});
+    }
+}
+
+class Project {
+    static FORMAT = 'jsge';
+    static VERSION = 1;
+    #sprites = [];
+    #cameras = [];
+    #scenes = [];
+    #handlers = {};
+    #baseUrl;
+    #defaults = false;
+
+    // Use Project.create() or Project.load()
+    constructor() {
+        this.#baseUrl = document.baseURI;
+    }
+
+    /**
+     * Create a project from existing objects, to export them (see toJSON)
+     * @param {object} options
+     * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
+     * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
+     * @param {Scene[]} options.scenes - Scenes to export
+     * @param {object} options.handlers - Callbacks by name {name: function}: a callback found here is exported as its name
+     * @param {string} options.baseUrl - URL where the JSON file will be stored, the image paths are written relative to it (default: the page URL)
+     * @param {boolean} options.defaults - Also export the options having their default value (default false: only the values that differ are written)
+     * @returns {Project}
+     */
+    static create(options) {
+        options = checkOptions(options, 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'handlers', 'baseUrl', 'defaults'], 'Project');
+    }
+
+    /**
+     * Load a project from a JSON file (or an already parsed object) and create its sprites, cameras and scenes
+     * @param {string|object} source - URL of the JSON file, or the parsed JSON object
+     * @param {object} options
+     * @param {HTMLCanvasElement|object} options.canvas - Canvas of the cameras, or {cameraName: canvas} (child cameras use their parent canvas)
+     * @param {object} options.handlers - Callbacks by name {name: function}, used for the callbacks written as names in the file
+     * @param {string} options.baseUrl - URL the image paths are relative to (default: the JSON file URL, or the page URL for an object)
+     * @returns {Promise<Project>} Resolved once every sprite image is loaded
+     */
+    static async load(source, options) {
+        options = checkOptions(options, 'Project');
+        const known = ['canvas', 'handlers', 'baseUrl'];
+        Object.keys(options).forEach((key) => {
+            if (!known.includes(key)) console.warn(`[JSGE] Project.load: unknown option "${key}" ignored`);
+        });
+        let json, baseUrl = options.baseUrl;
+        if (typeof source === 'string') {
+            const url = new URL(source, document.baseURI).href;
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Project.load: failed to load ${url} (${response.status})`);
+            json = await response.json();
+            baseUrl ??= url;
+        } else if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
+            json = source;
+        } else {
+            throw new Error('Project.load: source must be a URL or a JSON object');
+        }
+        const project = new Project();
+        if (baseUrl !== undefined) project.baseUrl = new URL(baseUrl, document.baseURI).href;
+        if (options.handlers !== undefined) project.handlers = options.handlers;
+        await project.#load(json, options.canvas);
+        return project;
+    }
+
+    /**
+     * Export the project: {format, version, sprites, cameras, scenes}, ready for JSON.stringify.
+     * Unnamed sprites and unnamed parent cameras are given a name (sprite1, camera1...) as they are referenced by name.
+     * The options having their default value are not written, unless the project was created with defaults: true.
+     * @returns {object}
+     */
+    toJSON() {
+        const sprites = this.#collectSprites();
+        const cameras = this.#collectCameras();
+        nameObjects(sprites, 'sprite');
+        nameObjects(cameras.filter((cam) => cameras.some((child) => child._parentCamera === cam)), 'camera');
+        checkUniqueNames(sprites, 'sprites');
+        checkUniqueNames(cameras.filter((cam) => cam.name !== null), 'cameras');
+
+        const blanks = this.#defaults ? null : new Blanks();
+        try {
+            const spritesJSON = sprites.map((sprite) => {
+                if (sprite.src === null)
+                    console.warn(`[JSGE] Project.toJSON: sprite "${sprite.name}" was made with Sprite.create(), its drawing is not exported (empty sprite)`);
+                const json = this.#exportPaths('Sprite', sprite.toJSON());
+                return blanks ? removeSpriteDefaults(json) : json;
+            });
+            const camerasJSON = cameras.map((cam) => {
+                const json = cam.toJSON();
+                if (blanks) removeDefaults(json, blanks.get('Camera'));
+                return this.#exportObject('Camera', cam, json);
+            });
+            const scenesJSON = this.#scenes.map((scene) => {
+                const json = scene.toJSON();
+                if (blanks && json.name === null) delete json.name;
+                // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
+                const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
+                json.objects = json.objects.map((obj, i) => {
+                    // The sprite is a required option: always written
+                    if (blanks) removeDefaults(obj, blanks.get(obj.type, items[i].el.sprite), ['sprite']);
+                    return this.#exportObject(obj.type, items[i].el, obj);
+                });
+                return json;
+            });
+            return { format: Project.FORMAT, version: Project.VERSION, sprites: spritesJSON, cameras: camerasJSON, scenes: scenesJSON };
+        } finally {
+            blanks?.destroy();
+        }
+    }
+
+    /** Get a sprite by name */
+    sprite(name) {
+        return this.#sprites.find((sprite) => sprite.name === name) ?? null;
+    }
+    /** Get a camera by name */
+    camera(name) {
+        return this.#cameras.find((cam) => cam.name === name) ?? null;
+    }
+    /** Get a scene by name */
+    scene(name) {
+        return this.#scenes.find((scene) => scene.name === name) ?? null;
+    }
+
+    // Private methods
+    // Sprites given + sprites used by the scenes objects, without duplicates
+    #collectSprites() {
+        const sprites = [...new Set(this.#sprites)];
+        this.#scenes.forEach((scene) => {
+            scene._items.forEach(({ el }) => {
+                if ((el instanceof Entity || el instanceof GameElement) && el.sprite && !sprites.includes(el.sprite))
+                    sprites.push(el.sprite);
+            });
+        });
+        return sprites;
+    }
+    // Cameras given + their parents, a parent always before its children
+    #collectCameras() {
+        const cameras = [];
+        const add = (cam) => {
+            if (cameras.includes(cam)) return;
+            if (cam._parentCamera) add(cam._parentCamera);
+            cameras.push(cam);
+        };
+        this.#cameras.forEach(add);
+        return cameras;
+    }
+    #exportPaths(type, json) {
+        (PATH_KEYS[type] || []).forEach((key) => {
+            if (typeof json[key] === 'string') json[key] = relativePath(json[key], this.#baseUrl);
+        });
+        return json;
+    }
+    // Add the callbacks (as handler names) and make the image paths relative
+    #exportObject(type, obj, json) {
+        const names = new Map(Object.entries(this.#handlers).map(([name, fn]) => [fn, name]));
+        (CALLBACKS[type] || []).forEach((key) => {
+            const callback = obj[key];
+            if (typeof callback !== 'function') return;
+            if (names.has(callback)) {
+                json[key] = names.get(callback);
+            } else {
+                console.warn(`[JSGE] Project.toJSON: ${type}${obj.name ? ` "${obj.name}"` : ''}.${key} is not in the handlers, not exported`);
+            }
+        });
+        return this.#exportPaths(type, json);
+    }
+
+    async #load(json, canvas) {
+        if (json === null || typeof json !== 'object' || json.format !== Project.FORMAT)
+            throw new Error(`Project.load: not a JSGE project (format must be "${Project.FORMAT}")`);
+        if (!Number.isInteger(json.version) || json.version < 1 || json.version > Project.VERSION)
+            throw new Error(`Project.load: unsupported version ${json.version} (this engine reads up to version ${Project.VERSION})`);
+        const list = (key) => {
+            if (json[key] === undefined) return [];
+            if (!Array.isArray(json[key])) throw new Error(`Project.load: ${key} must be an array`);
+            return json[key];
+        };
+        const spritesJSON = list('sprites'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
+
+        // Sprites: every image is loaded in parallel
+        this.#sprites = await Promise.all(spritesJSON.map((spriteJSON, i) => {
+            const where = `sprites[${i}]${spriteJSON?.name ? ` ("${spriteJSON.name}")` : ''}`;
+            try {
+                if (spriteJSON?.src !== undefined)
+                    return Sprite.load({ ...spriteJSON, src: resolvePath(spriteJSON.src, this.#baseUrl) })
+                        .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
+                return Sprite.create(spriteJSON);
+            } catch (error) {
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        }));
+        checkUniqueNames(this.#sprites.filter((sprite) => sprite.name !== null), 'sprites');
+
+        // Cameras: a parent must be created before its children
+        const pending = camerasJSON.map((camJSON, i) => ({ camJSON, i }));
+        const created = new Map(); // index in the file -> camera
+        while (pending.length) {
+            const ready = pending.findIndex(({ camJSON }) =>
+                camJSON?.parent === undefined || camJSON.parent === null ||
+                [...created.values()].some((cam) => cam.name === camJSON.parent));
+            if (ready === -1) {
+                const names = pending.map(({ camJSON }) => `"${camJSON?.parent}"`).join(', ');
+                throw new Error(`Project.load: parent camera not found (${names})`);
+            }
+            const [{ camJSON, i }] = pending.splice(ready, 1);
+            created.set(i, this.#loadCamera(camJSON, i, canvas, [...created.values()]));
+        }
+        this.#cameras = camerasJSON.map((_, i) => created.get(i));
+        checkUniqueNames(this.#cameras.filter((cam) => cam.name !== null), 'cameras');
+
+        // Scenes
+        this.#scenes = scenesJSON.map((sceneJSON, i) => this.#loadScene(sceneJSON, i));
+    }
+    #loadCamera(camJSON, index, canvas, created) {
+        const where = `cameras[${index}]${camJSON?.name ? ` ("${camJSON.name}")` : ''}`;
+        try {
+            const options = this.#importObject('Camera', camJSON, where);
+            if (options.parent !== undefined && options.parent !== null) {
+                options.parent = created.find((cam) => cam.name === options.parent);
+            } else {
+                delete options.parent;
+                options.canvas = canvas instanceof HTMLCanvasElement ? canvas : canvas?.[options.name];
+                if (!(options.canvas instanceof HTMLCanvasElement))
+                    throw new Error('no canvas, give one with the canvas option of Project.load');
+            }
+            if (options.backgroundImage !== undefined) options.backgroundImage = resolvePath(options.backgroundImage, this.#baseUrl);
+            return Camera.create(options);
+        } catch (error) {
+            throw new Error(`Project.load: ${where}: ${error.message}`);
+        }
+    }
+    #loadScene(sceneJSON, index) {
+        if (sceneJSON === null || typeof sceneJSON !== 'object')
+            throw new Error(`Project.load: scenes[${index}] must be an object`);
+        const scene = Scene.create({ name: sceneJSON.name ?? null });
+        const objects = sceneJSON.objects ?? [];
+        if (!Array.isArray(objects))
+            throw new Error(`Project.load: scenes[${index}].objects must be an array`);
+        objects.forEach((objJSON, i) => {
+            const where = `scenes[${index}].objects[${i}]${objJSON?.name ? ` ("${objJSON.name}")` : ''}`;
+            try {
+                const { type, zOrder = 0, assigns, ...json } = objJSON ?? {};
+                const cls = SCENE_TYPES[type];
+                if (!cls) throw new Error(`unknown type "${type}" (${Object.keys(SCENE_TYPES).join(', ')})`);
+                const options = this.#importObject(type, json, where);
+                if ('sprite' in options) {
+                    const sprite = this.sprite(options.sprite);
+                    if (!sprite) throw new Error(`sprite "${options.sprite}" not found`);
+                    options.sprite = sprite;
+                }
+                if (type === 'Button' && options.backgroundImage !== undefined)
+                    options.backgroundImage = resolvePath(options.backgroundImage, this.#baseUrl);
+                if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
+                    throw new Error('assigns must be an object');
+                const obj = assigns ? cls.create(options, [assigns]) : cls.create(options);
+                scene.add(obj, zOrder);
+            } catch (error) {
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        });
+        return scene;
+    }
+    // Copy of the options with the callbacks names replaced by the handlers
+    #importObject(type, json, where) {
+        if (json === null || typeof json !== 'object' || Array.isArray(json))
+            throw new Error('must be an object');
+        const options = { ...json };
+        (CALLBACKS[type] || []).forEach((key) => {
+            if (options[key] === undefined || options[key] === null) return;
+            const name = options[key];
+            if (typeof name !== 'string') throw new Error(`${key} must be a handler name`);
+            if (typeof this.#handlers[name] === 'function') {
+                options[key] = this.#handlers[name];
+            } else {
+                console.warn(`[JSGE] Project.load: ${where}: handler "${name}" (${key}) not found in the handlers, ignored`);
+                delete options[key];
+            }
+        });
+        return options;
+    }
+
+    // Setters
+    set sprites(sprites) {
+        if (!Array.isArray(sprites) || !sprites.every((sprite) => sprite instanceof Sprite))
+            throw new Error('Invalid sprites, must be an array of Sprite');
+        this.#sprites = [...sprites];
+    }
+    set cameras(cameras) {
+        if (!Array.isArray(cameras) || !cameras.every((cam) => cam instanceof Camera))
+            throw new Error('Invalid cameras, must be an array of Camera');
+        this.#cameras = [...cameras];
+    }
+    set scenes(scenes) {
+        if (!Array.isArray(scenes) || !scenes.every((scene) => scene instanceof Scene))
+            throw new Error('Invalid scenes, must be an array of Scene');
+        this.#scenes = [...scenes];
+    }
+    set handlers(handlers) {
+        if (handlers === null || typeof handlers !== 'object' || Array.isArray(handlers))
+            throw new Error('Invalid handlers, must be an object {name: function}');
+        for (const [name, fn] of Object.entries(handlers)) {
+            if (typeof fn !== 'function') throw new Error(`Invalid handler "${name}", must be a function`);
+        }
+        this.#handlers = { ...handlers };
+    }
+    set defaults(defaults) {
+        if (typeof defaults !== 'boolean') throw new Error('Invalid defaults, must be a boolean');
+        this.#defaults = defaults;
+    }
+    set baseUrl(url) {
+        if (typeof url !== 'string') throw new Error('Invalid baseUrl, must be a string');
+        this.#baseUrl = new URL(url, document.baseURI).href;
+    }
+
+    // Getters
+    get sprites() { return [...this.#sprites]; }
+    get cameras() { return [...this.#cameras]; }
+    get scenes() { return [...this.#scenes]; }
+    get handlers() { return { ...this.#handlers }; }
+    get baseUrl() { return this.#baseUrl; }
+    get defaults() { return this.#defaults; }
+}
+
+export { Project };

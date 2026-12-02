@@ -20,13 +20,13 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
 ## ⚡ **Key Features**
    Feature | Description | Docs |
  |---------|-------------|------|
- | 🎇 **Particle System** | Create fire, smoke, explosions with precise control over speed, color, lifetime | [View](https://aubryboulet.github.io/docJSGE/pages/particleEmitter.html) |
- | 💡 **Light Engine** | **Basic** mask-based lighting system for visual effects. *Note: This is a lightweight implementation without true shadow casting. A raycasting-based shadow system is planned for future versions.* | [View](https://aubryboulet.github.io/docJSGE/pages/maskLightEngine.html) |
- | 📹 **Nested Cameras** | Parallax and filter effects with child cameras. Child cameras do **not** clear their content automatically - parent camera handles this. | [View](https://aubryboulet.github.io/docJSGE/pages/camera.html) |
- | 🎭 **Scene Management** | Optimized element organization with automatic z-order sorting | [View](https://aubryboulet.github.io/docJSGE/pages/scene.html) |
- | 🎨 **Animated Backgrounds** | Parallax, loops, velocity for dynamic backgrounds | [View](https://aubryboulet.github.io/docJSGE/pages/camera.html) |
- | 🔄 **Smooth Transitions** | Large library of easing functions | [View](https://aubryboulet.github.io/docJSGE/pages/transition.html) |
- | 🎮 **Entity System** | Game object management with position, physics, and collisions | [View](https://aubryboulet.github.io/docJSGE/pages/entity.html) |
+ | 🎇 **Particle System** | Create fire, smoke, explosions with precise control over speed, color, lifetime | [View](https://jsgedocumentation.netlify.app/pages/particleemitter) |
+ | 💡 **Light Engine** | **Basic** mask-based lighting system for visual effects. *Note: This is a lightweight implementation without true shadow casting. A raycasting-based shadow system is planned for future versions.* | [View](https://jsgedocumentation.netlify.app/pages/masklightengine) |
+ | 📹 **Nested Cameras** | Parallax and filter effects with child cameras. Child cameras do **not** clear their content automatically - parent camera handles this. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+ | 🎭 **Scene Management** | Optimized element organization with automatic z-order sorting | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
+ | 🎨 **Animated Backgrounds** | Parallax, loops, velocity for dynamic backgrounds | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+ | 🔄 **Smooth Transitions** | Large library of easing functions | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
+ | 🎮 **Entity System** | Game object management with position, physics, and collisions | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
 
 ---
 
@@ -48,7 +48,7 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
 
         // Your code here
         const canvas = document.getElementById("gameCanvas");
-        const camera = new Camera({
+        const camera = Camera.create({
             canvas: canvas,
             position: { x: 0, y: 0 },
             dimensions: { width: 800, height: 600 },
@@ -56,8 +56,10 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
         });
 
         // Example: Add a particle emitter
-        const emitter = new ParticleEmitter(400, 300);
-        emitter.particleColorRange = { startColor: "#ff4400", endColor: "#ffff00" };
+        const emitter = ParticleEmitter.create({
+            position: { x: 400, y: 300 },
+            colorRange: { startColor: "#ff4400", endColor: "#ffff00" }
+        });
         emitter.startEmission();
 
         // Game loop
@@ -89,7 +91,7 @@ import { Camera, ParticleEmitter } from "./jsge.js";
 
 // 1. Create a camera
 const canvas = document.getElementById("gameCanvas");
-const camera = new Camera({
+const camera = Camera.create({
     canvas: canvas,
     position: { x: 0, y: 0 },
     dimensions: { width: 800, height: 600 },
@@ -97,16 +99,18 @@ const camera = new Camera({
 });
 
 // 2. Create a particle emitter for fire
-const fireEmitter = new ParticleEmitter(400, 500);
-fireEmitter.particleEmissionSpeed = { min: 1, max: 3 };
-fireEmitter.particleSize = { width: 6, height: 6 };
-fireEmitter.particleColorRange = { startColor: "#ff4400", endColor: "#ffff00" };
-fireEmitter.particleColorChangeRate = { r: -1, g: 0, b: 0 }; // Fade to red
-fireEmitter.particleLifetime = { min: 500, max: 1500 };
-fireEmitter.particleAcceleration = { x: 0, y: -0.1 }; // Particles go up
-fireEmitter.emissionRate = 20;
-fireEmitter.particleEmitterAngleRange = { rangeMin: 80, rangeMax: 100 };
-fireEmitter.particleEmitterDirection = { x: 0, y: -1 };
+const fireEmitter = ParticleEmitter.create({
+    position: { x: 400, y: 500 },
+    speed: { min: 1, max: 3 },
+    dimensions: { width: 6, height: 6 },
+    colorRange: { startColor: "#ff4400", endColor: "#ffff00" },
+    colorChangeRate: { r: -1, g: 0, b: 0 }, // Fade to red
+    lifetime: { min: 0.5, max: 1.5 },        // Seconds
+    acceleration: { x: 0, y: -0.1 },         // Particles go up
+    emissionRate: 20,
+    angleRange: { min: 80, max: 100 },
+    direction: { x: 0, y: -1 }
+});
 
 // 3. Start emission
 fireEmitter.startEmission();
@@ -123,7 +127,7 @@ gameLoop();
 
 📖 Complete Documentation
 
-👉 [Read the full documentation](https://jsge.netlify.app/)
+👉 [Read the full documentation](https://jsgedocumentation.netlify.app/)
 
 The documentation includes:
 

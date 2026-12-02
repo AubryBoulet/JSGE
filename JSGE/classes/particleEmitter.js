@@ -1,28 +1,69 @@
 import {Particle} from "./particle.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName } from "./options.js";
 class ParticleEmitter {
-    #x
-    #y
-    #particleAcceleration={x:0,y:0} // Set the particle acceleration to control the movement of particles over time
-    #particleEmissionSpeed = {min: 1, max: 3} // Set a range for the speed of particles, a random speed will be chosen from this range for each particle
-    #particleSize={width:1,height:1} 
-    #particleColorRange={startColor:"#ffffff",endColor:"#000000"} // Set a range of colors, a random color will be chosen from this range for each particle
-    #particleColorChangeRate={r:0,g:0,b:0} // Set the rate at which the particle color changes over time
-    #particleLifetime={min:1000,max:2000} // Set a range for the lifetime of particles, a random lifetime will be chosen from this range for each particle
-    #emissionRate=10 // Number of particles emitted per second
+    #position={x:0,y:0} // Position of the emitter in the world
+    #acceleration={x:0,y:0} // Acceleration added to the particles velocity on each frame
+    #speed = {min: 1, max: 3} // Range of the particles speed, a random speed will be chosen from this range for each particle
+    #dimensions={width:1,height:1} // Dimensions of the particles
+    #colorRange={startColor:"#ffffff",endColor:"#000000"} // Range of colors, a random color will be chosen from this range for each particle
+    #colorChangeRate={r:0,g:0,b:0} // Rate at which the particles color changes on each frame
+    #lifetime={min:1,max:2} // Range of the particles lifetime in seconds, a random lifetime will be chosen from this range for each particle
+    #emissionRate=10 // Number of emissions per second
     #particlesPerEmission=1 // Number of particles emitted per emission
-    #emissionDuration=1000 // Duration of the emission in milliseconds
+    #emissionDuration=1 // Duration of the emission in seconds, 0 for infinite
     #emissionTimer=0
     #isEmitting=false
-    #particleEmitterAngleRange={rangeMin:45,rangeMax:90} // The particle range (in degree) between 0 and 360. For example a range of 45 to 90 will only emit particle with an random angle between 45 and 90 degrees.
-    #particleEmitterDirection={x:0,y:-1} // The direction of the particle emitter, this will be used to calculate the direction of the particles emitted. For example a direction of {x:0,y:-1} will emit particles upwards.
-    #particles = [] // Array to hold the particles emitted by this emitter
-    #lastEmittedTime = 0 // Time past from the last emitted particle, used to control the emission rate
-    #endCallback = () => {} // Callback function to be called when the emission is finished
+    #angleRange={min:45,max:90} // Range of the emission angle (in degrees, between 0 and 360). For example a range of 45 to 90 will only emit particles with a random angle between 45 and 90 degrees.
+    #direction={x:0,y:-1} // Added to the velocity of each particle. For example a direction of {x:0,y:-1} pushes the particles upwards.
+    #particles = [] // Particles emitted by this emitter
+    #lastEmittedTime = 0 // Time (ms) since the last emission, used to control the emission rate
+    #endCallback = () => {} // Called when the emission is finished and every particle is dead
     #EmitterEnded = true;
+    #name = null;
+    // Options applied through the setters by ParticleEmitter.create()
+    static #optionKeys = ['position', 'emissionRate', 'particlesPerEmission', 'emissionDuration', 'dimensions', 'lifetime',
+        'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'name'];
 
-    constructor(x, y) {
-        this.#x = x;
-        this.#y = y;
+    static jsonType = 'ParticleEmitter'; // Type written in the exported scenes
+
+    // Use ParticleEmitter.create()
+    constructor(x = 0, y = 0) {
+        this.#position = {x, y};
+    }
+    /**
+     * Create a particle emitter
+     * @param {object} options
+     * @param {object} options.position - Position of the emitter in the world {x,y} (default {x:0,y:0})
+     * @param {number} options.emissionRate - Number of emissions per second (default 10)
+     * @param {number} options.particlesPerEmission - Number of particles per emission (default 1)
+     * @param {number} options.emissionDuration - Duration of the emission in seconds, 0 for infinite (default 1)
+     * @param {object} options.dimensions - Dimensions of the particles {width,height} (default {width:1,height:1})
+     * @param {object} options.lifetime - Lifetime of the particles in seconds {min,max} (default {min:1,max:2})
+     * @param {object} options.speed - Speed of the particles in pixels per frame {min,max} (default {min:1,max:3})
+     * @param {object} options.acceleration - Added to the particles velocity on each frame {x,y} (default {x:0,y:0})
+     * @param {object} options.colorRange - Colors of the particles, hex or rgb {startColor,endColor} (default {startColor:"#ffffff",endColor:"#000000"})
+     * @param {object} options.colorChangeRate - Added to the particles color on each frame {r,g,b} (default {r:0,g:0,b:0})
+     * @param {object} options.angleRange - Emission angle in degrees {min,max} (default {min:45,max:90})
+     * @param {object} options.direction - Added to the velocity of each particle {x,y} (default {x:0,y:-1})
+     * @param {string} options.name - Name of the emitter (default null)
+     * @returns {ParticleEmitter}
+     */
+    static create(options) {
+        options = checkOptions(options, 'ParticleEmitter');
+        return applyOptions(new ParticleEmitter(), options, ParticleEmitter.#optionKeys, 'ParticleEmitter');
+    }
+
+    /**
+     * Export the emitter: the options of ParticleEmitter.create() (the live particles are not exported)
+     * @returns {object}
+     */
+    toJSON() {
+        const json = {};
+        for (const key of ParticleEmitter.#optionKeys) {
+            const value = this[key];
+            json[key] = (value !== null && typeof value === 'object') ? { ...value } : value;
+        }
+        return json;
     }
 
     // Public methods
@@ -46,19 +87,20 @@ class ParticleEmitter {
         }
     }
     clone() {
-        const newEmitter = new ParticleEmitter(this.#x, this.#y);
-        newEmitter.particleAcceleration = {...this.#particleAcceleration};
-        newEmitter.particleEmissionSpeed = {...this.#particleEmissionSpeed};
-        newEmitter.particleSize = {...this.#particleSize};
-        newEmitter.particleColorRange = {...this.#particleColorRange};
-        newEmitter.particleColorChangeRate = {...this.#particleColorChangeRate};
-        newEmitter.particleLifetime = {...this.#particleLifetime};
-        newEmitter.emissionRate = this.#emissionRate;
-        newEmitter.particlesPerEmission = this.#particlesPerEmission;
-        newEmitter.#emissionDuration = this.#emissionDuration;
-        newEmitter.particleEmitterAngleRange = {...this.#particleEmitterAngleRange};
-        newEmitter.particleEmitterDirection = {...this.#particleEmitterDirection};
-        return newEmitter;
+        return ParticleEmitter.create({
+            position: {...this.#position},
+            acceleration: {...this.#acceleration},
+            speed: {...this.#speed},
+            dimensions: {...this.#dimensions},
+            colorRange: {...this.#colorRange},
+            colorChangeRate: {...this.#colorChangeRate},
+            lifetime: {...this.#lifetime},
+            emissionRate: this.#emissionRate,
+            particlesPerEmission: this.#particlesPerEmission,
+            emissionDuration: this.#emissionDuration,
+            angleRange: {...this.#angleRange},
+            direction: {...this.#direction},
+        });
     }
 
     // Private methods
@@ -68,24 +110,24 @@ class ParticleEmitter {
         this.#particles.forEach((particle, index) => {
             particle.x += particle.vx;
             particle.y += particle.vy;
-            particle.vx += this.#particleAcceleration.x;
-            particle.vy += this.#particleAcceleration.y;
+            particle.vx += this.#acceleration.x;
+            particle.vy += this.#acceleration.y;
 
             // Update color based on change rate
             const colorRGB = this.#convertColorToRGB(particle.color);
-            colorRGB.r = Math.max(0, Math.min(255, colorRGB.r + this.#particleColorChangeRate.r));
-            colorRGB.g = Math.max(0, Math.min(255, colorRGB.g + this.#particleColorChangeRate.g));
-            colorRGB.b = Math.max(0, Math.min(255, colorRGB.b + this.#particleColorChangeRate.b));
+            colorRGB.r = Math.max(0, Math.min(255, colorRGB.r + this.#colorChangeRate.r));
+            colorRGB.g = Math.max(0, Math.min(255, colorRGB.g + this.#colorChangeRate.g));
+            colorRGB.b = Math.max(0, Math.min(255, colorRGB.b + this.#colorChangeRate.b));
             particle.color = `rgb(${colorRGB.r}, ${colorRGB.g}, ${colorRGB.b})`;
 
-            // Decrease lifetime
-            particle.lifetime -= cam.targetFPS;
+            // Decrease lifetime (ms)
+            particle.lifetime -= cam._frameDuration;
             // Remove particle if lifetime is over
             if (particle.lifetime <= 0) {
                 toRemove.add(index);
             }
             // Remove particle if it goes out of camera view
-            if (!cam._isInViex(particle.x, particle.y, this.#particleSize.width, this.#particleSize.height)) {
+            if (!cam._isInView(particle.x, particle.y, this.#dimensions.width, this.#dimensions.height)) {
                 toRemove.add(index);
             }
         });
@@ -103,21 +145,19 @@ class ParticleEmitter {
         const ctx = cam.cameraCtx;
         this.#particles.forEach((particle) => {
             ctx.fillStyle = particle.color;
-            ctx.fillRect(particle.x, particle.y, this.#particleSize.width, this.#particleSize.height);
+            ctx.fillRect(particle.x, particle.y, this.#dimensions.width, this.#dimensions.height);
         });
     }
     #updateEmission(cam) {
         if (!this.#isEmitting) return;
 
-        const currentTime = performance.now();
-        const elapsedTime = currentTime - this.#emissionTimer;
-        if (elapsedTime >= this.#emissionDuration && this.#emissionDuration) {
+        const elapsedTime = performance.now() - this.#emissionTimer; // ms
+        if (this.#emissionDuration && elapsedTime >= this.#emissionDuration * 1000) {
             this.stopEmission();
             return;
         }
-        const camFPS = cam.targetFPS; // Target duration between frames in milliseconds
         const timeToEmit = 1000 / this.#emissionRate; // Time between emissions in milliseconds
-        this.#lastEmittedTime += camFPS; // Increment the last emitted time by the target frame duration
+        this.#lastEmittedTime += cam._frameDuration; // Increment the last emitted time by the target frame duration
         const particlesToEmit = Math.floor(this.#lastEmittedTime / timeToEmit);
         for (let i = 0; i < particlesToEmit; i++) {
             this.#emitParticles();
@@ -126,15 +166,15 @@ class ParticleEmitter {
     }
     #emitParticles() {
         for (let i = 0; i < this.#particlesPerEmission; i++) {
-            const angle = Math.random() * (this.#particleEmitterAngleRange.rangeMax - this.#particleEmitterAngleRange.rangeMin) + this.#particleEmitterAngleRange.rangeMin;
-            const speed = Math.random() * (this.#particleEmissionSpeed.max - this.#particleEmissionSpeed.min) + this.#particleEmissionSpeed.min;
-            const vx = speed * Math.cos(angle * (Math.PI / 180)) + this.#particleEmitterDirection.x;
-            const vy = speed * Math.sin(angle * (Math.PI / 180)) + this.#particleEmitterDirection.y;
-            const startColorRGB = this.#convertColorToRGB(this.#particleColorRange.startColor);
-            const endColorRGB = this.#convertColorToRGB(this.#particleColorRange.endColor);
+            const angle = Math.random() * (this.#angleRange.max - this.#angleRange.min) + this.#angleRange.min;
+            const speed = Math.random() * (this.#speed.max - this.#speed.min) + this.#speed.min;
+            const vx = speed * Math.cos(angle * (Math.PI / 180)) + this.#direction.x;
+            const vy = speed * Math.sin(angle * (Math.PI / 180)) + this.#direction.y;
+            const startColorRGB = this.#convertColorToRGB(this.#colorRange.startColor);
+            const endColorRGB = this.#convertColorToRGB(this.#colorRange.endColor);
             const color = `rgb(${Math.floor(Math.random() * (endColorRGB.r - startColorRGB.r) + startColorRGB.r)}, ${Math.floor(Math.random() * (endColorRGB.g - startColorRGB.g) + startColorRGB.g)}, ${Math.floor(Math.random() * (endColorRGB.b - startColorRGB.b) + startColorRGB.b)})`;
-            const lifetime = Math.random() * (this.#particleLifetime.max - this.#particleLifetime.min) + this.#particleLifetime.min;
-            const particle = new Particle(this.#x, this.#y, vx, vy, this.#particleSize, color, lifetime);
+            const lifetime = (Math.random() * (this.#lifetime.max - this.#lifetime.min) + this.#lifetime.min) * 1000; // ms
+            const particle = new Particle(this.#position.x, this.#position.y, vx, vy, this.#dimensions, color, lifetime);
             this.#particles.push(particle);
         }
     }
@@ -155,59 +195,66 @@ class ParticleEmitter {
     }
 
     // Setters
+    set position(value) {
+        if (typeof value === 'object' && value !== null && 'x' in value && 'y' in value) {
+            this.#position = value;
+        } else {
+            throw new Error("position must be an object with x and y properties.");
+        }
+    }
     set x(value) {
-        this.#x = value;
+        this.#position.x = value;
     }
     set y(value) {
-        this.#y = value;
+        this.#position.y = value;
     }
-    set particleAcceleration(value) {
+    set acceleration(value) {
         if (typeof value === 'object' && value !== null && 'x' in value && 'y' in value) {
-            this.#particleAcceleration = value;
+            this.#acceleration = value;
         } else {
-            throw new Error("particleAcceleration must be an object with x and y properties.");
+            throw new Error("acceleration must be an object with x and y properties.");
         }
     }
-    set particleEmissionSpeed(value) {
+    set speed(value) {
         if (typeof value === 'object' && value !== null && 'min' in value && 'max' in value) {
-            this.#particleEmissionSpeed = value;
+            this.#speed = value;
         } else {
-            throw new Error("particleEmissionSpeed must be an object with min and max properties.");
+            throw new Error("speed must be an object with min and max properties.");
         }
     }
-    set particleSize(value) {
+    set dimensions(value) {
         if (typeof value === 'object' && value !== null && 'width' in value && 'height' in value) {
-            this.#particleSize = value;
+            this.#dimensions = value;
         } else {
-            throw new Error("particleSize must be an object with width and height properties.");
+            throw new Error("dimensions must be an object with width and height properties.");
         }
     }
-    set particleColorRange(value) {
+    set colorRange(value) {
         if (typeof value === 'object' && value !== null && 'startColor' in value && 'endColor' in value) {
             if(value.startColor === null || value.startColor === undefined || value.endColor === null || value.endColor === undefined) {
                 throw new Error("startColor and endColor cannot be null or undefined.");
             }
             if ((value.startColor.startsWith('#') || value.startColor.startsWith('rgb')) && (value.endColor.startsWith('#') || value.endColor.startsWith('rgb'))) {
-                this.#particleColorRange = value;
+                this.#colorRange = value;
             } else {
                 throw new Error("startColor and endColor must be in hex or rgb format.");
             }
         } else {
-            throw new Error("particleColorRange must be an object with startColor and endColor properties.");
+            throw new Error("colorRange must be an object with startColor and endColor properties.");
         }
     }
-    set particleColorChangeRate(value) {
+    set colorChangeRate(value) {
         if (typeof value === 'object' && value !== null && 'r' in value && 'g' in value && 'b' in value) {
-            this.#particleColorChangeRate = value;
+            this.#colorChangeRate = value;
         } else {
-            throw new Error("particleColorChangeRate must be an object with r, g, and b properties.");
+            throw new Error("colorChangeRate must be an object with r, g, and b properties.");
         }
     }
-    set particleLifetime(value) {
+    set lifetime(value) {
         if (typeof value === 'object' && value !== null && 'min' in value && 'max' in value) {
-            this.#particleLifetime = value;
+            this.#lifetime = value;
         } else {
-            throw new Error("particleLifetime must be an object with min and max properties.");
+            throw new Error("lifetime must be an object with min and max properties (seconds).");
         }
     }
     set emissionRate(value) {
@@ -217,47 +264,59 @@ class ParticleEmitter {
         this.#particlesPerEmission = value;
     }
     set emissionDuration(value) {
-        this.#emissionDuration = value*1000;
+        if (typeof value !== 'number' || value < 0)
+            throw new Error("emissionDuration must be a number of seconds >= 0 (0 for infinite).");
+        this.#emissionDuration = value;
     }
-    set particleEmitterAngleRange(value) {
+    set angleRange(value) {
         if (typeof value === 'object' && value !== null && 'rangeMin' in value && 'rangeMax' in value) {
-            this.#particleEmitterAngleRange = value;
+            deprecate('ParticleEmitter angle range {rangeMin, rangeMax}, use {min, max}');
+            value = {min: value.rangeMin, max: value.rangeMax};
+        }
+        if (typeof value === 'object' && value !== null && 'min' in value && 'max' in value) {
+            this.#angleRange = value;
         } else {
-            throw new Error("particleEmitterAngleRange must be an object with rangeMin and rangeMax properties.");
+            throw new Error("angleRange must be an object with min and max properties.");
         }
     }
-    set particleEmitterDirection(value) {
+    set direction(value) {
         if (typeof value === 'object' && value !== null && 'x' in value && 'y' in value) {
-            this.#particleEmitterDirection = value;
+            this.#direction = value;
         } else {
-            throw new Error("particleEmitterDirection must be an object with x and y properties.");
+            throw new Error("direction must be an object with x and y properties.");
         }
+    }
+    set name(value) {
+        this.#name = checkName(value);
     }
 
     // Getters
+    get position() {
+        return this.#position;
+    }
     get x() {
-        return this.#x;
+        return this.#position.x;
     }
     get y() {
-        return this.#y;
+        return this.#position.y;
     }
-    get particleAcceleration() {
-        return this.#particleAcceleration;
+    get acceleration() {
+        return this.#acceleration;
     }
-    get particleEmissionSpeed() {
-        return this.#particleEmissionSpeed;
+    get speed() {
+        return this.#speed;
     }
-    get particleSize() {
-        return this.#particleSize;
+    get dimensions() {
+        return this.#dimensions;
     }
-    get particleColorRange() {
-        return this.#particleColorRange;
+    get colorRange() {
+        return this.#colorRange;
     }
-    get particleColorChangeRate() {
-        return this.#particleColorChangeRate;
+    get colorChangeRate() {
+        return this.#colorChangeRate;
     }
-    get particleLifetime() {
-        return this.#particleLifetime;
+    get lifetime() {
+        return this.#lifetime;
     }
     get emissionRate() {
         return this.#emissionRate;
@@ -268,15 +327,34 @@ class ParticleEmitter {
     get emissionDuration() {
         return this.#emissionDuration;
     }
-    get particleEmitterAngleRange() {
-        return this.#particleEmitterAngleRange;
+    get angleRange() {
+        return this.#angleRange;
     }
-    get particleEmitterDirection() {
-        return this.#particleEmitterDirection;
+    get direction() {
+        return this.#direction;
     }
     get isEmitting() {
         return this.#isEmitting;
     }
+    get name() {
+        return this.#name;
+    }
 }
+// Old names (before ParticleEmitter.create): kept working with a deprecation warning
+deprecatedAlias(ParticleEmitter, 'particleAcceleration', 'acceleration');
+deprecatedAlias(ParticleEmitter, 'particleEmissionSpeed', 'speed');
+deprecatedAlias(ParticleEmitter, 'particleSize', 'dimensions');
+deprecatedAlias(ParticleEmitter, 'particleColorRange', 'colorRange');
+deprecatedAlias(ParticleEmitter, 'particleColorChangeRate', 'colorChangeRate');
+deprecatedAlias(ParticleEmitter, 'particleEmitterDirection', 'direction');
+// particleLifetime was in milliseconds, lifetime is in seconds
+deprecatedAlias(ParticleEmitter, 'particleLifetime', 'lifetime', {
+    get: (v) => ({min: v.min * 1000, max: v.max * 1000}),
+    set: (v) => (v && typeof v === 'object' ? {...v, min: v.min / 1000, max: v.max / 1000} : v),
+});
+// particleEmitterAngleRange used {rangeMin, rangeMax}
+deprecatedAlias(ParticleEmitter, 'particleEmitterAngleRange', 'angleRange', {
+    get: (v) => ({rangeMin: v.min, rangeMax: v.max}),
+});
 
 export { ParticleEmitter };
