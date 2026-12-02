@@ -61,6 +61,16 @@ function normalizeBoxShadow(value) {
     throw new Error('Invalid boxShadow value. Use an object, an array of objects, or an array of arrays.');
 }
 
+// Padding as in CSS: a number, [vertical, horizontal] or [top, right, bottom, left]
+function normalizePadding(value) {
+    const values = typeof value === 'number' ? [value] : value;
+    if (!Array.isArray(values) || values.length < 1 || values.length > 4 || values.length === 3 ||
+        values.some((v) => typeof v !== 'number' || !(v >= 0)))
+        throw new Error('Invalid padding, must be a number >= 0, [vertical, horizontal] or [top, right, bottom, left]');
+    const [top, right = top, bottom = top, left = right] = values;
+    return { top, right, bottom, left };
+}
+
 function assertFunction(callback) {
     if (typeof callback !== 'function')
         throw new Error('Invalid callback, must be a function');
@@ -94,12 +104,13 @@ class Gadget {
     #transitions = [];
     #lastCam = null;                    // camera of the last draw (used to re-test the mouse over on a click)
     #lastFrameId = 0;                   // frameId of this camera at the last draw
+    #padding = { top: 0, right: 0, bottom: 0, left: 0 }; // Space between the edges and the text
 
     constructor({ position, dimensions, value }) {
         this.position = position;
         this.dimensions = dimensions;
         if (value !== "") {
-            this.#textValue = new Text(value, this.#dimensions.width, this.#dimensions.height);
+            this.#textValue = this.#createText(value);
         }
         this._cachCanvas = document.createElement('canvas');
         this.#drawInfos = { border: null, boxShadow: null, backgroundColor: "#fff", color: "#000", font: null, borderRadius: null };
@@ -306,7 +317,9 @@ class Gadget {
     }
     #drawGadgetText(ctx, x, y) {
         if (!this.#textValue) return;
-        ctx.drawImage(this.#textValue.canvas, x, y, this.#textValue.canvas.width, this.#textValue.canvas.height);
+        const canvas = this.#textValue.canvas;
+        if (!canvas.width || !canvas.height) return;    // Padding larger than the gadget
+        ctx.drawImage(canvas, x + this.#padding.left, y + this.#padding.top, canvas.width, canvas.height);
     }
     #drawBoxShadow(ctx, shadow, origin) {
         const x = origin.x + shadow.offsetX;
@@ -367,6 +380,12 @@ class Gadget {
         if (!(dimensions instanceof Object) || !('width' in dimensions) || !('height' in dimensions))
             throw new Error("Invalid dimensions object, dimensions must be {width,height}");
         this.#dimensions = dimensions;
+        if (this.#textValue) this.#textValue.dimensions = this.#innerDimensions();
+        this.#dirty = true;
+    }
+    set padding(value) {
+        this.#padding = normalizePadding(value);
+        if (this.#textValue) this.#textValue.dimensions = this.#innerDimensions();
         this.#dirty = true;
     }
     set name(name) { this.#name = checkName(name); }
@@ -412,7 +431,7 @@ class Gadget {
         if (this.#textValue) {
             this.#textValue.value = value;
         } else {
-            this.#textValue = new Text(value, this.#dimensions.width, this.#dimensions.height);
+            this.#textValue = this.#createText(value);
             this.#dirty = true;
         }
     }
@@ -438,11 +457,24 @@ class Gadget {
     }
     #ensureText() {
         if (!this.#textValue) {
-            this.#textValue = new Text("", this.#dimensions.width, this.#dimensions.height);
+            this.#textValue = this.#createText("");
             this.#dirty = true;
         }
         return this.#textValue;
     }
+    // Size of the text area: the dimensions minus the padding
+    #innerDimensions() {
+        return {
+            width: Math.max(0, this.#dimensions.width - this.#padding.left - this.#padding.right),
+            height: Math.max(0, this.#dimensions.height - this.#padding.top - this.#padding.bottom),
+        };
+    }
+    #createText(value) {
+        const { width, height } = this.#innerDimensions();
+        return new Text(value, width, height);
+    }
+    // Inner Text of the gadget, created if needed (internal use, for the subclasses like TextArea)
+    get _text() { return this.#ensureText(); }
     set transition(transition) {
         if (!Array.isArray(transition))
             throw new Error('Invalid value, transition must be an array');
@@ -461,6 +493,7 @@ class Gadget {
     // Getters
     get position() { return this.#position; }
     get dimensions() { return this.#dimensions; }
+    get padding() { return { ...this.#padding }; }
     get name() { return this.#name; }
     get onMouseEnter() { return this.#onMouseEnter; }
     get onMouseLeave() { return this.#onMouseLeave; }

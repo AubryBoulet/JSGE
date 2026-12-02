@@ -13,7 +13,7 @@ class Button extends Gadget {
     };
     // Options applied through the setters, in this order (border uses backgroundColor as fallback color)
     static #optionKeys = [
-        'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow',
+        'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
         'backgroundImage', 'hoverStyle', 'activeStyle',
         'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'name',
@@ -34,6 +34,7 @@ class Button extends Gadget {
      * @param {object} options.border - Border {color, lineWidth, style} (default {color:"black"})
      * @param {Array} options.borderRadius - Border radius [tl, tr, bl, br] (default [5])
      * @param {object|Array} options.boxShadow - Box shadow(s)
+     * @param {number|Array} options.padding - Space between the edges and the text: a number, [vertical, horizontal] or [top, right, bottom, left] (default 0)
      * @param {string} options.font - Font of the text
      * @param {string} options.textAlign - 'start','end','left','right' or 'center'
      * @param {string} options.textBaseline - 'top','hanging','middle','alphabetic','ideographic' or 'bottom'

@@ -3,13 +3,14 @@ import { Camera } from "./classes/camera.js";
 import { Sprite } from "./classes/sprites.js";
 import { Entity } from "./classes/entity.js";
 import { Button } from "./classes/button.js";
+import { TextArea } from "./classes/textArea.js";
 import { Transition } from "./classes/transition.js";
 import { Scene } from "./classes/scene.js";
 import { GameElement } from "./classes/element.js";
 import { Text } from "./classes/text.js";
 import { ParticleEmitter } from "./classes/particleEmitter.js";
 
-export { Camera, Sprite, Entity, Button, Transition, Scene, GameElement, Text, ParticleEmitter };
+export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter };
 
-const JSGE = { Camera, Sprite, Entity, Button, Transition, Scene, GameElement, Text, ParticleEmitter };
+const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter };
 export default JSGE;
