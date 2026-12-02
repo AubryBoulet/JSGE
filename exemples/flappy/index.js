@@ -6,7 +6,7 @@
  All the graphics in ./assets were generated locally with ComfyUI.
 
  The sprites, the camera and the scene (pipes, bird, ground tiles, feathers emitter) are described
- in flappy.json. This file only holds the game logic: it gets the loaded objects by their name.
+ in flappy.json, with the start scene and the camera it is drawn in. This file only holds the game logic: it gets the loaded objects by their name.
  The camera callbacks are written as handler names in the JSON ("onUpdate": "update"),
  the functions are given to Project.load with the handlers option.
  */
@@ -38,8 +38,8 @@ const BEST_KEY = "jsge-flappy-best";
 // The image paths in the JSON are relative to the JSON file.
 const canvas = document.querySelector("#gameCanvas");
 const project = await Project.load("./flappy.json", { canvas, handlers: { update, drawHud } });
-const cam = project.camera("main");
-const scene = project.scene("game");
+const scene = project.startScene; // "game", drawn in the camera "main" (see flappy.json)
+const cam = scene.camera;
 const pipeSprite = project.sprite("pipe");
 const groundSprite = project.sprite("ground");
 
@@ -253,7 +253,7 @@ window.addEventListener("keydown", (e) => {
 // ============ Main loop ==============================================
 function mainLoop() {
     cam.clear();
-    scene.draw(cam);
+    scene.draw(); // In its own camera
     cam.flipBuffer();
     requestAnimationFrame(mainLoop);
 }

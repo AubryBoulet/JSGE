@@ -1,10 +1,13 @@
 import { GameElement } from "./element.js";
+import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName } from "./options.js";
 
 class Scene {
     #elements
     #maxZorder=0;
     #name = null;
+    #camera = null;
+    #script = null;
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -13,11 +16,14 @@ class Scene {
      * Create a scene: a list of objects (elements, entities, gadgets, particle emitters...) drawn together
      * @param {object} options
      * @param {string} options.name - Name of the scene (default null)
+     * @param {Camera} options.camera - Camera the scene is drawn in by draw() without argument (default null)
+     * @param {string} options.script - Path of the scene script module (default null). Not used by the engine:
+     *   kept for the visual editor, which imports it in the generated code.
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
-        return applyOptions(new Scene(), options, ['name'], 'Scene');
+        return applyOptions(new Scene(), options, ['name', 'camera', 'script'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -31,7 +37,7 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, objects:[{type, zOrder, ...object.toJSON()}]}
+     * {name, camera, script, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
      */
@@ -45,7 +51,7 @@ class Scene {
             }
             objects.push({type, zOrder, ...el.toJSON()});
         });
-        return {name: this.name, objects};
+        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, objects};
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -82,7 +88,12 @@ class Scene {
             console.warn("unable to change zOrder of element " + elem +", not found.")
         }
     }
-    draw(cam){
+    /**
+     * Draw the scene in a camera
+     * @param {Camera} cam - Camera to draw in (default: the scene camera)
+     */
+    draw(cam = this.#camera){
+        if(!cam) throw new Error('Scene.draw: no camera, give one to draw() or set the camera option of the scene');
         cam._addToDrawScene(this.#elements);
     }
     set name(name){
@@ -90,6 +101,22 @@ class Scene {
     }
     get name(){
         return this.#name;
+    }
+    set camera(camera){
+        if(camera !== null && !(camera instanceof Camera))
+            throw new Error('Invalid camera, must be a Camera or null');
+        this.#camera = camera;
+    }
+    get camera(){
+        return this.#camera;
+    }
+    set script(script){
+        if(script !== null && typeof script !== 'string')
+            throw new Error('Invalid script, must be a string (path of the script module) or null');
+        this.#script = script;
+    }
+    get script(){
+        return this.#script;
     }
     // Objects of the scene with their zOrder, in drawing order (internal use: export)
     get _items(){

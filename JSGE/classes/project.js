@@ -93,9 +93,12 @@ function relativePath(path, baseUrl) {
 
 /**
  * Give a unique name (prefix1, prefix2...) to the objects without name
+ * @param {object[]} objects - Objects to name
+ * @param {string} prefix
+ * @param {object[]} all - Objects whose names are already taken (default: objects)
  */
-function nameObjects(objects, prefix) {
-    const used = new Set(objects.map((obj) => obj.name).filter((name) => name !== null));
+function nameObjects(objects, prefix, all = objects) {
+    const used = new Set(all.map((obj) => obj.name).filter((name) => name !== null));
     let index = 1;
     objects.forEach((obj) => {
         if (obj.name !== null) return;
@@ -154,6 +157,7 @@ class Project {
     #sprites = [];
     #cameras = [];
     #scenes = [];
+    #startScene = null;
     #handlers = {};
     #baseUrl;
     #defaults = false;
@@ -168,7 +172,8 @@ class Project {
      * @param {object} options
      * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
-     * @param {Scene[]} options.scenes - Scenes to export
+     * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
+     * @param {Scene} options.startScene - Scene the game starts with, one of the scenes (default: the first scene)
      * @param {object} options.handlers - Callbacks by name {name: function}: a callback found here is exported as its name
      * @param {string} options.baseUrl - URL where the JSON file will be stored, the image paths are written relative to it (default: the page URL)
      * @param {boolean} options.defaults - Also export the options having their default value (default false: only the values that differ are written)
@@ -176,7 +181,7 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'handlers', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'startScene', 'handlers', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
@@ -214,8 +219,9 @@ class Project {
     }
 
     /**
-     * Export the project: {format, version, sprites, cameras, scenes}, ready for JSON.stringify.
-     * Unnamed sprites and unnamed parent cameras are given a name (sprite1, camera1...) as they are referenced by name.
+     * Export the project: {format, version, startScene, sprites, cameras, scenes}, ready for JSON.stringify.
+     * Unnamed sprites, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
+     * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
      * @returns {object}
      */
@@ -223,9 +229,16 @@ class Project {
         const sprites = this.#collectSprites();
         const cameras = this.#collectCameras();
         nameObjects(sprites, 'sprite');
-        nameObjects(cameras.filter((cam) => cameras.some((child) => child._parentCamera === cam)), 'camera');
+        nameObjects(cameras.filter((cam) => cameras.some((child) => child._parentCamera === cam) ||
+            this.#scenes.some((scene) => scene.camera === cam)), 'camera', cameras);
+        if (this.#startScene) {
+            if (!this.#scenes.includes(this.#startScene))
+                throw new Error('Project.toJSON: the start scene is not one of the project scenes');
+            nameObjects([this.#startScene], 'scene', this.#scenes);
+        }
         checkUniqueNames(sprites, 'sprites');
         checkUniqueNames(cameras.filter((cam) => cam.name !== null), 'cameras');
+        checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
 
         const blanks = this.#defaults ? null : new Blanks();
         try {
@@ -242,7 +255,7 @@ class Project {
             });
             const scenesJSON = this.#scenes.map((scene) => {
                 const json = scene.toJSON();
-                if (blanks && json.name === null) delete json.name;
+                if (blanks) ['name', 'camera', 'script'].forEach((key) => { if (json[key] === null) delete json[key]; });
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
                 json.objects = json.objects.map((obj, i) => {
@@ -252,7 +265,9 @@ class Project {
                 });
                 return json;
             });
-            return { format: Project.FORMAT, version: Project.VERSION, sprites: spritesJSON, cameras: camerasJSON, scenes: scenesJSON };
+            const json = { format: Project.FORMAT, version: Project.VERSION };
+            if (this.#startScene || !blanks) json.startScene = this.#startScene?.name ?? null;
+            return Object.assign(json, { sprites: spritesJSON, cameras: camerasJSON, scenes: scenesJSON });
         } finally {
             blanks?.destroy();
         }
@@ -283,7 +298,7 @@ class Project {
         });
         return sprites;
     }
-    // Cameras given + their parents, a parent always before its children
+    // Cameras given + cameras of the scenes + their parents, a parent always before its children
     #collectCameras() {
         const cameras = [];
         const add = (cam) => {
@@ -292,6 +307,7 @@ class Project {
             cameras.push(cam);
         };
         this.#cameras.forEach(add);
+        this.#scenes.forEach((scene) => { if (scene.camera) add(scene.camera); });
         return cameras;
     }
     #exportPaths(type, json) {
@@ -360,6 +376,12 @@ class Project {
 
         // Scenes
         this.#scenes = scenesJSON.map((sceneJSON, i) => this.#loadScene(sceneJSON, i));
+        checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
+        if (json.startScene !== undefined && json.startScene !== null) {
+            const start = typeof json.startScene === 'string' ? this.scene(json.startScene) : null;
+            if (!start) throw new Error(`Project.load: startScene "${json.startScene}" not found in the scenes`);
+            this.#startScene = start;
+        }
     }
     #loadCamera(camJSON, index, canvas, created) {
         const where = `cameras[${index}]${camJSON?.name ? ` ("${camJSON.name}")` : ''}`;
@@ -382,7 +404,18 @@ class Project {
     #loadScene(sceneJSON, index) {
         if (sceneJSON === null || typeof sceneJSON !== 'object')
             throw new Error(`Project.load: scenes[${index}] must be an object`);
-        const scene = Scene.create({ name: sceneJSON.name ?? null });
+        const where = `scenes[${index}]${sceneJSON.name ? ` ("${sceneJSON.name}")` : ''}`;
+        let camera = null;
+        if (sceneJSON.camera !== undefined && sceneJSON.camera !== null) {
+            camera = typeof sceneJSON.camera === 'string' ? this.camera(sceneJSON.camera) : null;
+            if (!camera) throw new Error(`Project.load: ${where}: camera "${sceneJSON.camera}" not found`);
+        }
+        let scene;
+        try {
+            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null });
+        } catch (error) {
+            throw new Error(`Project.load: ${where}: ${error.message}`);
+        }
         const objects = sceneJSON.objects ?? [];
         if (!Array.isArray(objects))
             throw new Error(`Project.load: scenes[${index}].objects must be an array`);
@@ -445,6 +478,11 @@ class Project {
             throw new Error('Invalid scenes, must be an array of Scene');
         this.#scenes = [...scenes];
     }
+    set startScene(scene) {
+        if (scene !== null && !(scene instanceof Scene))
+            throw new Error('Invalid startScene, must be a Scene or null');
+        this.#startScene = scene;
+    }
     set handlers(handlers) {
         if (handlers === null || typeof handlers !== 'object' || Array.isArray(handlers))
             throw new Error('Invalid handlers, must be an object {name: function}');
@@ -466,6 +504,8 @@ class Project {
     get sprites() { return [...this.#sprites]; }
     get cameras() { return [...this.#cameras]; }
     get scenes() { return [...this.#scenes]; }
+    /** Scene the game starts with (default: the first scene, null if there is none) */
+    get startScene() { return this.#startScene ?? this.#scenes[0] ?? null; }
     get handlers() { return { ...this.#handlers }; }
     get baseUrl() { return this.#baseUrl; }
     get defaults() { return this.#defaults; }

@@ -1006,7 +1006,8 @@ await test('Project', async () => {
     check('Project.load(url) : handler manquant signalé', lw.some(m => m.includes('"tick"')) && fromFile.camera('main').onUpdate === undefined, lw.join('|'));
     check('Project.load(url) : objets créés', fromFile.scene('level1').get('play').onClick === handlers.start && fromFile.scene('level1').get('block').scale === 2);
     const fileCam = fromFile.camera('main');
-    await frame(fileCam, () => fromFile.scene('level1').draw(fileCam));
+    check('Project.load(url) : startScene / camera / script', fromFile.startScene === fromFile.scene('level1') && fromFile.startScene.camera === fileCam && fromFile.startScene.script === 'scripts/level1.js');
+    await frame(fileCam, () => fromFile.startScene.draw()); // Drawn in its own camera
     check('Project.load(url) : rendu', eq(px(c3, 12, 7), RED) && eq(px(c3, 17, 12), RED) && eq(px(c3, 5, 5), BLACK), JSON.stringify([px(c3, 12, 7), px(c3, 5, 5)]));
     check('Project.load(url) : réexport avec les chemins d\'origine', fromFile.toJSON().sprites[0].src === 'assets/red.png', fromFile.toJSON().sprites[0].src);
     fromFile.scene('level1').get('play').destroy();
@@ -1025,6 +1026,62 @@ await test('Project', async () => {
     const dup = Sprite.create({ dimensions: { width: 1, height: 1 }, name: 'same' });
     const dup2 = Sprite.create({ dimensions: { width: 1, height: 1 }, name: 'same' });
     check('Project.toJSON : noms de sprites en double', (await rejects(() => Project.create({ sprites: [dup, dup2] }).toJSON())).includes('two different sprites named "same"'));
+});
+
+// ---------------------------------------------------------------- Scene camera / script, Project startScene
+await test('scene camera / startScene', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+
+    // Scene options
+    const c = makeCanvas(20, 10, 'scene camera : carré rouge à gauche');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 20, height: 10 }, backgroundColor: '#000000' }); // Unnamed
+    const red = await Sprite.load({ name: 'red', src: 'fixtures/project/assets/red.png' });
+    const scene = Scene.create({ camera: cam, script: 'scripts/game.js' }); // Unnamed
+    scene.add(GameElement.create({ sprite: red, name: 'box', scale: 10 / red.width }));
+    check('Scene.create : camera / script', scene.camera === cam && scene.script === 'scripts/game.js');
+    await frame(cam, () => scene.draw());
+    check('Scene.draw() : dessine dans sa caméra', eq(px(c, 5, 5), RED) && eq(px(c, 15, 5), BLACK), JSON.stringify([px(c, 5, 5), px(c, 15, 5)]));
+    check('Scene.draw() : sans caméra -> erreur', throws(() => Scene.create().draw()).includes('no camera'));
+    check('Scene : caméra invalide', throws(() => Scene.create({ camera: {} })).includes('Invalid camera'));
+    check('Scene : script invalide', throws(() => Scene.create({ script: 3 })).includes('Invalid script'));
+    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'objects']) && Scene.create().toJSON().camera === null);
+
+    // Project export: the scene camera is added and named, the start scene is named
+    const menu = Scene.create({ name: 'menu' });
+    check('Project.startScene : première scène par défaut', Project.create({ scenes: [menu, scene] }).startScene === menu && Project.create().startScene === null);
+    const project = Project.create({ scenes: [menu, scene], startScene: scene, baseUrl: 'fixtures/project/level.json' });
+    const json = roundTrip(project);
+    check('Project.toJSON : caméra de scène ajoutée et nommée', same(json.cameras.map(cm => cm.name), ['camera1']) && cam.name === 'camera1', JSON.stringify(json.cameras));
+    check('Project.toJSON : scène de départ nommée', json.startScene === 'scene1' && scene.name === 'scene1', json.startScene);
+    check('Project.toJSON : camera / script de la scène', json.scenes[1].camera === 'camera1' && json.scenes[1].script === 'scripts/game.js', JSON.stringify(json.scenes[1]));
+    check('Project.toJSON : camera / script null omis', same(Object.keys(json.scenes[0]), ['name', 'objects']), JSON.stringify(json.scenes[0]));
+    check('Project.toJSON : ordre des clés', same(Object.keys(json), ['format', 'version', 'startScene', 'sprites', 'cameras', 'scenes']));
+    check('Project.toJSON : pas de startScene par défaut', !('startScene' in roundTrip(Project.create({ scenes: [menu] }))));
+    check('Project.toJSON : defaults true -> startScene null', roundTrip(Project.create({ scenes: [menu], defaults: true })).startScene === null);
+    check('Project.toJSON : scène de départ hors projet', throws(() => Project.create({ scenes: [menu], startScene: scene }).toJSON()).includes('not one of the project scenes'));
+    check('Project.toJSON : noms de scènes en double', throws(() => Project.create({ scenes: [menu, Scene.create({ name: 'menu' })] }).toJSON()).includes('two different scenes named "menu"'));
+    check('Project.create : startScene invalide', throws(() => Project.create({ startScene: 'menu' })).includes('Invalid startScene'));
+    cam.deleteCamera(cam);
+
+    // Import
+    const c2 = makeCanvas(20, 10, 'Project.load startScene : carré rouge à gauche');
+    const loaded = await Project.load(json, { canvas: c2, baseUrl: 'fixtures/project/level.json' });
+    check('Project.load : startScene / camera / script', loaded.startScene === loaded.scene('scene1') && loaded.startScene.camera === loaded.camera('camera1') &&
+        loaded.startScene.script === 'scripts/game.js' && loaded.scene('menu').camera === null);
+    check('Project.load : aller-retour identique', same(roundTrip(loaded), json), JSON.stringify(roundTrip(loaded)));
+    await frame(loaded.camera('camera1'), () => loaded.startScene.draw());
+    check('Project.load : rendu dans la caméra de la scène', eq(px(c2, 5, 5), RED) && eq(px(c2, 15, 5), BLACK), JSON.stringify([px(c2, 5, 5), px(c2, 15, 5)]));
+    loaded.cameras.forEach(camera => camera.deleteCamera(camera));
+
+    // Errors
+    const base = { format: 'jsge', version: 1 };
+    check('Project.load : caméra de scène inconnue', (await rejects(() => Project.load({ ...base, scenes: [{ name: 's', camera: 'nope' }] }))).includes('scenes[0] ("s"): camera "nope" not found'));
+    check('Project.load : startScene inconnue', (await rejects(() => Project.load({ ...base, startScene: 'x', scenes: [{ name: 's' }] }))).includes('startScene "x" not found'));
+    check('Project.load : script invalide', (await rejects(() => Project.load({ ...base, scenes: [{ name: 's', script: 3 }] }))).includes('scenes[0] ("s"): Invalid script'));
+    check('Project.load : noms de scènes en double', (await rejects(() => Project.load({ ...base, scenes: [{ name: 's' }, { name: 's' }] }))).includes('two different scenes named "s"'));
 });
 
 window.__results = results;

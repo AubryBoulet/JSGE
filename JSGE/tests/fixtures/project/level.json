@@ -1,6 +1,7 @@
 {
     "format": "jsge",
     "version": 1,
+    "startScene": "level1",
     "sprites": [
         { "name": "red", "src": "assets/red.png" }
     ],
@@ -8,7 +9,7 @@
         { "name": "main", "dimensions": { "width": 40, "height": 20 }, "backgroundColor": "#000000", "onUpdate": "tick" }
     ],
     "scenes": [
-        { "name": "level1", "objects": [
+        { "name": "level1", "camera": "main", "script": "scripts/level1.js", "objects": [
             { "type": "GameElement", "zOrder": 0, "name": "block", "sprite": "red", "position": { "x": 10, "y": 5 }, "scale": 2, "assigns": { "solid": true } },
             { "type": "Button", "zOrder": 1, "name": "play", "value": "Play", "position": { "x": 100, "y": 0 }, "dimensions": { "width": 30, "height": 10 }, "onClick": "start" }
         ] }

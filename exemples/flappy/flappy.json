@@ -1,6 +1,7 @@
 {
     "format": "jsge",
     "version": 1,
+    "startScene": "game",
     "sprites": [
         {
             "name": "pipe",
@@ -47,6 +48,7 @@
     "scenes": [
         {
             "name": "game",
+            "camera": "main",
             "objects": [
                 {
                     "type": "Entity",
