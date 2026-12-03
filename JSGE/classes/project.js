@@ -6,6 +6,7 @@ import { GameElement } from "./element.js";
 import { Button } from "./button.js";
 import { TextArea } from "./textArea.js";
 import { ParticleEmitter } from "./particleEmitter.js";
+import { Gadget } from "./gadget.js";
 import { checkOptions, applyOptions } from "./options.js";
 
 // Classes that can be placed in an exported scene, by their jsonType
@@ -15,6 +16,7 @@ const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter };
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
 const CALLBACKS = {
     Camera: ['onUpdate', 'postProcess', 'onMouseMove'],
+    Scene: ['onEnter', 'onLeave', 'onUpdate'],
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
     GameElement: ['onCollision'],
@@ -158,6 +160,8 @@ class Project {
     #cameras = [];
     #scenes = [];
     #startScene = null;
+    #currentScene = null;
+    #scenesJSON = new Map(); // Scene -> its JSON, for the scenes made by Project.load (goTo with reset)
     #handlers = {};
     #baseUrl;
     #defaults = false;
@@ -254,7 +258,7 @@ class Project {
                 return this.#exportObject('Camera', cam, json);
             });
             const scenesJSON = this.#scenes.map((scene) => {
-                const json = scene.toJSON();
+                const json = this.#exportObject('Scene', scene, scene.toJSON());
                 if (blanks) ['name', 'camera', 'script'].forEach((key) => { if (json[key] === null) delete json[key]; });
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
@@ -284,6 +288,40 @@ class Project {
     /** Get a scene by name */
     scene(name) {
         return this.#scenes.find((scene) => scene.name === name) ?? null;
+    }
+
+    /**
+     * Make a scene the current scene of the game (the game loop draws project.currentScene): calls the onLeave of
+     * the current scene, then the onEnter of the new one. Going to the current scene again does nothing, unless
+     * reset is true. The objects of a scene keep their state when the game leaves it and comes back.
+     * @param {Scene|string} scene - The scene or its name, one of the project scenes
+     * @param {object} options
+     * @param {boolean} options.reset - Rebuild the scene from the JSON it was loaded from, as at the start of the
+     *   game (default false). Only for the scenes made by Project.load. The scene is replaced by a new Scene object
+     *   with new objects: get them again after the reset (in onEnter for instance).
+     * @returns {Scene} The new current scene
+     */
+    goTo(scene, options) {
+        options = checkOptions(options, 'Project.goTo');
+        Object.keys(options).forEach((key) => {
+            if (key !== 'reset') console.warn(`[JSGE] Project.goTo: unknown option "${key}" ignored`);
+        });
+        const { reset = false } = options;
+        if (typeof reset !== 'boolean') throw new Error('Project.goTo: reset must be a boolean');
+        let target = typeof scene === 'string' ? this.scene(scene) : scene;
+        if (!(target instanceof Scene) || !this.#scenes.includes(target))
+            throw new Error(`Project.goTo: ${typeof scene === 'string' ? `scene "${scene}" not found` : 'not one of the project scenes'}`);
+        const previous = this.#currentScene;
+        if (target === previous && !reset) return target;
+        if (reset) {
+            if (!this.#scenesJSON.has(target))
+                throw new Error(`Project.goTo: the scene${target.name ? ` "${target.name}"` : ''} cannot be reset, it was not made by Project.load`);
+            target = this.#resetScene(target);
+        }
+        previous?._leave(target);
+        this.#currentScene = target;
+        target._enter(previous === target ? null : previous);
+        return target;
     }
 
     // Private methods
@@ -374,8 +412,9 @@ class Project {
         this.#cameras = camerasJSON.map((_, i) => created.get(i));
         checkUniqueNames(this.#cameras.filter((cam) => cam.name !== null), 'cameras');
 
-        // Scenes
+        // Scenes (their JSON is kept to reset them, see goTo)
         this.#scenes = scenesJSON.map((sceneJSON, i) => this.#loadScene(sceneJSON, i));
+        this.#scenes.forEach((scene, i) => this.#scenesJSON.set(scene, { json: structuredClone(scenesJSON[i]), index: i }));
         checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
         if (json.startScene !== undefined && json.startScene !== null) {
             const start = typeof json.startScene === 'string' ? this.scene(json.startScene) : null;
@@ -412,7 +451,8 @@ class Project {
         }
         let scene;
         try {
-            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null });
+            const handlers = this.#importObject('Scene', { onEnter: sceneJSON.onEnter, onLeave: sceneJSON.onLeave, onUpdate: sceneJSON.onUpdate }, where);
+            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }
@@ -442,6 +482,22 @@ class Project {
             }
         });
         return scene;
+    }
+    // A new scene built from the JSON of a loaded scene, in its place (goTo with reset). The objects of the old one
+    // are removed from it (an element out of every scene is not used by the collisions any more, a gadget no longer
+    // receives the mouse events).
+    #resetScene(scene) {
+        const { json, index } = this.#scenesJSON.get(scene);
+        const fresh = this.#loadScene(structuredClone(json), index);
+        scene._items.forEach(({ el }) => {
+            scene.remove(el);
+            if (el instanceof Gadget) el.destroy();
+        });
+        this.#scenes[this.#scenes.indexOf(scene)] = fresh;
+        if (this.#startScene === scene) this.#startScene = fresh;
+        this.#scenesJSON.delete(scene);
+        this.#scenesJSON.set(fresh, { json, index });
+        return fresh;
     }
     // Copy of the options with the callbacks names replaced by the handlers
     #importObject(type, json, where) {
@@ -506,6 +562,8 @@ class Project {
     get scenes() { return [...this.#scenes]; }
     /** Scene the game starts with (default: the first scene, null if there is none) */
     get startScene() { return this.#startScene ?? this.#scenes[0] ?? null; }
+    /** Current scene of the game, set by goTo() (null until the first goTo) */
+    get currentScene() { return this.#currentScene; }
     get handlers() { return { ...this.#handlers }; }
     get baseUrl() { return this.#baseUrl; }
     get defaults() { return this.#defaults; }

@@ -230,11 +230,20 @@ class Gadget {
     }
     // On mobile a tap does not move the mouse: the camera position has just been updated (pointerdown)
     // and no frame may have recomputed the mouse over yet, so it is recomputed before handling the click
+    // A gadget that is no longer drawn (e.g. its scene is not the current screen any more) loses its mouse over and
+    // pressed state, without onMouseLeave: it no longer receives the clicks
     static #refreshMouseOver() {
         for (const gadget of Gadget.gadgets) {
             const cam = gadget.#lastCam;
             // Only the gadgets drawn during the current or previous frame by an existing camera
-            if (!cam || cam._frameId - gadget.#lastFrameId > 1 || !Camera.cameras.includes(cam)) continue;
+            if (!cam || cam._frameId - gadget.#lastFrameId > 1 || !Camera.cameras.includes(cam)) {
+                if (gadget.#mouseOver || gadget.#active) {
+                    gadget.#mouseOver = false;
+                    gadget.#active = false;
+                    gadget.#dirty = true;
+                }
+                continue;
+            }
             gadget.#update(cam);
         }
     }

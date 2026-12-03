@@ -2,12 +2,21 @@ import { GameElement } from "./element.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName } from "./options.js";
 
+function checkCallback(callback, name){
+    if(callback !== null && typeof callback !== 'function')
+        throw new Error(`Invalid ${name}, must be a function or null`);
+    return callback;
+}
+
 class Scene {
     #elements
     #maxZorder=0;
     #name = null;
     #camera = null;
     #script = null;
+    #onEnter = null;
+    #onLeave = null;
+    #onUpdate = null;
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -19,11 +28,17 @@ class Scene {
      * @param {Camera} options.camera - Camera the scene is drawn in by draw() without argument (default null)
      * @param {string} options.script - Path of the scene script module (default null). Not used by the engine:
      *   kept for the visual editor, which imports it in the generated code.
+     * @param {Function} options.onEnter - Called when the scene becomes the current scene of its project
+     *   (Project.goTo): onEnter(scene, previousScene), previousScene being null at the start of the game (default null)
+     * @param {Function} options.onLeave - Called when another scene becomes the current scene (Project.goTo):
+     *   onLeave(scene, nextScene) (default null)
+     * @param {Function} options.onUpdate - Called on each frame of the camera drawing the scene, after the camera
+     *   onUpdate and before the drawing: onUpdate(scene) (default null)
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
-        return applyOptions(new Scene(), options, ['name', 'camera', 'script'], 'Scene');
+        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'onEnter', 'onLeave', 'onUpdate'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -37,7 +52,8 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, camera, script, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name
+     * {name, camera, script, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
+     * The callbacks (onEnter...) are not exported here, they are handled by Project.
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
      */
@@ -94,7 +110,18 @@ class Scene {
      */
     draw(cam = this.#camera){
         if(!cam) throw new Error('Scene.draw: no camera, give one to draw() or set the camera option of the scene');
-        cam._addToDrawScene(this.#elements);
+        cam._addToDrawScene(this.#elements, this);
+    }
+    // Called by the camera on each of its frames (internal use)
+    _update(){
+        if(this.#onUpdate) this.#onUpdate(this);
+    }
+    // Called by Project.goTo (internal use)
+    _enter(previousScene){
+        if(this.#onEnter) this.#onEnter(this, previousScene);
+    }
+    _leave(nextScene){
+        if(this.#onLeave) this.#onLeave(this, nextScene);
     }
     set name(name){
         this.#name = checkName(name);
@@ -118,6 +145,12 @@ class Scene {
     get script(){
         return this.#script;
     }
+    set onEnter(callback){ this.#onEnter = checkCallback(callback, 'onEnter'); }
+    get onEnter(){ return this.#onEnter; }
+    set onLeave(callback){ this.#onLeave = checkCallback(callback, 'onLeave'); }
+    get onLeave(){ return this.#onLeave; }
+    set onUpdate(callback){ this.#onUpdate = checkCallback(callback, 'onUpdate'); }
+    get onUpdate(){ return this.#onUpdate; }
     // Objects of the scene with their zOrder, in drawing order (internal use: export)
     get _items(){
         return this.#elements.map(({el, zOrder}) => ({el, zOrder}));

@@ -27,6 +27,7 @@ class Camera {
     #newFrame= true;
     #drawList = [];
     #scenes = [];
+    #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
@@ -216,6 +217,8 @@ class Camera {
             if(typeof this.#onUpdate === 'function'){
                 this.#onUpdate();
             }
+            // Process the onUpdate of the scenes drawn in this camera
+            this.#drawnScenes.forEach((scene)=>scene._update());
             // World space drawing (affected by scrolling)
             this.#applyScroll();
             // Process scenes drawing
@@ -284,6 +287,7 @@ class Camera {
             }
         }
         this.#scenes.length = 0;
+        this.#drawnScenes.length = 0;
         this.#drawList.length = 0
         return newFrame;
     }
@@ -334,8 +338,10 @@ class Camera {
     _addToDrawList(elem,zOrder){
         this.#drawList.push({el:elem,zOrder:zOrder});
     }
-    _addToDrawScene(scene){
-        this.#scenes.push(scene);
+    // elements: the items of the scene, scene: the Scene object (its onUpdate is called on the next frame)
+    _addToDrawScene(elements, scene = null){
+        this.#scenes.push(elements);
+        if(scene && !this.#drawnScenes.includes(scene)) this.#drawnScenes.push(scene);
     }
     // The drawn sprite (rotation included) or its hitbox (moved by the rotation) is in view
     #isElementInView(el){

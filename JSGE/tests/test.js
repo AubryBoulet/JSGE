@@ -402,6 +402,17 @@ await test('tap mobile', async () => {
     await frame(cam); await frame(cam);
     tap(90, 70);
     check('tap : bouton non dessiné ignoré', clicks === 1, String(clicks));
+    // Hovered and clicked, then no longer drawn (another screen): a click elsewhere must not trigger it again
+    document.dispatchEvent(new PointerEvent('pointermove', at(90, 70)));
+    await frame(cam, () => btn.draw(cam));
+    cam.canvas.dispatchEvent(new MouseEvent('click', at(90, 70)));
+    check('clic : bouton survolé cliqué', clicks === 2 && btn.mouseOver, String(clicks));
+    await frame(cam); await frame(cam); await frame(cam);
+    document.dispatchEvent(new PointerEvent('pointermove', at(350, 130)));
+    await frame(cam);
+    cam.canvas.dispatchEvent(new MouseEvent('mousedown', at(350, 130)));
+    cam.canvas.dispatchEvent(new MouseEvent('click', at(350, 130)));
+    check('clic : bouton plus dessiné ne garde pas le survol', clicks === 2 && actived === 1 && !btn.mouseOver, `clicks=${clicks} actived=${actived}`);
     btn.destroy();
     cam.deleteCamera(cam);
 });
@@ -1082,6 +1093,110 @@ await test('scene camera / startScene', async () => {
     check('Project.load : startScene inconnue', (await rejects(() => Project.load({ ...base, startScene: 'x', scenes: [{ name: 's' }] }))).includes('startScene "x" not found'));
     check('Project.load : script invalide', (await rejects(() => Project.load({ ...base, scenes: [{ name: 's', script: 3 }] }))).includes('scenes[0] ("s"): Invalid script'));
     check('Project.load : noms de scènes en double', (await rejects(() => Project.load({ ...base, scenes: [{ name: 's' }, { name: 's' }] }))).includes('two different scenes named "s"'));
+});
+
+// ---------------------------------------------------------------- Screens: scene handlers, Project.currentScene / goTo
+await test('scene goTo', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const calls = [];
+    const named = (scene) => scene?.name ?? null;
+    const handlers = {
+        enter: (scene, previous) => calls.push(`enter ${named(scene)} from ${named(previous)}`),
+        leave: (scene, next) => calls.push(`leave ${named(scene)} to ${named(next)}`),
+        tick: (scene) => calls.push(`update ${named(scene)}`),
+    };
+
+    // Scene options
+    const a = Scene.create({ name: 'a', onEnter: handlers.enter, onLeave: handlers.leave, onUpdate: handlers.tick });
+    check('Scene.create : onEnter / onLeave / onUpdate', a.onEnter === handlers.enter && a.onLeave === handlers.leave && a.onUpdate === handlers.tick && Scene.create().onEnter === null);
+    check('Scene : handler invalide', throws(() => Scene.create({ onEnter: 'x' })).includes('Invalid onEnter') && throws(() => { a.onUpdate = 3; }).includes('Invalid onUpdate'));
+
+    // onUpdate: once per camera frame, after the camera onUpdate, only for a scene drawn in this frame
+    const c = makeCanvas(20, 10, 'scene onUpdate');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 20, height: 10 }, onUpdate: () => calls.push('camera') });
+    a.camera = cam;
+    await frame(cam, () => { a.draw(); a.draw(); });
+    check('Scene.onUpdate : appelé une fois par frame, après la caméra', same(calls, ['camera', 'update a']), calls.join('|'));
+    calls.length = 0;
+    await frame(cam);
+    check('Scene.onUpdate : pas appelé si la scène n\'est pas dessinée', same(calls, ['camera']), calls.join('|'));
+    calls.length = 0;
+
+    // goTo
+    const b = Scene.create({ name: 'b', camera: cam, onEnter: handlers.enter, onLeave: handlers.leave });
+    const project = Project.create({ scenes: [a, b], handlers: { 'game.enter': handlers.enter, 'game.leave': handlers.leave, 'game.tick': handlers.tick } });
+    check('Project.currentScene : null avant goTo', project.currentScene === null);
+    check('Project.goTo : scène de départ (pas de précédente)', project.goTo(project.startScene) === a && project.currentScene === a && same(calls, ['enter a from null']), calls.join('|'));
+    calls.length = 0;
+    project.goTo('b');
+    check('Project.goTo(nom) : onLeave puis onEnter', project.currentScene === b && same(calls, ['leave a to b', 'enter b from a']), calls.join('|'));
+    calls.length = 0;
+    project.goTo(b);
+    check('Project.goTo : même scène = rien', same(calls, []), calls.join('|'));
+    check('Project.goTo : scène inconnue', throws(() => project.goTo('x')).includes('scene "x" not found') && throws(() => project.goTo(Scene.create())).includes('not one of the project scenes'));
+    check('Project.goTo : reset impossible hors Project.load', throws(() => project.goTo('a', { reset: true })).includes('cannot be reset'));
+    check('Project.goTo : option reset invalide', throws(() => project.goTo('a', { reset: 1 })).includes('reset must be a boolean'));
+    // onEnter can itself go to another scene (splash screen)
+    calls.length = 0;
+    const splash = Scene.create({ name: 'splash', onEnter: (scene, previous) => { handlers.enter(scene, previous); splashProject.goTo('a'); }, onLeave: handlers.leave });
+    const splashProject = Project.create({ scenes: [splash, a] });
+    splashProject.goTo('splash');
+    check('Project.goTo : goTo dans onEnter', splashProject.currentScene === a && same(calls, ['enter splash from null', 'leave splash to a', 'enter a from splash']), calls.join('|'));
+
+    // Export / import of the scene handlers
+    let json;
+    await warnings(() => { json = roundTrip(project); }); // The camera onUpdate is not a handler: warned, not exported
+    check('Project.toJSON : handlers de scène', json.scenes[0].onEnter === 'game.enter' && json.scenes[0].onLeave === 'game.leave' && json.scenes[0].onUpdate === 'game.tick' &&
+        !('onUpdate' in json.scenes[1]), JSON.stringify(json.scenes));
+    cam.deleteCamera(cam);
+
+    // Project.load: handlers resolved, reset rebuilds a scene from its JSON
+    const levelJSON = {
+        format: 'jsge', version: 1, startScene: 'level',
+        sprites: [{ name: 'red', src: 'fixtures/project/assets/red.png' }],
+        cameras: [{ name: 'main', dimensions: { width: 20, height: 10 } }],
+        scenes: [
+            { name: 'level', camera: 'main', onEnter: 'game.enter', onUpdate: 'game.missing', objects: [
+                { type: 'GameElement', zOrder: 0, name: 'box', sprite: 'red', position: { x: 1, y: 2 } },
+                { type: 'Button', zOrder: 1, name: 'retry', value: 'retry', dimensions: { width: 5, height: 5 } },
+            ] },
+            { name: 'menu', camera: 'main', onLeave: 'game.leave' },
+        ],
+    };
+    let loaded;
+    const logged = await warnings(async () => {
+        loaded = await Project.load(levelJSON, { canvas: makeCanvas(20, 10, 'goTo reset'), handlers: { 'game.enter': handlers.enter, 'game.leave': handlers.leave } });
+    });
+    const level = loaded.scene('level');
+    check('Project.load : handlers de scène', level.onEnter === handlers.enter && level.onUpdate === null && loaded.scene('menu').onLeave === handlers.leave);
+    check('Project.load : handler de scène manquant signalé', logged.some((m) => m.includes('"game.missing"') && m.includes('scenes[0] ("level")')), logged.join('|'));
+    calls.length = 0;
+    loaded.goTo(loaded.startScene);
+    const box = level.get('box');
+    const retry = level.get('retry');
+    box.position.x = 15;
+    loaded.goTo('menu');
+    loaded.goTo('level');
+    check('Project.goTo : la scène garde son état', loaded.currentScene === level && level.get('box') === box && box.position.x === 15);
+    calls.length = 0;
+    let fresh;
+    await warnings(() => { fresh = loaded.goTo('level', { reset: true }); }); // game.missing is warned again
+    const freshBox = fresh.get('box');
+    check('Project.goTo reset : nouvelle scène à sa place', fresh !== level && loaded.scene('level') === fresh && loaded.scenes[0] === fresh &&
+        loaded.startScene === fresh && loaded.currentScene === fresh);
+    check('Project.goTo reset : objets dans leur état initial', freshBox !== box && freshBox.position.x === 1 && freshBox.position.y === 2 && fresh.camera === loaded.camera('main'));
+    check('Project.goTo reset : handlers et ancienne scène quittée', fresh.onEnter === handlers.enter && same(calls, ['enter level from level']), calls.join('|'));
+    check('Project.goTo reset : anciens objets retirés', !box._inScene && level._items.length === 0 && !GameElement.displayedElement.includes(box) && GameElement.displayedElement.includes(freshBox));
+    check('Project.goTo reset : ancien bouton détruit', !Button.gadgets.includes(retry) && Button.gadgets.includes(fresh.get('retry')));
+    check('Project.goTo reset : JSON inchangé, export identique', same(roundTrip(loaded).scenes[0].objects[0].position, { x: 1, y: 2 }));
+    freshBox.position.x = 9;
+    let again;
+    await warnings(() => { again = loaded.goTo('level', { reset: true }); });
+    check('Project.goTo reset : un 2e reset repart du JSON', again.get('box').position.x === 1);
+    loaded.scene('level').get('retry').destroy();
+    loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
 });
 
 window.__results = results;
