@@ -10,6 +10,7 @@ class Sprite {
     #ctx;
     #name = null;
     #src = null; // Path given to Sprite.load() (image.src returns an absolute URL), null for Sprite.create()
+    #tiles = null; // Tileset grid {width, height, margin, spacing}, null when the sprite is not cut into tiles
     // Use Sprite.create() or Sprite.load()
     constructor(imageSrc,animate,width,height) {
         if(!imageSrc) {
@@ -35,6 +36,8 @@ class Sprite {
      * @param {object} options.animations - Sprite sheet layout and animations, applied once the image is loaded:
      *   {column, row, frameRate, list:[{name, start, end, frameRate, frameWidth, frameHeight, hitBox:{startWidth,endWidth,startHeight,endHeight}}]}
      *   (column / row / frameRate default 1, list default [], in list only name / start / end are required)
+     * @param {object} options.tiles - Cut the image into tiles (tileset) {width, height, margin, spacing}, see tiles
+     *   (default null: not a tileset, cannot be animated)
      * @param {string} options.name - Name of the sprite (default null)
      * @returns {Promise<Sprite>} Resolved once the image is loaded
      */
@@ -51,7 +54,7 @@ class Sprite {
         const animate = Sprite.#checkAnimate(options.animate, animations, 'load');
         const sprite = new Sprite(src,animate);
         sprite.#src = src;
-        applyOptions(sprite, options, ['name'], 'Sprite', ['src', 'animate', 'animations']);
+        applyOptions(sprite, options, ['name', 'tiles'], 'Sprite', ['src', 'animate', 'animations']);
         return new Promise((resolve, reject) => {
             sprite.image.onload = () => {
                 sprite.#imageLoaded = true;
@@ -75,6 +78,7 @@ class Sprite {
      * @param {object} options.dimensions - Dimensions of the sprite {width,height}
      * @param {boolean} options.animate - The sprite is a sprite sheet (default false, true if animations is given)
      * @param {object} options.animations - Sprite sheet layout and animations, see Sprite.load
+     * @param {object} options.tiles - Cut the sprite into tiles (tileset), see tiles (default null)
      * @param {string} options.name - Name of the sprite (default null)
      * @returns {Sprite}
      */
@@ -91,7 +95,7 @@ class Sprite {
         const animate = Sprite.#checkAnimate(options.animate, animations, 'create');
         const sprite = new Sprite(null,animate,dimensions.width,dimensions.height);
         if(animations) sprite.#applyAnimations(animations);
-        return applyOptions(sprite, options, ['name'], 'Sprite', ['dimensions', 'animate', 'animations']);
+        return applyOptions(sprite, options, ['name', 'tiles'], 'Sprite', ['dimensions', 'animate', 'animations']);
     }
 
     // animate defaults to true when animations are given, an explicit false with animations is an error
@@ -164,7 +168,32 @@ class Sprite {
         }
         json.animate = this.animate;
         if(this.animate) json.animations = this.animations.toJSON();
+        if(this.#tiles) json.tiles = {...this.#tiles};
         return json;
+    }
+
+    // Number of tiles fitting in a size of the image (0 before the image is loaded)
+    #tileFit(size, tile) {
+        const {margin, spacing} = this.#tiles;
+        if(typeof size !== 'number') return 0;
+        return Math.max(0, Math.floor((size - 2 * margin + spacing) / (tile + spacing)));
+    }
+    /**
+     * Part of the image of a tile, tiles being numbered from 0, left to right then top to bottom
+     * @param {number} index - Number of the tile
+     * @returns {object} {x, y, width, height} in image pixels
+     */
+    tileRect(index) {
+        if(!this.#tiles) throw new Error('Sprite.tileRect: the sprite is not cut into tiles (see tiles)');
+        if(!Number.isInteger(index) || index < 0 || index >= this.tileCount)
+            throw new Error(`Sprite.tileRect: invalid tile ${index}, must be an integer from 0 to ${this.tileCount - 1}`);
+        const {width, height, margin, spacing} = this.#tiles;
+        const columns = this.tileColumns;
+        return {
+            x: margin + (index % columns) * (width + spacing),
+            y: margin + Math.floor(index / columns) * (height + spacing),
+            width, height
+        };
     }
 
     initSpriteSheet(){
@@ -180,7 +209,25 @@ class Sprite {
         this.#imageLoaded = loaded;
     }
     set animate(animate) {
+        if(animate && this.#tiles) throw new Error('A sprite cut into tiles cannot be animated');
         this.#animate = animate;
+    }
+    /**
+     * Cut the image into tiles of the same size (tileset): {width, height, margin, spacing} in image pixels,
+     * margin being the space around the grid and spacing the space between two tiles (both default 0).
+     * null: the sprite is not a tileset. An animated sprite cannot be cut into tiles.
+     */
+    set tiles(tiles) {
+        if(tiles === null) { this.#tiles = null; return; }
+        if(this.#animate) throw new Error('Invalid tiles, an animated sprite cannot be cut into tiles');
+        if(typeof tiles !== 'object' || Array.isArray(tiles))
+            throw new Error('Invalid tiles, must be {width, height, margin, spacing} or null');
+        const {width, height, margin = 0, spacing = 0} = tiles;
+        if(!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
+            throw new Error('Invalid tiles, width and height must be integers > 0');
+        if(!Number.isInteger(margin) || !Number.isInteger(spacing) || margin < 0 || spacing < 0)
+            throw new Error('Invalid tiles, margin and spacing must be integers >= 0');
+        this.#tiles = {width, height, margin, spacing};
     }
     set animations(animations) {
         this.#animations = animations;
@@ -204,6 +251,22 @@ class Sprite {
     }
     get animate() {
         return this.#animate;
+    }
+    /** Tileset grid {width, height, margin, spacing}, null when the sprite is not cut into tiles */
+    get tiles() {
+        return this.#tiles ? {...this.#tiles} : null;
+    }
+    /** Number of tile columns of the image (0 when not a tileset or not loaded yet) */
+    get tileColumns() {
+        return this.#tiles ? this.#tileFit(this.#width, this.#tiles.width) : 0;
+    }
+    /** Number of tile rows of the image (0 when not a tileset or not loaded yet) */
+    get tileRows() {
+        return this.#tiles ? this.#tileFit(this.#height, this.#tiles.height) : 0;
+    }
+    /** Number of tiles of the image */
+    get tileCount() {
+        return this.tileColumns * this.tileRows;
     }
     get animations() {
         return this.#animations;

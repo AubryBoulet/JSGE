@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap } from "../jsge.js";
 
 const results = [];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -231,10 +231,14 @@ await test('entity', async () => {
     check('GameElement.create avec assigns (point 2)', el.hp === 3);
     const warns = [];
     const ow = console.warn; console.warn = (...a) => { warns.push(a[0]); };
-    const e = Entity.create({ sprite: rectSprite(10, 10), gravity: 2 });
-    e.update(); e.update(); e.update();
+    const e = Entity.create({ sprite: rectSprite(10, 10), gravity: 2, gravityAcceleration: 1 });
+    e.update(); e.update();
     console.warn = ow;
-    check('gravité sans animation : 1 seul warning (point 4)', warns.filter(w => String(w).startsWith('Gravity ignored')).length === 1, JSON.stringify(warns));
+    check('gravité retirée : options signalées inconnues, aucune chute', warns.filter(w => String(w).includes('unknown option "gravity')).length === 2 &&
+        !('gravity' in e) && e.position.y === 0, JSON.stringify(warns));
+    const falling = Entity.create({ sprite: rectSprite(10, 10), velocity: { x: 0, y: 3 } });
+    falling.update(); falling.update();
+    check('velocity.y appliquée sans gravité', falling.position.y === 6, falling.position.y);
     const e1 = Entity.create({ sprite: rectSprite(10, 10), physic: true });
     const e2 = Entity.create({ sprite: rectSprite(10, 10), position: { x: 5, y: 5 } });
     let hit = 0;
@@ -257,24 +261,23 @@ await test('element destroy', async () => {
     await frame(cam, () => { sA.draw(cam); sB.draw(cam); });
     check('destroy : élément retiré des scènes A et B', eq(px(c, 25, 25), BLACK));
     check('destroy : les autres éléments restent', eq(px(c, 85, 85), BLUE));
-    check('destroy : retiré de displayedElement', !GameElement.displayedElement.includes(el) && GameElement.displayedElement.includes(other));
+    check('destroy : retiré de ses scènes', !el._inScene && other._inScene && !('displayedElement' in GameElement));
     el.destroy(); // second call must be harmless
     check('destroy : double appel sans erreur', true);
 });
 
-// ---------------------------------------------------------------- displayedElement with several scenes
-await test('displayedElement multi-scenes', async () => {
+// ---------------------------------------------------------------- Element in several scenes
+await test('element multi-scenes', async () => {
     const sA = Scene.create(), sB = Scene.create(), sC = Scene.create();
     const el = GameElement.create({ sprite: rectSprite(10, 10) });
-    const count = () => GameElement.displayedElement.filter(x => x === el).length;
     sA.add(el); sB.add(el);
-    check('multi-scènes : une seule entrée dans displayedElement', count() === 1, String(count()));
+    check('multi-scènes : dans une scène', el._inScene);
     sC.remove(el);
-    check('multi-scènes : remove sur une scène qui ne le contient pas sans effet', count() === 1);
+    check('multi-scènes : remove sur une scène qui ne le contient pas sans effet', el._inScene);
     sA.remove(el);
-    check('multi-scènes : toujours présent tant que la scène B le contient', count() === 1);
+    check('multi-scènes : toujours présent tant que la scène B le contient', el._inScene);
     sB.remove(el);
-    check('multi-scènes : retiré quand plus aucune scène ne le contient', count() === 0);
+    check('multi-scènes : retiré quand plus aucune scène ne le contient', !el._inScene);
 });
 
 // ---------------------------------------------------------------- Scene.add duplicate
@@ -292,7 +295,7 @@ await test('scene add duplicate', async () => {
     scene.draw({ _addToDrawScene: (l) => list = l });
     check('add en double : une seule entrée, zOrder initial conservé', list.length === 1 && list[0].zOrder === 0, JSON.stringify(list.map(o => o.zOrder)));
     scene.remove(el);
-    check('add en double : retiré après un seul remove', !GameElement.displayedElement.includes(el));
+    check('add en double : retiré après un seul remove', !el._inScene);
 });
 
 // ---------------------------------------------------------------- Entity / GameElement collision (onCollision)
@@ -794,7 +797,7 @@ await test('toJSON', async () => {
     check('Sprite : aller-retour create', same(Sprite.create(roundTrip(block.toJSON())).toJSON(), block.toJSON()));
 
     // Entity, with assigns (functions and object references skipped with a warning)
-    const en = Entity.create({ sprite: sheet, name: 'player', position: { x: 5, y: 6 }, scale: 2, physic: true, gravity: 3,
+    const en = Entity.create({ sprite: sheet, name: 'player', position: { x: 5, y: 6 }, scale: 2, physic: true,
         velocity: { x: 1, y: 0 }, currentAnimation: 'jump', flippedX: true, autoUpdate: false },
         [{ hp: 3, inventory: ['key', { gold: 2 }], hit() {}, target: block }]);
     let enJSON;
@@ -809,11 +812,11 @@ await test('toJSON', async () => {
     check('Entity : aller-retour', same(en2.toJSON(), enJSON), show(en2.toJSON(), enJSON));
 
     // GameElement
-    const el = GameElement.create({ sprite: block, name: 'wall', position: { x: 1, y: 2 }, scale: 3, flippedY: true }, [{ solid: true }]);
+    const el = GameElement.create({ sprite: block, name: 'wall', position: { x: 1, y: 2 }, scale: 3, flippedY: true }, [{ breakable: true }]);
     const elJSON = el.toJSON();
     const { assigns: elAssigns, ...elOptions } = roundTrip(elJSON);
     const el2 = GameElement.create({ ...elOptions, sprite: block }, [elAssigns]);
-    check('GameElement : aller-retour', elJSON.sprite === 'block' && elJSON.assigns.solid === true && same(el2.toJSON(), elJSON), show(el2.toJSON(), elJSON));
+    check('GameElement : aller-retour', elJSON.sprite === 'block' && elJSON.assigns.breakable === true && same(el2.toJSON(), elJSON), show(el2.toJSON(), elJSON));
 
     // Button: value with markup, normalized styles back to the setters formats, null activeStyle kept
     const button = Button.create({ value: '${red Play}\nnow', name: 'play', position: { x: 10, y: 20 }, dimensions: { width: 100, height: 40 },
@@ -851,7 +854,7 @@ await test('toJSON', async () => {
     const child = Camera.create({ parent: cam, name: 'mini', position: { x: 10, y: 10 }, dimensions: { width: 50, height: 50 },
         backgroundImage: src, backgroundImageFillStyle: 'imageSize', backgroundImageLoop: true, backgroundImageVelocity: { x: 1, y: 0 } });
     const camJSON = cam.toJSON(), childJSON = child.toJSON();
-    check('Camera.toJSON', same(camJSON, { name: 'main', position: { x: 0, y: 0 }, dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30 }), JSON.stringify(camJSON));
+    check('Camera.toJSON', same(camJSON, { name: 'main', position: { x: 0, y: 0 }, dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30, smoothing: true }), JSON.stringify(camJSON));
     check('Camera.toJSON : caméra enfant', childJSON.parent === 'main' && childJSON.targetFPS === undefined && childJSON.backgroundImage === src &&
         childJSON.backgroundImageFillStyle === 'imageSize' && childJSON.backgroundImageLoop === true && same(childJSON.backgroundImageVelocity, { x: 1, y: 0 }), JSON.stringify(childJSON));
     const cam2 = Camera.create({ ...roundTrip(camJSON), canvas: c });
@@ -959,7 +962,7 @@ await test('Project', async () => {
     const cam = Camera.create({ canvas: c, dimensions: { width: 60, height: 30 }, backgroundColor: '#000000', onUpdate: handlers.tick }); // Unnamed parent
     const child = Camera.create({ parent: cam, name: 'mini', dimensions: { width: 10, height: 10 }, onMouseMove: () => {} });
     const scene = Scene.create({ name: 'level1' });
-    const block = GameElement.create({ sprite: red, name: 'block', position: { x: 2, y: 3 }, onCollision: handlers.hit }, [{ solid: true }]);
+    const block = GameElement.create({ sprite: red, name: 'block', position: { x: 2, y: 3 }, onCollision: handlers.hit }, [{ breakable: true }]);
     const player = Entity.create({ sprite: blank, name: 'player', position: { x: 20, y: 3 } });
     const play = Button.create({ name: 'play', value: 'Play', position: { x: 100, y: 0 }, dimensions: { width: 30, height: 10 }, onClick: handlers.start });
     scene.add(block); scene.add(player, 1); scene.add(play, 2);
@@ -980,12 +983,12 @@ await test('Project', async () => {
     const playerJSON = json.scenes[0].objects[1];
     check('Project.toJSON : valeurs par défaut omises (entité)', same(Object.keys(playerJSON), ['type', 'zOrder', 'name', 'sprite', 'position']), JSON.stringify(playerJSON));
     check('Project.toJSON : valeurs par défaut omises (caméra, élément)', !('targetFPS' in json.cameras[0]) && !('position' in json.cameras[0]) && json.cameras[0].backgroundColor === '#000000' &&
-        !('scale' in json.scenes[0].objects[0]) && json.scenes[0].objects[0].assigns.solid === true, JSON.stringify([json.cameras[0], json.scenes[0].objects[0]]));
+        !('scale' in json.scenes[0].objects[0]) && json.scenes[0].objects[0].assigns.breakable === true, JSON.stringify([json.cameras[0], json.scenes[0].objects[0]]));
     check('Project.toJSON : valeurs par défaut omises (sprite)', same(json.sprites[0], { name: 'sprite1', src: 'assets/red.png' }), JSON.stringify(json.sprites[0]));
     const camCount = Camera.cameras.length, gadgetCount = Button.gadgets.length;
     let full;
     await warnings(() => { full = roundTrip(Project.create({ cameras: [child], scenes: [scene], handlers, baseUrl: 'fixtures/project/level.json', defaults: true })); });
-    check('Project.toJSON : defaults true exporte tout', full.scenes[0].objects[1].scale === 1 && full.scenes[0].objects[1].gravity === 0 && full.cameras[0].targetFPS === 60 && full.sprites[0].animate === false,
+    check('Project.toJSON : defaults true exporte tout', full.scenes[0].objects[1].scale === 1 && full.scenes[0].objects[1].physic === false && full.cameras[0].targetFPS === 60 && full.sprites[0].animate === false,
         JSON.stringify(full.scenes[0].objects[1]));
     check('Project.toJSON : objets vierges supprimés', Camera.cameras.length === camCount && Button.gadgets.length === gadgetCount, `${Camera.cameras.length}/${camCount} ${Button.gadgets.length}/${gadgetCount}`);
     const sheet = await Sprite.load({ name: 'sheet', src: 'fixtures/project/assets/red.png', animations: { frameRate: 3, list: [{ name: 'a', start: 0, end: 0 }, { name: 'b', start: 0, end: 0, frameRate: 7 }] } });
@@ -1003,7 +1006,7 @@ await test('Project', async () => {
     await warnings(() => { json2 = roundTrip(loaded); });
     check('Project.load : aller-retour identique', same(json2, json), JSON.stringify(json2).slice(0, 300));
     const lBlock = loaded.scene('level1').get('block');
-    check('Project.load : références résolues', lBlock.sprite === loaded.sprite('sprite1') && lBlock.onCollision === handlers.hit && lBlock.solid === true &&
+    check('Project.load : références résolues', lBlock.sprite === loaded.sprite('sprite1') && lBlock.onCollision === handlers.hit && lBlock.breakable === true &&
         loaded.camera('mini')._parentCamera === loaded.camera('camera1') && loaded.camera('camera1').onUpdate === handlers.tick);
     check('Project.load : chemin résolu par rapport au JSON', loaded.sprite('sprite1').src.endsWith('/JSGE/tests/fixtures/project/assets/red.png'), loaded.sprite('sprite1').src);
     check('Project.load : zOrder', same(loaded.scene('level1')._items.map(i => [i.el.name, i.zOrder]), [['block', 0], ['player', 1], ['play', 2]]));
@@ -1188,7 +1191,7 @@ await test('scene goTo', async () => {
         loaded.startScene === fresh && loaded.currentScene === fresh);
     check('Project.goTo reset : objets dans leur état initial', freshBox !== box && freshBox.position.x === 1 && freshBox.position.y === 2 && fresh.camera === loaded.camera('main'));
     check('Project.goTo reset : handlers et ancienne scène quittée', fresh.onEnter === handlers.enter && same(calls, ['enter level from level']), calls.join('|'));
-    check('Project.goTo reset : anciens objets retirés', !box._inScene && level._items.length === 0 && !GameElement.displayedElement.includes(box) && GameElement.displayedElement.includes(freshBox));
+    check('Project.goTo reset : anciens objets retirés', !box._inScene && level._items.length === 0 && freshBox._inScene);
     check('Project.goTo reset : ancien bouton détruit', !Button.gadgets.includes(retry) && Button.gadgets.includes(fresh.get('retry')));
     check('Project.goTo reset : JSON inchangé, export identique', same(roundTrip(loaded).scenes[0].objects[0].position, { x: 1, y: 2 }));
     freshBox.position.x = 9;
@@ -1197,6 +1200,252 @@ await test('scene goTo', async () => {
     check('Project.goTo reset : un 2e reset repart du JSON', again.get('box').position.x === 1);
     loaded.scene('level').get('retry').destroy();
     loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
+});
+
+// ---------------------------------------------------------------- Tilesets: Sprite tiles, GameElement tile / solid
+await test('tiles', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // 3 x 2 tiles of 10 px, margin 1, spacing 2 (white around the tiles): 36 x 24 px
+    const COLORS = ['#f00', '#0f0', '#00f', '#ff0', '#f0f', '#0ff'];
+    const MAGENTA = [255, 0, 255, 255];
+    const tileset = Sprite.create({ name: 'tileset', dimensions: { width: 36, height: 24 }, tiles: { width: 10, height: 10, margin: 1, spacing: 2 } });
+    tileset.ctx.fillStyle = '#fff'; tileset.ctx.fillRect(0, 0, 36, 24);
+    COLORS.forEach((color, i) => { tileset.ctx.fillStyle = color; tileset.ctx.fillRect(1 + (i % 3) * 12, 1 + Math.floor(i / 3) * 12, 10, 10); });
+    check('Sprite tiles : grille', tileset.tileColumns === 3 && tileset.tileRows === 2 && tileset.tileCount === 6, `${tileset.tileColumns}x${tileset.tileRows}`);
+    check('Sprite tiles : tileRect', same(tileset.tileRect(4), { x: 13, y: 13, width: 10, height: 10 }), JSON.stringify(tileset.tileRect(4)));
+    check('Sprite tiles : getter en copie', (() => { tileset.tiles.width = 99; return tileset.tiles.width === 10; })());
+    check('Sprite tiles : tileRect hors limites refusé', throws(() => tileset.tileRect(6)) && throws(() => tileset.tileRect(-1)) && throws(() => rectSprite(4, 4).tileRect(0)));
+    check('Sprite tiles : valeurs invalides refusées', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 0, height: 2 } })) &&
+        throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2, spacing: -1 } })) &&
+        throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2.5, height: 2 } })));
+    check('Sprite tiles : incompatible avec animate', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, animate: true, tiles: { width: 2, height: 2 } })) &&
+        throws(() => { const s = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } }); s.animate = true; }));
+    const plain = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } });
+    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0 }) && plain.tileCount === 4 &&
+        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2 }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
+    plain.tiles = null;
+    check('Sprite tiles : null retire la grille', plain.tiles === null && plain.tileCount === 0);
+
+    // Drawing: only the tile, at the tile size
+    const c = makeCanvas(200, 60, 'tiles');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 60 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const tileEl = GameElement.create({ sprite: tileset, tile: 4, position: { x: 10, y: 10 }, scale: 2 });
+    const hits = [];
+    const wall = GameElement.create({ sprite: tileset, tile: 0, position: { x: 100, y: 10 }, onCollision: (ent) => hits.push(ent) });
+    const hidden = GameElement.create({ sprite: tileset, tile: 1, position: { x: -30, y: 10 } }); // the whole sprite (36 px) would be in view
+    scene.add(tileEl); scene.add(wall); scene.add(hidden);
+    const player = Entity.create({ sprite: rectSprite(4, 4, 'blue'), physic: true, position: { x: 115, y: 12 } }); // in the sprite, not in the tile
+    const drawAll = () => { scene.draw(cam); player.draw(cam); };
+    await frame(cam, drawAll);
+    check('GameElement tile : seule la tuile est dessinée', eq(px(c, 11, 11), MAGENTA) && eq(px(c, 27, 27), MAGENTA), JSON.stringify([px(c, 11, 11), px(c, 27, 27)]));
+    check('GameElement tile : taille de la tuile (x scale)', eq(px(c, 31, 20), BLACK) && eq(px(c, 20, 31), BLACK), JSON.stringify([px(c, 31, 20), px(c, 20, 31)]));
+    check('GameElement tile : visibilité à la taille de la tuile', !cam._visibleElements.includes(hidden) && cam._visibleElements.includes(wall));
+    check('GameElement tile : hitbox à la taille de la tuile', hits.length === 0);
+    player.position = { x: 105, y: 12 };
+    await frame(cam, drawAll);
+    check('GameElement tile : collision dans la tuile', hits.length === 1 && hits[0] === player, hits.length);
+    tileEl.rotate(180);
+    await frame(cam, drawAll);
+    check('GameElement tile : rotation autour du centre de la tuile', eq(px(c, 11, 11), MAGENTA) && eq(px(c, 27, 27), MAGENTA) && eq(px(c, 31, 20), BLACK),
+        JSON.stringify([px(c, 11, 11), px(c, 27, 27), px(c, 31, 20)]));
+
+    // tile / solid values
+    const el = GameElement.create({ sprite: tileset });
+    check('GameElement : tile null et solid true par défaut', el.tile === null && el.solid === true && same(el._frame, { x: 0, y: 0, width: 36, height: 24 }));
+    check('GameElement tile : valeurs invalides refusées', throws(() => { el.tile = 6; }) && throws(() => { el.tile = -1; }) && throws(() => { el.tile = 1.5; }) &&
+        throws(() => GameElement.create({ sprite: rectSprite(4, 4), tile: 0 })));
+    el.tile = 5;
+    check('GameElement tile : changement de sprite sans tuiles refusé', throws(() => { el.sprite = rectSprite(4, 4); }) && el.sprite === tileset);
+    el.tile = null;
+    el.sprite = rectSprite(4, 4);
+    check('GameElement tile : null puis sprite sans tuiles', el.tile === null && el._frame.width === 4);
+    el.solid = false;
+    check('GameElement solid : setter et validation', el.solid === false && throws(() => { el.solid = 'yes'; }) && el.solid === false);
+    const floor = GameElement.create({ sprite: tileset, name: 'grass', tile: 2, solid: false });
+    check('GameElement : toJSON tile / solid', floor.toJSON().tile === 2 && floor.toJSON().solid === false && same(GameElement.create(roundTrip({ ...floor.toJSON(), sprite: tileset })).toJSON(), floor.toJSON()));
+
+    // Project: tiles and tile / solid exported without their default values, then loaded back
+    const grid = Sprite.create({ name: 'grid', dimensions: { width: 8, height: 8 }, tiles: { width: 4, height: 4 } });
+    const level = Scene.create({ name: 'tiles' });
+    level.add(GameElement.create({ sprite: grid, name: 'block', tile: 3 }));
+    level.add(GameElement.create({ sprite: tileset, name: 'plain' }));
+    level.add(floor);
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); }); // created sprites: drawing not exported
+    const sprite = (name) => json.sprites.find((s) => s.name === name);
+    const objects = json.scenes[0].objects;
+    check('Project.toJSON : tiles sans margin / spacing à 0', same(sprite('grid').tiles, { width: 4, height: 4 }) && same(sprite('tileset').tiles, { width: 10, height: 10, margin: 1, spacing: 2 }),
+        JSON.stringify(json.sprites));
+    check('Project.toJSON : tile / solid par défaut omis', objects[0].tile === 3 && !('solid' in objects[0]) && !('tile' in objects[1]) && !('solid' in objects[1]) &&
+        objects[2].tile === 2 && objects[2].solid === false, JSON.stringify(objects));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    const back = loaded.scene('tiles');
+    check('Project.load : tiles / tile / solid relus', loaded.sprite('grid').tileCount === 4 && back.get('block').tile === 3 && back.get('block').solid === true &&
+        back.get('plain').tile === null && back.get('grass').tile === 2 && back.get('grass').solid === false);
+    let json2;
+    await warnings(() => { json2 = roundTrip(loaded); });
+    check('Project : aller-retour tiles identique', same(json2, json), JSON.stringify(json2).slice(0, 300));
+    [scene, level, back].forEach((s) => s._items.forEach(({ el }) => el.destroy?.()));
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- TileMap
+await test('tilemap', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const near = (a, b, d = 3) => a.every((v, i) => Math.abs(v - b[i]) <= d);
+    // 3 x 2 tiles of 10 px, margin 1, spacing 2: 0 red, 1 green, 2 blue, 3 yellow, 4 magenta, 5 cyan
+    const COLORS = ['#f00', '#0f0', '#00f', '#ff0', '#f0f', '#0ff'];
+    const MAGENTA = [255, 0, 255, 255], GREEN = [0, 255, 0, 255];
+    const tileset = Sprite.create({ name: 'terrain', dimensions: { width: 36, height: 24 }, tiles: { width: 10, height: 10, margin: 1, spacing: 2 } });
+    tileset.ctx.fillStyle = '#fff'; tileset.ctx.fillRect(0, 0, 36, 24);
+    COLORS.forEach((color, i) => { tileset.ctx.fillStyle = color; tileset.ctx.fillRect(1 + (i % 3) * 12, 1 + Math.floor(i / 3) * 12, 10, 10); });
+
+    // ---- Creation, cells
+    check('TileMap.create : tileset et taille requis', throws(() => TileMap.create({ tileset: rectSprite(4, 4), columns: 2, rows: 2 })) &&
+        throws(() => TileMap.create({ tileset, columns: 0, rows: 2 })) && throws(() => TileMap.create({ tileset, columns: 2 })));
+    const map = TileMap.create({ tileset, columns: 4, rows: 3, position: { x: 10, y: 10 }, scale: 2, name: 'level' });
+    check('TileMap.create : un calque vide par défaut', map.layers.length === 1 && map.layer(0).tiles.every((t) => t === -1) && map.layer(0).tiles.length === 12);
+    check('TileMap : tailles', map.cellWidth === 20 && map.cellHeight === 20 && map.width === 80 && map.height === 60 && map.columns === 4 && map.rows === 3);
+    map.fill(0);
+    const deco = map.addLayer({ name: 'deco' });
+    map.setTile(1, 1, 4, 'deco');
+    check('TileMap : setTile / getTile par nom et index', map.getTile(1, 1, 'deco') === 4 && map.getTile(1, 1, 1) === 4 && map.getTile(1, 1) === 0 && map.getTile(0, 0, 'deco') === -1);
+    check('TileMap : cellule / tuile invalides refusées', throws(() => map.setTile(4, 0, 1)) && throws(() => map.getTile(0, -1)) && throws(() => map.setTile(0, 0, 6)) &&
+        throws(() => map.setTile(0, 0, -2)) && throws(() => map.layer('missing')) && throws(() => map.addLayer({ name: 'deco' })));
+    check('TileMap : cellAt / cellRect', same(map.cellAt(31, 49), { column: 1, row: 1 }) && map.cellAt(9, 20) === null && map.cellAt(90, 20) === null &&
+        same(map.cellRect(1, 2), { x: 30, y: 50, width: 20, height: 20 }));
+
+    // ---- Drawing: layers in order, empty cells show the layers below
+    const c = makeCanvas(200, 100, 'tilemap');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    scene.add(map);
+    await frame(cam, () => scene.draw(cam));
+    check('TileMap : calque du bas dessiné', eq(px(c, 12, 12), RED) && eq(px(c, 87, 67), RED), JSON.stringify([px(c, 12, 12), px(c, 87, 67)]));
+    check('TileMap : calque du dessus par-dessus', eq(px(c, 40, 40), MAGENTA), JSON.stringify(px(c, 40, 40)));
+    check('TileMap : rien hors de la carte', eq(px(c, 92, 40), BLACK) && eq(px(c, 40, 72), BLACK) && eq(px(c, 5, 5), BLACK));
+    deco.opacity = 0.5;
+    await frame(cam, () => scene.draw(cam));
+    check('TileMap : opacité du calque', near(px(c, 40, 40), [255, 0, 128, 255]), JSON.stringify(px(c, 40, 40)));
+    deco.visible = false;
+    await frame(cam, () => scene.draw(cam));
+    check('TileMap : calque masqué', eq(px(c, 40, 40), RED));
+    check('TileMap : opacité / visible validés', throws(() => { deco.opacity = 2; }) && throws(() => { deco.visible = 1; }));
+    deco.visible = true; deco.opacity = 1;
+    map.moveLayer('deco', 0);
+    await frame(cam, () => scene.draw(cam));
+    check('TileMap : moveLayer (deco sous le sol)', map.layer(0) === deco && eq(px(c, 40, 40), RED));
+    map.removeLayer('deco');
+    check('TileMap : removeLayer', map.layers.length === 1 && throws(() => map.layer('deco')));
+    map.fill(1, { column: 1, row: 0, columns: 2, rows: 2 });
+    check('TileMap : fill rectangle', same(map.layer(0).tiles, [0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]), JSON.stringify(map.layer(0).tiles));
+    map.resize(2, 4);
+    check('TileMap : resize garde le coin haut gauche', same(map.layer(0).tiles, [0, 1, 0, 1, 0, 0, -1, -1]) && map.width === 40, JSON.stringify(map.layer(0).tiles));
+
+    // ---- Only the cells in view are drawn, scrolling included
+    const big = TileMap.create({ tileset, columns: 1000, rows: 1000 });
+    big.fill(1);
+    big.setTile(31, 0, 4);
+    const ctx = cam.cameraCtx, drawImage = ctx.drawImage;
+    let calls = 0;
+    ctx.drawImage = function (...args) { calls++; return drawImage.apply(this, args); };
+    cam.scrollX(300);
+    try { await frame(cam, () => big._processDraw(cam)); } finally { ctx.drawImage = drawImage; }
+    check('TileMap : seules les cellules visibles sont dessinées', calls > 0 && calls <= 21 * 11 + 5, String(calls));
+    await frame(cam, () => { cam._addToDrawScene([{ el: big, zOrder: 0 }]); });
+    check('TileMap : défilement', eq(px(c, 15, 5), MAGENTA) && eq(px(c, 25, 5), GREEN), JSON.stringify([px(c, 15, 5), px(c, 25, 5)]));
+    cam.scrollX(0, 'absolute');
+
+    // ---- No gap between tiles with a fractional scale / position
+    const odd = TileMap.create({ tileset, columns: 6, rows: 2, scale: 1.3, position: { x: 0.4, y: 0.6 } });
+    odd.fill(0);
+    await frame(cam, () => { cam._addToDrawScene([{ el: odd, zOrder: 0 }]); });
+    const row = [...Array(76).keys()].map((x) => px(c, x + 2, 8));
+    check('TileMap : pas de joint entre les tuiles', row.every((p) => p[0] > 200), JSON.stringify(row.find((p) => p[0] <= 200)));
+
+    // ---- Layer tileset: same tile size required
+    const other = Sprite.create({ name: 'houses', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10 } });
+    const wrong = Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 8, height: 8 } });
+    check('TileMap : tileset de calque de même taille', map.addLayer({ name: 'houses', tileset: other }).drawnTileset === other &&
+        throws(() => map.addLayer({ tileset: wrong })) && throws(() => map.setTile(0, 0, 2, 'houses')), String(other.tileCount));
+    check('TileMap : tiles de calque validés', throws(() => map.addLayer({ tiles: [0, 1] })) && throws(() => map.addLayer({ tiles: [0, 0, 0, 0, 0, 0, 0, 9] })) &&
+        map.addLayer({ name: 'full', tiles: [5, 5, 5, 5, 5, 5, 5, 5] }).tiles[7] === 5);
+    map.removeLayer('full');
+
+    // ---- JSON: export without the default values, loaded back
+    map.setTile(1, 3, 1, 'houses');
+    map.layer('houses').opacity = 0.8;
+    const level = Scene.create({ name: 'map' });
+    level.add(map, 2);
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); }); // created sprites: drawing not exported
+    const mapJSON = json.scenes[0].objects[0];
+    check('Project.toJSON : sprites des calques collectés', same(json.sprites.map((s) => s.name), ['terrain', 'houses']), JSON.stringify(json.sprites.map((s) => s.name)));
+    check('Project.toJSON : TileMap sans valeurs par défaut', same(mapJSON, { type: 'TileMap', zOrder: 2, name: 'level', tileset: 'terrain', columns: 2, rows: 4,
+        position: { x: 10, y: 10 }, scale: 2, layers: [{ tiles: [0, 1, 0, 1, 0, 0, -1, -1] }, { name: 'houses', tileset: 'houses', opacity: 0.8, tiles: [-1, -1, -1, -1, -1, -1, -1, 1] }] }), JSON.stringify(mapJSON));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    const back = loaded.scene('map').get('level');
+    check('Project.load : TileMap relue', back instanceof TileMap && back.tileset === loaded.sprite('terrain') && back.layer('houses').tileset === loaded.sprite('houses') &&
+        back.getTile(1, 3, 'houses') === 1 && back.layer(1).opacity === 0.8 && back.getTile(1, 0) === 1);
+    let json2;
+    await warnings(() => { json2 = roundTrip(loaded); });
+    check('Project : aller-retour TileMap identique', same(json2, json), JSON.stringify(json2).slice(0, 300));
+    let error = '';
+    try { await Project.load({ ...json, scenes: [{ name: 'bad', objects: [{ ...mapJSON, layers: [{ tileset: 'nope', tiles: [] }] }] }] }); } catch (e) { error = e.message; }
+    check('Project.load : tileset de calque inconnu signalé', error.includes('layers[0].tileset "nope" not found'), error);
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- Smoothing (Camera / TileMap)
+await test('smoothing', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const c = makeCanvas(200, 60, 'smoothing');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 60 }, backgroundColor: '#000' });
+    check('Camera smoothing : true par défaut, validé', cam.smoothing === true && throws(() => { cam.smoothing = 'no'; }));
+    const sharpCam = Camera.create({ canvas: c, dimensions: { width: 10, height: 10 }, smoothing: false });
+    const child = Camera.create({ parent: sharpCam, dimensions: { width: 5, height: 5 } });
+    check('Camera smoothing : option, héritée par une caméra enfant', sharpCam.smoothing === false && child.smoothing === false);
+    check('Camera smoothing : toJSON', sharpCam.toJSON().smoothing === false && cam.toJSON().smoothing === true);
+    child.deleteCamera(child); sharpCam.deleteCamera(sharpCam);
+
+    // A red | blue sprite of 2 x 1 px scaled x 20: smoothed, the middle is a blend; sharp, a clear edge
+    const pair = rectSprite(2, 1, 'red', 'blue');
+    const ent = Entity.create({ sprite: pair, scale: 20, position: { x: 0, y: 0 }, autoUpdate: false });
+    await frame(cam, () => ent.draw(cam));
+    const blended = px(c, 18, 10);
+    check('Camera smoothing true : image agrandie lissée', blended[0] > 20 && blended[2] > 20, JSON.stringify(blended));
+    cam.smoothing = false;
+    await frame(cam, () => ent.draw(cam));
+    check('Camera smoothing false : pixels nets', eq(px(c, 18, 10), RED) && eq(px(c, 21, 10), BLUE), JSON.stringify([px(c, 18, 10), px(c, 21, 10)]));
+    cam.smoothing = true;
+
+    // TileMap: sharp by default; smoothed only when the map and the camera smoothing are both on
+    const tileset = Sprite.create({ dimensions: { width: 2, height: 1 }, tiles: { width: 1, height: 1 } });
+    tileset.ctx.fillStyle = 'red'; tileset.ctx.fillRect(0, 0, 1, 1); tileset.ctx.fillStyle = 'blue'; tileset.ctx.fillRect(1, 0, 1, 1);
+    const map = TileMap.create({ tileset, columns: 4, rows: 1, scale: 20, position: { x: 0, y: 30 } });
+    map.fill(0);
+    const edge = () => px(c, 79, 35); // last pixel of the last red tile, next to the blue tile in the tileset
+    const draw = () => cam._addToDrawScene([{ el: map, zOrder: 0 }]);
+    await frame(cam, draw);
+    check('TileMap smoothing : false par défaut, bords nets', map.smoothing === false && eq(edge(), RED), JSON.stringify(edge()));
+    map.smoothing = true;
+    await frame(cam, draw);
+    check('TileMap smoothing true + caméra lissée : bord mélangé', !eq(edge(), RED), JSON.stringify(edge()));
+    check('TileMap smoothing : n\'affecte pas le reste de la caméra', cam.cameraCtx.imageSmoothingEnabled === true);
+    cam.smoothing = false;
+    await frame(cam, draw);
+    check('TileMap smoothing true + caméra nette : bords nets', eq(edge(), RED), JSON.stringify(edge()));
+    check('TileMap smoothing : validé, exporté', throws(() => { map.smoothing = 1; }) && map.toJSON().smoothing === true &&
+        TileMap.create({ ...roundTrip(map.toJSON()), tileset }).smoothing === true);
+    cam.deleteCamera(cam);
 });
 
 window.__results = results;

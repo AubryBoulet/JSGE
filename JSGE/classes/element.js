@@ -11,10 +11,10 @@ class GameElement {
     #angle = 0;
     #origin = null;
     #name = null;
-    #onGravityContact;
     #onCollision;
+    #tile = null; // Number of the tile of the sprite drawn, null for the whole sprite
+    #solid = true;
     #scenes = new Set(); // Scenes in which this element has been placed
-    static displayedElement = [];
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
     // Use GameElement.create()
@@ -28,6 +28,10 @@ class GameElement {
      * Create a static element of the game (ground, wall, decor...)
      * @param {object} options
      * @param {Sprite} options.sprite - The sprite of the element (cannot be animated)
+     * @param {number} options.tile - Number of the tile drawn when the sprite is cut into tiles (see Sprite tiles),
+     *   null for the whole sprite (default null)
+     * @param {boolean} options.solid - The element blocks the entities with physic (wall, obstacle), false for a
+     *   decor they go through (grass...) (default true)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
      * @param {number} options.scale - Scale of the sprite (default 1)
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
@@ -45,7 +49,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'solid', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -64,6 +68,8 @@ class GameElement {
         return compact({
             name: this.name,
             sprite: this.sprite?.name ?? null,
+            tile: this.tile,
+            solid: this.solid,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,
@@ -73,33 +79,20 @@ class GameElement {
             assigns: exportAssigns(this, 'GameElement'),
         });
     }
-    static _addToDisplayedElement(element){
-        if(!GameElement.displayedElement.includes(element))
-            GameElement.displayedElement.push(element);
-    }
-    static _removeFromDisplayedElement(element){
-        GameElement.displayedElement = GameElement.displayedElement.filter((elem)=>elem !== element)
-    }
     // Called by Scene.add / Scene.remove to keep track of the scenes containing this element
-    // An element stays in displayedElement as long as at least one scene contains it
     _addScene(scene){
         this.#scenes.add(scene);
-        GameElement._addToDisplayedElement(this);
     }
     _removeScene(scene){
         this.#scenes.delete(scene);
-        if(this.#scenes.size === 0)
-            GameElement._removeFromDisplayedElement(this);
     }
     /**
      * Remove the element from every scene it was placed in
-     * and from the static list of displayed elements.
      */
     destroy(){
         // Iterate over a copy: scene.remove() modifies #scenes
         [...this.#scenes].forEach((scene)=>scene.remove(this));
         this.#scenes.clear();
-        GameElement._removeFromDisplayedElement(this);
     }
     assign(assigns, { overwrite = false } = {}) {
         assigns.forEach((assign) => {
@@ -121,24 +114,15 @@ class GameElement {
 
     _processDraw(cam){
         if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
-        let width, height
         if(this.sprite.animate){
             throw new Error('GameElement cannot be animated');
-        } else {
-            width = this.#sprite.width;
-            height = this.#sprite.height;
         }
-        const dimension = {
-            x: 0,
-            y: 0,
-            width: width,
-            height: height
-        };
+        const dimension = this._frame;
         const position = {
             x: this.position.x,
             y: this.position.y,
-            width: width* this.scale,
-            height: height * this.scale
+            width: dimension.width * this.scale,
+            height: dimension.height * this.scale
         }
         this.#drawElement(cam,dimension,position);
     }
@@ -160,7 +144,31 @@ class GameElement {
 
     // Setters
     set sprite(sprite) {
+        if(this.#tile !== null && !sprite?.tiles)
+            throw new Error('Invalid sprite, the element draws a tile: the sprite must be cut into tiles (or set tile to null first)');
         this.#sprite = sprite;
+    }
+    /**
+     * Number of the tile of the sprite drawn (tiles numbered from 0, left to right then top to bottom, see Sprite tiles),
+     * null to draw the whole sprite. The element and its hitbox have the size of the tile.
+     */
+    set tile(tile) {
+        if(tile === null) { this.#tile = null; return; }
+        if(!Number.isInteger(tile) || tile < 0)
+            throw new Error('Invalid tile, must be an integer >= 0 or null');
+        if(!this.#sprite?.tiles)
+            throw new Error('Invalid tile, the sprite of the element is not cut into tiles (see Sprite tiles)');
+        if(this.#sprite.imageLoaded && tile >= this.#sprite.tileCount)
+            throw new Error(`Invalid tile ${tile}, the sprite has ${this.#sprite.tileCount} tiles`);
+        this.#tile = tile;
+    }
+    /**
+     * The element blocks the entities with physic (wall, obstacle...), false for a decor they go through
+     * (a field of grass in a top-down game...)
+     */
+    set solid(solid) {
+        if(typeof solid !== 'boolean') throw new Error('Invalid solid, must be a boolean');
+        this.#solid = solid;
     }
     set position(position) {
         this.#position = position;
@@ -184,11 +192,6 @@ class GameElement {
     set name(name){
         this.#name = checkName(name);
     }
-    set onGravityContact(callback){
-        if(typeof callback !== 'function')
-            throw new Error('Invalid callback, must be a function');
-        this.#onGravityContact=callback;
-    }
     /**
      * Callback called at each update of an entity (with physic enabled) colliding with this element,
      * while the element is visible by a camera: callback(entity, element). Set null to remove it.
@@ -202,6 +205,17 @@ class GameElement {
     // Getters
     get sprite() {
         return this.#sprite;
+    }
+    get tile() {
+        return this.#tile;
+    }
+    get solid() {
+        return this.#solid;
+    }
+    // Part of the image drawn {x, y, width, height}: the tile, or the whole sprite (internal use)
+    get _frame() {
+        if(this.#tile !== null) return this.#sprite.tileRect(this.#tile);
+        return {x: 0, y: 0, width: this.#sprite.width, height: this.#sprite.height};
     }
     get position() {
         return this.#position;
@@ -225,9 +239,6 @@ class GameElement {
     }
     get name(){
         return this.#name;
-    }
-    get onGravityContact(){
-        return this.#onGravityContact;
     }
     get onCollision(){
         return this.#onCollision;

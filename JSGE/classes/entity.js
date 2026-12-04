@@ -9,13 +9,10 @@ class Entity {
     #scale;
     #physic;
     #physics = [];
-    #gravity=0;
-    #gravityAcceleration=0;
     #acceleration = 0;
     #velocity={x:0,y:0};
     #currentAnimation = undefined;
     #currentAcceleration = 0;
-    #currentGravity=0;
     #cliped;
     #flippedX = false;
     #flippedY = false;
@@ -23,21 +20,18 @@ class Entity {
     #origin = null;
     #autoUpdate = true;
     #name = null;
-    #gravityWarned = false; // Avoid logging the "no animation" gravity warning every frame
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
     static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
-    constructor({sprite,position={x:0,y:0},scale=1,physic=false,gravity=0,gravityAcceleration=1,acceleration={x:0,y:0},velocity={x:0,y:0}}){
+    constructor({sprite,position={x:0,y:0},scale=1,physic=false,acceleration={x:0,y:0},velocity={x:0,y:0}}){
         this.sprite = sprite;
         this.position = position;
         this.scale = scale;
         this.physic = physic;
-        this.gravity = gravity;
         this.acceleration = acceleration;
         this.velocity = velocity;
         this.#currentAcceleration = 0;
         this.#cliped = undefined;
-        this.#gravityAcceleration=gravityAcceleration;
     }
     /**
      * Create an entity (an object of the game that can move, be animated and collide)
@@ -48,8 +42,6 @@ class Entity {
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
      * @param {boolean} options.flippedY - Draw the sprite flipped vertically (default false)
      * @param {boolean} options.physic - Enable the collisions (default false)
-     * @param {number} options.gravity - Maximum falling speed, 0 to disable (default 0)
-     * @param {number} options.gravityAcceleration - Falling speed added on each frame (default 1)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
      * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
      * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
@@ -67,7 +59,7 @@ class Entity {
         }
         const entity = new Entity(options);
         applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'name'], 'Entity',
-            ['sprite', 'position', 'scale', 'physic', 'gravity', 'gravityAcceleration', 'acceleration', 'velocity', 'angle']);
+            ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
         if (assigns) {
@@ -89,8 +81,6 @@ class Entity {
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             physic: this.physic,
-            gravity: this.gravity,
-            gravityAcceleration: this.gravityAcceleration,
             acceleration: copy(this.acceleration),
             velocity: copy(this.velocity),
             currentAnimation: this.currentAnimation?.animationName,
@@ -213,7 +203,7 @@ class Entity {
         }
     }
     #updatePositionY(){
-        if((this.velocity.y === 0 && !this.#gravity) || typeof this.velocity.y !== "number"){
+        if(this.velocity.y === 0 || typeof this.velocity.y !== "number"){
             return
         }
         if(this.acceleration.y && this.#currentAcceleration < Math.abs(this.velocity.y)){
@@ -226,48 +216,6 @@ class Entity {
             }
         } else {
             this.position.y += this.velocity.y
-        }
-        if(this.gravity && !this.#currentAnimation){ // TODO: gravity system to be reworked, it currently relies on animation hitboxes
-            if(!this.#gravityWarned){
-                console.warn('Gravity ignored: the entity has no currentAnimation (gravity only works with animated entities for now).', this);
-                this.#gravityWarned = true;
-            }
-        } else if(this.gravity){
-            //Check if colision with element
-            let colide = false;
-            GameElement.displayedElement.forEach((elem)=>{
-                if(this.position.x+this.#currentAnimation.frameHitBox.startWidth * this.scale < elem.position.x+elem.sprite.width*elem.scale &&
-                    this.position.x+this.#currentAnimation.frameHitBox.endWidth * this.scale > elem.position.x
-                ){
-                    if(this.position.y+this.#currentAnimation.frameHitBox.endHeight * this.scale >= elem.position.y){
-                        if(this.#currentGravity){
-                            this.position.y = elem.position.y - this.currentAnimation.frameHitBox.endHeight * this.scale
-                            this.#currentGravity = 0
-                            if(this.#velocity.y) this.#velocity.y = 0;
-                        }
-                        colide = true;
-                        if(typeof elem.onGravityContact === 'function'){
-                            elem.onGravityContact(elem,this);
-                        }
-                    }
-                }
-            })
-            if(colide === false){
-                if(this.#velocity.y){
-                    if(this.#velocity.y < 0){
-                        this.#velocity.y += this.#currentGravity
-                        if(this.#velocity.y >0){
-                            this.#velocity.y = 0;
-                            this.#currentGravity = 0;
-                        }
-                    }
-                }else {
-                    this.position.y+= this.#currentGravity;
-                }
-                this.#currentGravity+=this.#gravityAcceleration
-                if(this.#currentGravity > this.#gravity)
-                    this.#currentGravity = this.#gravity;
-            }
         }
     }
     #checkEntityCollision(){
@@ -302,15 +250,16 @@ class Entity {
             });
         });
     }
-    // Hitbox in world coordinates: the current animation hitbox if any, the whole sprite otherwise,
-    // moved by the rotation (see rotation.js)
+    // Hitbox in world coordinates: the current animation hitbox if any, the tile of an element, the whole sprite
+    // otherwise, moved by the rotation (see rotation.js)
     static #hitBox(obj){
         const anim = obj.currentAnimation;
+        const size = obj._frame ?? obj.sprite; // GameElement: its tile or its whole sprite
         return moveBox(obj, {
             left: obj.position.x + (anim ? anim.frameHitBox.startWidth * obj.scale : 0),
-            right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : obj.sprite.width * obj.scale),
+            right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : size.width * obj.scale),
             top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
-            bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : obj.sprite.height * obj.scale)
+            bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : size.height * obj.scale)
         });
     }
     static #isColliding(a, b){
@@ -352,12 +301,6 @@ class Entity {
     set physics(physics){
         this.#physics = physics;
     }
-    set gravity(gravity){
-        this.#gravity = gravity;
-    }
-    set gravityAcceleration(acceleration){
-        this.#gravityAcceleration=acceleration;
-    }
     set acceleration(acceleration) {
         this.#acceleration = acceleration;
     }
@@ -368,8 +311,6 @@ class Entity {
         if(velocity.x === this.#velocity.x && velocity.y === this.#velocity.y) return;
         if(velocity.x === 0 && velocity.y === 0)
             this.#currentAcceleration = 0;
-        if(velocity.y !==0)
-            this.#currentGravity=0;
         this.#velocity = velocity;
     }
     set currentAnimation(animationName) {
@@ -426,12 +367,6 @@ class Entity {
     }
     get physics(){
         return this.#physics;
-    }
-    get gravity(){
-        return this.#gravity;
-    }
-    get gravityAcceleration(){
-        return this.#gravityAcceleration;
     }
     get acceleration(){
         return this.#acceleration;

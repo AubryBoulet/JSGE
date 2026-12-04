@@ -1,0 +1,429 @@
+import { Sprite } from "./sprites.js";
+import { Camera } from "./camera.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+
+// Number of a cell without tile
+const EMPTY = -1;
+
+// Check a tileset: a sprite cut into tiles
+function checkTileset(tileset, what) {
+    if (!(tileset instanceof Sprite) || !tileset.tiles)
+        throw new Error(`Invalid ${what}, must be a Sprite cut into tiles (see Sprite tiles)`);
+    return tileset;
+}
+
+// Check a tile number of a tileset: -1 (empty) or a tile of the tileset (the count is only known once it is loaded)
+function checkTile(tile, tileset, what = 'tile') {
+    if (!Number.isInteger(tile) || tile < EMPTY)
+        throw new Error(`Invalid ${what} ${tile}, must be an integer >= 0, or -1 for an empty cell`);
+    if (tile !== EMPTY && tileset.imageLoaded && tile >= tileset.tileCount)
+        throw new Error(`Invalid ${what} ${tile}, the tileset has ${tileset.tileCount} tiles`);
+    return tile;
+}
+
+/**
+ * A layer of a TileMap: a tile number for each cell of the grid of the map. Get it with tileMap.layer().
+ * The layers are drawn in their order: the first one at the bottom.
+ */
+class TileLayer {
+    #map;
+    #tiles;
+    #name = null;
+    #tileset = null;
+    #visible = true;
+    #opacity = 1;
+
+    // Use tileMap.addLayer()
+    constructor(map, options) {
+        this.#map = map;
+        options = checkOptions(options, 'TileLayer');
+        Object.keys(options).forEach((key) => {
+            if (!['name', 'tileset', 'visible', 'opacity', 'tiles'].includes(key))
+                console.warn(`[JSGE] TileMap layer: unknown option "${key}" ignored`);
+        });
+        const { name = null, tileset = null, visible = true, opacity = 1, tiles = null } = options;
+        this.name = name;
+        this.tileset = tileset;
+        this.visible = visible;
+        this.opacity = opacity;
+        this.#tiles = new Int32Array(map.columns * map.rows).fill(EMPTY);
+        if (tiles !== null) this.tiles = tiles;
+    }
+    /**
+     * Export the layer: {name, tileset, visible, opacity, tiles}, the tileset given by its name (null: the tileset of
+     * the map), tiles being the tile numbers of the cells row by row (-1: empty cell)
+     */
+    toJSON() {
+        return { name: this.#name, tileset: this.#tileset?.name ?? null, visible: this.#visible, opacity: this.#opacity, tiles: this.tiles };
+    }
+    /** Name of the layer (string or null), used by tileMap.layer(name) */
+    set name(name) { this.#name = checkName(name); }
+    get name() { return this.#name; }
+    /**
+     * Tileset of the layer, null to use the tileset of the map. Its tiles must have the size of the tiles of the map.
+     */
+    set tileset(tileset) {
+        if (tileset !== null) {
+            checkTileset(tileset, 'layer tileset');
+            const own = tileset.tiles, map = this.#map.tileset.tiles;
+            if (own.width !== map.width || own.height !== map.height)
+                throw new Error(`Invalid layer tileset, its tiles (${own.width}x${own.height}) must have the size of the tiles of the map (${map.width}x${map.height})`);
+        }
+        this.#tileset = tileset;
+    }
+    get tileset() { return this.#tileset; }
+    /** Draw the layer (default true) */
+    set visible(visible) {
+        if (typeof visible !== 'boolean') throw new Error('Invalid visible, must be a boolean');
+        this.#visible = visible;
+    }
+    get visible() { return this.#visible; }
+    /** Opacity of the layer, from 0 (transparent) to 1 (default 1) */
+    set opacity(opacity) {
+        if (typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1))
+            throw new Error('Invalid opacity, must be a number from 0 to 1');
+        this.#opacity = opacity;
+    }
+    get opacity() { return this.#opacity; }
+    /**
+     * Tile numbers of the cells, row by row (columns x rows numbers, -1: empty cell). The getter returns a copy:
+     * change a cell with tileMap.setTile()
+     */
+    set tiles(tiles) {
+        const count = this.#map.columns * this.#map.rows;
+        if (!Array.isArray(tiles) && !ArrayBuffer.isView(tiles))
+            throw new Error('Invalid tiles, must be an array of tile numbers');
+        if (tiles.length !== count)
+            throw new Error(`Invalid tiles, ${tiles.length} numbers given for ${count} cells (columns x rows)`);
+        const tileset = this.drawnTileset;
+        tiles.forEach((tile, i) => checkTile(tile, tileset, `tile (cell ${i})`));
+        this.#tiles = Int32Array.from(tiles);
+    }
+    get tiles() { return Array.from(this.#tiles); }
+    /** Tileset the layer is drawn with: its own tileset, or the tileset of the map */
+    get drawnTileset() { return this.#tileset ?? this.#map.tileset; }
+
+    // Internal use (TileMap)
+    get _cells() { return this.#tiles; }
+    _resize(columns, rows) {
+        const previous = this.#tiles, oldColumns = this.#map.columns, oldRows = this.#map.rows;
+        this.#tiles = new Int32Array(columns * rows).fill(EMPTY);
+        for (let row = 0; row < Math.min(rows, oldRows); row++)
+            for (let column = 0; column < Math.min(columns, oldColumns); column++)
+                this.#tiles[row * columns + column] = previous[row * oldColumns + column];
+    }
+}
+
+class TileMap {
+    #tileset;
+    #columns;
+    #rows;
+    #position = { x: 0, y: 0 };
+    #scale = 1;
+    #layers = [];
+    #name = null;
+    #smoothing = false;
+    static jsonType = 'TileMap'; // Type written in the exported scenes
+
+    // Use TileMap.create()
+    constructor(tileset, columns, rows) {
+        this.#tileset = checkTileset(tileset, 'tileset');
+        TileMap.#checkSize(columns, rows);
+        this.#columns = columns;
+        this.#rows = rows;
+    }
+    /**
+     * Create a tile map: a grid of tiles drawn as one object of a scene, with one or several layers (ground, then
+     * the objects on top of it...). Only the cells in view are drawn.
+     * @param {object} options
+     * @param {Sprite} options.tileset - Sprite cut into tiles (see Sprite tiles): its tile size is the size of a cell
+     * @param {number} options.columns - Number of columns of the grid
+     * @param {number} options.rows - Number of rows of the grid
+     * @param {object} options.position - Top left corner of the map in the world {x,y} (default {x:0,y:0})
+     * @param {number} options.scale - Scale of the tiles (default 1)
+     * @param {boolean} options.smoothing - Smooth the tiles drawn scaled, when the camera smoothing is on too (default
+     *   false: sharp tiles, without the lines a smoothed tile edge leaves between two tiles)
+     * @param {object[]} options.layers - The layers, from the bottom one: [{name, tileset, visible, opacity, tiles}],
+     *   see addLayer (default: one empty layer)
+     * @param {string} options.name - Name of the map (default null)
+     * @param {Array} assigns - Array of objects holding your own properties / methods (optional)
+     * @returns {TileMap}
+     */
+    static create(options, assigns, { overwrite = false } = {}) {
+        options = checkOptions(options, 'TileMap');
+        if (assigns && !Array.isArray(assigns))
+            throw new Error('Error creating tile map, assigns must be an Array of objects');
+        const map = new TileMap(options.tileset, options.columns, options.rows);
+        applyOptions(map, options, ['position', 'scale', 'smoothing', 'name'], 'TileMap', ['tileset', 'columns', 'rows', 'layers']);
+        const layers = options.layers ?? [{}];
+        if (!Array.isArray(layers)) throw new Error('TileMap.create: layers must be an array of layer options');
+        layers.forEach((layer, i) => {
+            try { map.addLayer(layer); }
+            catch (error) { throw new Error(`TileMap.create: layers[${i}]: ${error.message}`); }
+        });
+        if (assigns) map.assign(assigns, { overwrite });
+        return map;
+    }
+    static #checkSize(columns, rows) {
+        if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns <= 0 || rows <= 0)
+            throw new Error('Invalid tile map size, columns and rows must be integers > 0');
+    }
+    /**
+     * Export the map: the options of TileMap.create(), the tilesets given by their name.
+     * The properties added with assign() are exported in `assigns` (JSON values only).
+     * @returns {object}
+     */
+    toJSON() {
+        return compact({
+            name: this.#name,
+            tileset: this.#tileset.name,
+            columns: this.#columns,
+            rows: this.#rows,
+            position: { x: this.#position.x, y: this.#position.y },
+            scale: this.#scale,
+            smoothing: this.#smoothing,
+            layers: this.#layers.map((layer) => layer.toJSON()),
+            assigns: exportAssigns(this, 'TileMap'),
+        });
+    }
+    assign(assigns, { overwrite = false } = {}) {
+        assigns.forEach((assign) => {
+            if (typeof assign !== 'object' || assign === null)
+                throw new Error(`Error creating tile map, ${assign} is not an object!`);
+            const safeAssign = {};
+            for (const key of Object.keys(assign)) {
+                if (key in this && !overwrite) {
+                    console.warn(`assign: "${key}" already exists, ignored. Use overwrite: true to force.`);
+                } else {
+                    safeAssign[key] = assign[key];
+                }
+            }
+            Object.assign(this, safeAssign);
+        });
+    }
+
+    // ---- Layers
+    /**
+     * Add a layer
+     * @param {object} options
+     * @param {string} options.name - Name of the layer (default null)
+     * @param {Sprite} options.tileset - Tileset of the layer, with the tile size of the map (default null: the
+     *   tileset of the map)
+     * @param {boolean} options.visible - Draw the layer (default true)
+     * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
+     * @param {number[]} options.tiles - Tile numbers of the cells row by row, -1 for an empty cell (default: empty)
+     * @param {number} index - Position of the layer, 0 being the bottom one (default: on top of the others)
+     * @returns {TileLayer}
+     */
+    addLayer(options = {}, index = this.#layers.length) {
+        if (!Number.isInteger(index) || index < 0 || index > this.#layers.length)
+            throw new Error(`Invalid layer index ${index}, must be from 0 to ${this.#layers.length}`);
+        const layer = new TileLayer(this, options);
+        if (layer.name !== null && this.#layers.some((other) => other.name === layer.name))
+            throw new Error(`Invalid layer name, the map already has a layer named "${layer.name}"`);
+        this.#layers.splice(index, 0, layer);
+        return layer;
+    }
+    /**
+     * Get a layer
+     * @param {number|string} layer - Index of the layer (0: the bottom one) or its name
+     * @returns {TileLayer}
+     */
+    layer(layer) {
+        const found = typeof layer === 'string' ? this.#layers.find((other) => other.name === layer) : this.#layers[layer];
+        if (!found) throw new Error(`TileMap: layer ${typeof layer === 'string' ? `"${layer}"` : layer} not found`);
+        return found;
+    }
+    /**
+     * Remove a layer
+     * @param {number|string} layer - Index or name of the layer
+     */
+    removeLayer(layer) {
+        const found = this.layer(layer);
+        this.#layers.splice(this.#layers.indexOf(found), 1);
+    }
+    /**
+     * Move a layer to another position (0: the bottom one)
+     * @param {number|string} layer - Index or name of the layer
+     * @param {number} index - New position
+     */
+    moveLayer(layer, index) {
+        const found = this.layer(layer);
+        if (!Number.isInteger(index) || index < 0 || index >= this.#layers.length)
+            throw new Error(`Invalid layer index ${index}, must be from 0 to ${this.#layers.length - 1}`);
+        this.#layers.splice(this.#layers.indexOf(found), 1);
+        this.#layers.splice(index, 0, found);
+    }
+
+    // ---- Cells
+    #checkCell(column, row) {
+        if (!Number.isInteger(column) || !Number.isInteger(row) || column < 0 || row < 0 || column >= this.#columns || row >= this.#rows)
+            throw new Error(`Invalid cell (${column}, ${row}), the map has ${this.#columns} columns and ${this.#rows} rows`);
+    }
+    /**
+     * Tile number of a cell, -1 for an empty cell
+     * @param {number} column
+     * @param {number} row
+     * @param {number|string} layer - Index or name of the layer (default 0)
+     */
+    getTile(column, row, layer = 0) {
+        this.#checkCell(column, row);
+        return this.layer(layer)._cells[row * this.#columns + column];
+    }
+    /**
+     * Change the tile of a cell
+     * @param {number} column
+     * @param {number} row
+     * @param {number} tile - Tile number, -1 to empty the cell
+     * @param {number|string} layer - Index or name of the layer (default 0)
+     */
+    setTile(column, row, tile, layer = 0) {
+        this.#checkCell(column, row);
+        const found = this.layer(layer);
+        found._cells[row * this.#columns + column] = checkTile(tile, found.drawnTileset);
+    }
+    /**
+     * Put a tile in a rectangle of cells (the whole map by default)
+     * @param {number} tile - Tile number, -1 to empty the cells
+     * @param {object} options
+     * @param {number|string} options.layer - Index or name of the layer (default 0)
+     * @param {number} options.column - First column (default 0)
+     * @param {number} options.row - First row (default 0)
+     * @param {number} options.columns - Number of columns (default: up to the right edge)
+     * @param {number} options.rows - Number of rows (default: up to the bottom edge)
+     */
+    fill(tile, { layer = 0, column = 0, row = 0, columns = this.#columns - column, rows = this.#rows - row } = {}) {
+        const found = this.layer(layer);
+        checkTile(tile, found.drawnTileset);
+        if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 1 || rows < 1)
+            throw new Error('TileMap.fill: columns and rows must be integers > 0');
+        this.#checkCell(column, row);
+        this.#checkCell(column + columns - 1, row + rows - 1);
+        const cells = found._cells;
+        for (let r = row; r < row + rows; r++)
+            cells.fill(tile, r * this.#columns + column, r * this.#columns + column + columns);
+    }
+    /**
+     * Change the size of the grid: the cells keep their place from the top left corner, the new cells are empty
+     * @param {number} columns
+     * @param {number} rows
+     */
+    resize(columns, rows) {
+        TileMap.#checkSize(columns, rows);
+        this.#layers.forEach((layer) => layer._resize(columns, rows));
+        this.#columns = columns;
+        this.#rows = rows;
+    }
+    /**
+     * Cell under a point of the world
+     * @returns {object|null} {column, row}, null outside the map
+     */
+    cellAt(x, y) {
+        const column = Math.floor((x - this.#position.x) / this.cellWidth);
+        const row = Math.floor((y - this.#position.y) / this.cellHeight);
+        if (column < 0 || row < 0 || column >= this.#columns || row >= this.#rows) return null;
+        return { column, row };
+    }
+    /**
+     * Rectangle of a cell in the world {x, y, width, height}
+     */
+    cellRect(column, row) {
+        this.#checkCell(column, row);
+        return { x: this.#position.x + column * this.cellWidth, y: this.#position.y + row * this.cellHeight, width: this.cellWidth, height: this.cellHeight };
+    }
+
+    // ---- Drawing (called by the camera)
+    _processDraw(cam) {
+        if (!(cam instanceof Camera)) throw new Error('Invalid camera object in ', cam);
+        const cellWidth = this.cellWidth, cellHeight = this.cellHeight;
+        if (!(cellWidth > 0) || !(cellHeight > 0)) return;
+        // Cells in view only
+        const { x: scrollX, y: scrollY } = cam.scroll, { width, height } = cam.dimensions;
+        const left = Math.max(0, Math.floor((scrollX - this.#position.x) / cellWidth));
+        const top = Math.max(0, Math.floor((scrollY - this.#position.y) / cellHeight));
+        const right = Math.min(this.#columns - 1, Math.floor((scrollX + width - this.#position.x) / cellWidth));
+        const bottom = Math.min(this.#rows - 1, Math.floor((scrollY + height - this.#position.y) / cellHeight));
+        if (left > right || top > bottom) return;
+        const ctx = cam.cameraCtx;
+        ctx.save();
+        ctx.imageSmoothingEnabled = cam.smoothing && this.#smoothing;
+        // Cell edges rounded to whole pixels: no gap between two tiles
+        const xs = [], ys = [];
+        for (let column = left; column <= right + 1; column++) xs.push(Math.round(this.#position.x + column * cellWidth));
+        for (let row = top; row <= bottom + 1; row++) ys.push(Math.round(this.#position.y + row * cellHeight));
+        this.#layers.forEach((layer) => {
+            if (!layer.visible || layer.opacity === 0) return;
+            const tileset = layer.drawnTileset;
+            if (!tileset.imageLoaded) return;
+            const { width: tileWidth, height: tileHeight, margin, spacing } = tileset.tiles;
+            const tileColumns = tileset.tileColumns, count = tileset.tileCount, image = tileset.image;
+            const cells = layer._cells;
+            const alpha = layer.opacity < 1;
+            if (alpha) { ctx.save(); ctx.globalAlpha *= layer.opacity; }
+            for (let row = top; row <= bottom; row++) {
+                const y = ys[row - top], h = ys[row - top + 1] - y;
+                for (let column = left; column <= right; column++) {
+                    const tile = cells[row * this.#columns + column];
+                    if (tile < 0 || tile >= count) continue;
+                    const x = xs[column - left];
+                    ctx.drawImage(image,
+                        margin + (tile % tileColumns) * (tileWidth + spacing), margin + Math.floor(tile / tileColumns) * (tileHeight + spacing), tileWidth, tileHeight,
+                        x, y, xs[column - left + 1] - x, h);
+                }
+            }
+            if (alpha) ctx.restore();
+        });
+        ctx.restore();
+    }
+
+    // Setters
+    /** Tileset of the map (its tile size is the size of a cell): the layers with their own tileset must keep the same tile size */
+    set tileset(tileset) {
+        checkTileset(tileset, 'tileset');
+        const { width, height } = tileset.tiles;
+        if (this.#layers.some((layer) => layer.tileset && (layer.tileset.tiles.width !== width || layer.tileset.tiles.height !== height)))
+            throw new Error('Invalid tileset, its tiles must have the size of the tiles of the layer tilesets');
+        this.#tileset = tileset;
+    }
+    set position(position) {
+        if (!(position instanceof Object) || typeof position.x !== 'number' || typeof position.y !== 'number')
+            throw new Error('Invalid position, must be {x, y}');
+        this.#position = position;
+    }
+    set scale(scale) {
+        if (typeof scale !== 'number' || !(scale > 0)) throw new Error('Invalid scale, must be a number > 0');
+        this.#scale = scale;
+    }
+    set name(name) {
+        this.#name = checkName(name);
+    }
+    /**
+     * Smooth the tiles drawn scaled (only when the camera smoothing is on too). Default false: a smoothed tile edge
+     * blends with the next tile of the tileset, leaving thin lines between the tiles of the map.
+     */
+    set smoothing(smoothing) {
+        if (typeof smoothing !== 'boolean') throw new Error('Invalid smoothing, must be a boolean');
+        this.#smoothing = smoothing;
+    }
+
+    // Getters
+    get tileset() { return this.#tileset; }
+    get position() { return this.#position; }
+    get scale() { return this.#scale; }
+    get name() { return this.#name; }
+    get smoothing() { return this.#smoothing; }
+    /** Number of columns of the grid (see resize()) */
+    get columns() { return this.#columns; }
+    /** Number of rows of the grid (see resize()) */
+    get rows() { return this.#rows; }
+    /** The layers, from the bottom one (a copy of the list: see addLayer / removeLayer / moveLayer) */
+    get layers() { return [...this.#layers]; }
+    /** Size of a cell in the world: the tile size of the tileset multiplied by the scale */
+    get cellWidth() { return this.#tileset.tiles.width * this.#scale; }
+    get cellHeight() { return this.#tileset.tiles.height * this.#scale; }
+    /** Size of the whole map in the world */
+    get width() { return this.#columns * this.cellWidth; }
+    get height() { return this.#rows * this.cellHeight; }
+}
+
+export { TileMap, TileLayer };

@@ -6,11 +6,12 @@ import { GameElement } from "./element.js";
 import { Button } from "./button.js";
 import { TextArea } from "./textArea.js";
 import { ParticleEmitter } from "./particleEmitter.js";
+import { TileMap } from "./tileMap.js";
 import { Gadget } from "./gadget.js";
 import { checkOptions, applyOptions } from "./options.js";
 
 // Classes that can be placed in an exported scene, by their jsonType
-const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter };
+const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap };
 
 // Callback options of each type: exported as handler names
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
@@ -22,6 +23,7 @@ const CALLBACKS = {
     GameElement: ['onCollision'],
     Entity: [],
     ParticleEmitter: [],
+    TileMap: [],
 };
 
 // Options holding an image path: relative to the JSON file
@@ -50,7 +52,8 @@ function removeDefaults(json, defaults, keep = []) {
 
 /**
  * Remove the default values of an exported sprite (see Sprite.load: animate is implied by animations,
- * column / row / frameRate default 1, the frameRate of an animation defaults to the sheet frameRate)
+ * column / row / frameRate default 1, the frameRate of an animation defaults to the sheet frameRate,
+ * tiles margin / spacing default 0)
  */
 function removeSpriteDefaults(json) {
     if (json.name === null) delete json.name;
@@ -65,6 +68,22 @@ function removeSpriteDefaults(json) {
     } else if (json.animate === false) {
         delete json.animate;
     }
+    if (json.tiles) {
+        ['margin', 'spacing'].forEach((key) => { if (json.tiles[key] === 0) delete json.tiles[key]; });
+    }
+    return json;
+}
+
+/**
+ * Remove the default values of the layers of an exported tile map (name / tileset null, visible true, opacity 1)
+ */
+function removeLayerDefaults(json) {
+    (json.layers ?? []).forEach((layer) => {
+        if (layer.name === null) delete layer.name;
+        if (layer.tileset === null) delete layer.tileset;
+        if (layer.visible === true) delete layer.visible;
+        if (layer.opacity === 1) delete layer.opacity;
+    });
     return json;
 }
 
@@ -127,9 +146,10 @@ class Blanks {
     #json = new Map();
     #objects = [];
 
-    // Export of a blank object of this type (Entity / GameElement need a sprite: the one of the exported object)
+    // Export of a blank object of this type (Entity / GameElement need a sprite, TileMap a tileset: the one of the
+    // exported object)
     get(type, sprite) {
-        const key = (type === 'Entity' || type === 'GameElement') ? sprite : type;
+        const key = (type === 'Entity' || type === 'GameElement' || type === 'TileMap') ? sprite : type;
         if (!this.#json.has(type)) this.#json.set(type, new Map());
         const cache = this.#json.get(type);
         if (!cache.has(key)) {
@@ -149,6 +169,7 @@ class Blanks {
     #create(type, sprite) {
         if (type === 'Camera') return Camera.create({ canvas: document.createElement('canvas') });
         if (type === 'Entity' || type === 'GameElement') return SCENE_TYPES[type].create({ sprite });
+        if (type === 'TileMap') return TileMap.create({ tileset: sprite, columns: 1, rows: 1 });
         return SCENE_TYPES[type].create({});
     }
 }
@@ -263,8 +284,12 @@ class Project {
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
                 json.objects = json.objects.map((obj, i) => {
-                    // The sprite is a required option: always written
-                    if (blanks) removeDefaults(obj, blanks.get(obj.type, items[i].el.sprite), ['sprite']);
+                    // The sprite / tileset and the size of a tile map are required options: always written
+                    const el = items[i].el;
+                    if (blanks) {
+                        removeDefaults(obj, blanks.get(obj.type, el instanceof TileMap ? el.tileset : el.sprite), ['sprite', 'tileset', 'columns', 'rows', 'layers']);
+                        if (el instanceof TileMap) removeLayerDefaults(obj);
+                    }
                     return this.#exportObject(obj.type, items[i].el, obj);
                 });
                 return json;
@@ -332,6 +357,11 @@ class Project {
             scene._items.forEach(({ el }) => {
                 if ((el instanceof Entity || el instanceof GameElement) && el.sprite && !sprites.includes(el.sprite))
                     sprites.push(el.sprite);
+                if (el instanceof TileMap) {
+                    [el.tileset, ...el.layers.map((layer) => layer.tileset)].forEach((tileset) => {
+                        if (tileset && !sprites.includes(tileset)) sprites.push(tileset);
+                    });
+                }
             });
         });
         return sprites;
@@ -471,6 +501,7 @@ class Project {
                     if (!sprite) throw new Error(`sprite "${options.sprite}" not found`);
                     options.sprite = sprite;
                 }
+                if (type === 'TileMap') this.#importTileMap(options);
                 if (type === 'Button' && options.backgroundImage !== undefined)
                     options.backgroundImage = resolvePath(options.backgroundImage, this.#baseUrl);
                 if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
@@ -500,6 +531,21 @@ class Project {
         return fresh;
     }
     // Copy of the options with the callbacks names replaced by the handlers
+    // Tilesets of a tile map read in a JSON file: sprite names -> sprites
+    #importTileMap(options) {
+        const tileset = (name, what) => {
+            const sprite = typeof name === 'string' ? this.sprite(name) : null;
+            if (!sprite) throw new Error(`${what} "${name}" not found`);
+            return sprite;
+        };
+        options.tileset = tileset(options.tileset, 'tileset');
+        if (Array.isArray(options.layers)) {
+            options.layers = options.layers.map((layer, i) => {
+                if (layer === null || typeof layer !== 'object' || layer.tileset === undefined || layer.tileset === null) return layer;
+                return { ...layer, tileset: tileset(layer.tileset, `layers[${i}].tileset`) };
+            });
+        }
+    }
     #importObject(type, json, where) {
         if (json === null || typeof json !== 'object' || Array.isArray(json))
             throw new Error('must be an object');

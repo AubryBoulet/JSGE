@@ -25,10 +25,11 @@ function checkOrigin(origin) {
     throw new Error('Invalid origin, must be {x, y} (frame pixels) or null for the center');
 }
 
-// Size of the displayed frame (before scaling): the current animation frame, or the whole sprite
+// Size of the displayed frame (before scaling): the current animation frame, the tile of an element, or the whole sprite
 function frameSize(obj) {
     const anim = obj.currentAnimation;
     if (anim) return { width: anim.frameWidth, height: anim.frameHeight };
+    if (obj._frame) return { width: obj._frame.width, height: obj._frame.height };
     return { width: obj.sprite.width, height: obj.sprite.height };
 }
 

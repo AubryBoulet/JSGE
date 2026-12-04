@@ -22,6 +22,7 @@ class Camera {
     #cacheCanvas;
     #targetFPS;
     #frameDuration; // Duration of a frame in ms (1000 / targetFPS)
+    #smoothing = true; // Smooth the images drawn scaled or rotated (false: sharp pixels, for pixel art)
     #name = null;
     #updateTime=undefined;
     #newFrame= true;
@@ -83,6 +84,8 @@ class Camera {
      * @param {boolean} options.backgroundImageLoop - Tile the background image over the camera (default false)
      * @param {object} options.backgroundImageVelocity - Scrolling of the background image in pixels per frame {x,y} (default none)
      * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
+     * @param {boolean} options.smoothing - Smooth the images drawn scaled or rotated, false to keep sharp pixels (pixel art)
+     *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
      * @param {Function} options.onUpdate - Called on every new frame, before drawing
      * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
      * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition)
@@ -107,9 +110,10 @@ class Camera {
             camera.#childCamera = true;
             camera.#parentCamera = parent;
             parent.#childCameras.push(camera);
+            camera.smoothing = parent.smoothing;
         }
         return applyOptions(camera, options,
-            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
             ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
     }
     /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
@@ -135,6 +139,7 @@ class Camera {
             backgroundImageLoop: this.#backgroundImageLoop,
             backgroundImageVelocity: velocity ? {x: velocity.x, y: velocity.y} : undefined,
             targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
+            smoothing: this.#smoothing,
         });
     }
     deleteCamera(camera){
@@ -210,6 +215,7 @@ class Camera {
         const newFrame = this.#newFrame;
         const drawAfterLight = [];
         if(this.#newFrame || this.#childCamera){
+            this.cameraCtx.imageSmoothingEnabled = this.#smoothing; // Reset when the canvas is resized
             // Build the visible elements lists (this camera + child cameras) before any update / drawing
             if(!this.#childCamera)
                 this.#updateVisibleElements();
@@ -345,7 +351,8 @@ class Camera {
     }
     // The drawn sprite (rotation included) or its hitbox (moved by the rotation) is in view
     #isElementInView(el){
-        const width = el.sprite.width*el.scale, height = el.sprite.height*el.scale;
+        const frame = el._frame;
+        const width = frame.width*el.scale, height = frame.height*el.scale;
         const drawn = drawBounds(el, el.position.x, el.position.y, width, height);
         const box = moveBox(el, {left: el.position.x, right: el.position.x + width, top: el.position.y, bottom: el.position.y + height});
         return this._isInView(drawn.x, drawn.y, drawn.width, drawn.height) ||
@@ -438,6 +445,7 @@ class Camera {
                         this.backgroundImageDimension = {width: this.backgroundImage.width, height: this.backgroundImage.height};
                         if(!this.#backgroundImagePosition) this.backgroundImagePosition = {x:0,y:0};
                     }
+                    cacheCtx.imageSmoothingEnabled = this.#smoothing; // Background image stretched to the camera size
                     cacheCtx.drawImage(this.backgroundImage, 0, 0, this.#backgroundImageDimension.width, this.#backgroundImageDimension.height);
                 }
             }
@@ -634,6 +642,18 @@ class Camera {
     }
     get targetFPS() {
         return this.#targetFPS;
+    }
+    /**
+     * Smooth the images drawn scaled or rotated (true), or keep sharp pixels (false, for pixel art).
+     * A TileMap is only smoothed when its own smoothing option is true too.
+     */
+    get smoothing() {
+        return this.#smoothing;
+    }
+    set smoothing(smoothing) {
+        if(typeof smoothing !== 'boolean') throw new Error('Invalid smoothing, must be a boolean');
+        this.#smoothing = smoothing;
+        this.#updateCacheCanvas();
     }
     /** Duration of a frame in ms (internal use) */
     get _frameDuration() {
