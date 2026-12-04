@@ -1,9 +1,6 @@
 import {Gadget} from './gadget.js'
 import { applyOptions, checkOptions, deprecate } from "./options.js";
 class Button extends Gadget {
-    #backgroundType = 'color';
-    #backgroundInfos;
-    #backgroundImageSrc; // Path given to backgroundImage (exported by toJSON)
     static jsonType = 'Button'; // Type written in the exported scenes
     // Default style of a button, the options given to Button.create() override it
     static #defaultStyle = {
@@ -17,7 +14,7 @@ class Button extends Gadget {
     static #optionKeys = [
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
-        'backgroundImage', 'hoverStyle', 'activeStyle',
+        'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
         'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'name',
     ];
 
@@ -41,9 +38,11 @@ class Button extends Gadget {
      * @param {string} options.textAlign - 'start','end','left','right' or 'center'
      * @param {string} options.textBaseline - 'top','hanging','middle','alphabetic','ideographic' or 'bottom'
      * @param {string} options.textDirection - 'ltr','rtl' or 'inherit'
-     * @param {string} options.backgroundImage - Background image path (not rendered yet, see the backgroundImage setter)
-     * @param {object} options.hoverStyle - Style override while hovered (default {backgroundColor:"darkGrey"})
-     * @param {object} options.activeStyle - Style override while pressed (default {backgroundColor:"grey"})
+     * @param {string} options.backgroundImage - Background image path, drawn over the background color, stretched to the size of the button (default none)
+     * @param {number|Array|object} options.backgroundSlice - 9-slice of the background image, in pixels of the image: a number, [vertical, horizontal],
+     *   [top, right, bottom, left] or {top, right, bottom, left}; the corners keep their size (default none: the whole image is stretched)
+     * @param {object} options.hoverStyle - Style override while hovered, backgroundImage / backgroundSlice included (default {backgroundColor:"darkGrey"})
+     * @param {object} options.activeStyle - Style override while pressed, backgroundImage / backgroundSlice included (default {backgroundColor:"grey"})
      * @param {Function} options.onClick - Called on click
      * @param {Function} options.onPress - Called when the mouse button is pressed over the button
      * @param {Function} options.onMouseEnter - Called when the mouse enters the button: onMouseEnter(camera)
@@ -68,50 +67,14 @@ class Button extends Gadget {
             ['value', 'position', 'dimensions']);
     }
 
-    /**
-     * Export the button: the options of Button.create()
-     * @returns {object}
-     */
-    toJSON() {
-        const json = super.toJSON();
-        if (this.#backgroundImageSrc !== undefined) json.backgroundImage = this.#backgroundImageSrc;
-        return json;
-    }
-
-    // Setters
-    /**
-     * Load an image to use as background.
-     * TODO: the image is loaded and stored (backgroundType 'image', backgroundInfo) but Gadget does not render it yet.
-     */
-    set backgroundImage(backgroundImage){
-        if (typeof backgroundImage !== 'string')
-            throw new Error('Invalid backgroundImage, must be an image path');
-        console.warn('[JSGE] Button.backgroundImage: background images are not rendered yet, the background color is used.');
-        this.#backgroundImageSrc = backgroundImage;
-        const img = new Image();
-        img.onload = () => {
-            this.#backgroundType = 'image';
-            this.#backgroundInfos = {
-                image: img,
-                width: img.width,
-                height: img.height,
-            };
-        }
-        img.onerror = () => {
-            console.error(`[JSGE] Button.backgroundImage: failed to load image ${backgroundImage}`);
-        }
-        img.src = backgroundImage;
-    }
-    set backgroundInfos(backgroundInfos){
-        this.#backgroundInfos = backgroundInfos
-    }
-
     // Getters
+    /** 'image' once the background image is loaded, 'color' otherwise */
     get backgroundType(){
-        return this.#backgroundType;
+        return this._backgroundImageInfo ? 'image' : 'color';
     }
+    /** Loaded background image: {image, width, height} (undefined while it loads or without image) */
     get backgroundInfo(){
-        return this.#backgroundInfos;
+        return this._backgroundImageInfo;
     }
 }
 

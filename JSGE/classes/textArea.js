@@ -11,7 +11,7 @@ class TextArea extends Gadget {
     static #optionKeys = [
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
-        'framesPerLetter', 'letterByLetter', 'hoverStyle', 'activeStyle',
+        'framesPerLetter', 'letterByLetter', 'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
         'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'name',
     ];
 
@@ -29,6 +29,9 @@ class TextArea extends Gadget {
      * @param {number} options.framesPerLetter - Letter by letter: number of frames between two letters (default 1)
      * @param {string} options.backgroundColor - Background color (default "transparent")
      * @param {string} options.color - Text color (default "#000")
+     * @param {string} options.backgroundImage - Background image path, drawn over the background color, stretched to the size of the text area (default none)
+     * @param {number|Array|object} options.backgroundSlice - 9-slice of the background image, in pixels of the image: a number, [vertical, horizontal],
+     *   [top, right, bottom, left] or {top, right, bottom, left}; the corners keep their size (default none: the whole image is stretched)
      * @param {object} options.border - Border {color, lineWidth, style} (default none)
      * @param {Array} options.borderRadius - Border radius [tl, tr, bl, br]
      * @param {object|Array} options.boxShadow - Box shadow(s)

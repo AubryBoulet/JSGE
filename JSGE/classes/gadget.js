@@ -71,6 +71,28 @@ function normalizePadding(value) {
     return { top, right, bottom, left };
 }
 
+// Background image: a path, or null for no image
+function normalizeBackgroundImage(value) {
+    if (value !== null && (typeof value !== 'string' || value === ''))
+        throw new Error('Invalid backgroundImage, must be an image path or null');
+    return value;
+}
+
+// 9-slice of the background image, in pixels of the image: a number, [vertical, horizontal],
+// [top, right, bottom, left] or {top, right, bottom, left}; null stretches the whole image
+function normalizeBackgroundSlice(value) {
+    if (value === null) return null;
+    if (typeof value === 'object' && !Array.isArray(value)) {
+        const { top = 0, right = 0, bottom = 0, left = 0 } = value;
+        value = [top, right, bottom, left];
+    }
+    try {
+        return normalizePadding(value);
+    } catch {
+        throw new Error('Invalid backgroundSlice, must be a number >= 0, [vertical, horizontal], [top, right, bottom, left], {top, right, bottom, left} or null');
+    }
+}
+
 /* ------------------------------------------------------------------
    Export: normalized values back to the formats accepted by the setters
 ------------------------------------------------------------------ */
@@ -91,6 +113,8 @@ function styleToJSON(style) {
     if ('border' in style) out.border = style.border ? { ...style.border } : null;
     if ('borderRadius' in style) out.borderRadius = borderRadiusToJSON(style.borderRadius);
     if ('boxShadow' in style) out.boxShadow = style.boxShadow.map((shadow) => ({ ...shadow }));
+    if ('backgroundImage' in style) out.backgroundImage = style.backgroundImage;
+    if ('backgroundSlice' in style) out.backgroundSlice = style.backgroundSlice ? paddingToJSON(style.backgroundSlice) : null;
     return out;
 }
 
@@ -108,6 +132,7 @@ class Gadget {
     static shadowCanvas = document.createElement('canvas');
     static shadowCtx = this.shadowCanvas.getContext('2d');
     static gadgets = [];
+    static #images = new Map();         // Background images by path, shared by all the gadgets
     _cachCanvas;
     #shadowOffset = { x: 0, y: 0 };     // left/top margin taken by the shadows in the cache
     #dirty = false;                     // the cache must be redrawn (only once per frame)
@@ -136,7 +161,7 @@ class Gadget {
             this.#textValue = this.#createText(value);
         }
         this._cachCanvas = document.createElement('canvas');
-        this.#drawInfos = { border: null, boxShadow: null, backgroundColor: "#fff", color: "#000", font: null, borderRadius: null };
+        this.#drawInfos = { border: null, boxShadow: null, backgroundColor: "#fff", color: "#000", font: null, borderRadius: null, backgroundImage: null, backgroundSlice: null };
         this.#renderStyle = this.#drawInfos;
         Gadget.gadgets.push(this);
         this.#updateCachCanvas();
@@ -183,6 +208,8 @@ class Gadget {
             borderRadius: infos.borderRadius ? borderRadiusToJSON(infos.borderRadius) : undefined,
             boxShadow: infos.boxShadow ? infos.boxShadow.map((shadow) => ({ ...shadow })) : undefined,
             padding: paddingToJSON(this.#padding),
+            backgroundImage: infos.backgroundImage ?? undefined,
+            backgroundSlice: infos.backgroundSlice ? paddingToJSON(infos.backgroundSlice) : undefined,
         };
         if (this.#textValue) {
             json.font = this.#textValue.font;
@@ -327,6 +354,11 @@ class Gadget {
             out.border = normalizeBorder(style.border, style.backgroundColor ?? this.#drawInfos.backgroundColor);
         if ('borderRadius' in style) out.borderRadius = normalizeBorderRadius(style.borderRadius);
         if ('boxShadow' in style) out.boxShadow = normalizeBoxShadow(style.boxShadow);
+        if ('backgroundImage' in style) {
+            out.backgroundImage = normalizeBackgroundImage(style.backgroundImage);
+            this.#loadImage(out.backgroundImage);
+        }
+        if ('backgroundSlice' in style) out.backgroundSlice = normalizeBackgroundSlice(style.backgroundSlice);
         return out;
     }
 
@@ -374,7 +406,10 @@ class Gadget {
         for (let i = shadows.length - 1; i >= 0; i--) {
             if (!shadows[i].inset) this.#drawBoxShadow(ctx, shadows[i], { x: startX, y: startY });
         }
-        this.#drawCustomRec(ctx, startX, startY, this.#renderStyle.backgroundColor, this.#renderStyle.border ? true : false);
+        // Pixel art: the background image follows the smoothing of the camera
+        ctx.imageSmoothingEnabled = this.#lastCam ? this.#lastCam.smoothing : true;
+        this.#drawCustomRec(ctx, startX, startY, this.#renderStyle.backgroundColor, this.#renderStyle.border ? true : false,
+            undefined, undefined, false, true);
         shadows.forEach((shadow) => {
             if (shadow.inset) this.#drawInsetBoxShadow(ctx, shadow, { x: startX, y: startY });
         });
@@ -409,7 +444,7 @@ class Gadget {
         ctx.fillRect(wx, offset.y, boxShadow.offsetX, this.#dimensions.height);
         ctx.fillRect(hx, hy, this.#dimensions.width - offset.x, boxShadow.offsetY);
     }
-    #drawCustomRec(ctx, x, y, color, border = false, width = this.#dimensions.width, height = this.#dimensions.height, blur = false) {
+    #drawCustomRec(ctx, x, y, color, border = false, width = this.#dimensions.width, height = this.#dimensions.height, blur = false, image = false) {
         const lineWidth = border ? this.#renderStyle.border.lineWidth : 0;
         const arc = this.#renderStyle.borderRadius ? this.#renderStyle.borderRadius : { tl: 0, tr: 0, bl: 0, br: 0 };
         width += (x - lineWidth); height += (y - lineWidth);
@@ -428,11 +463,69 @@ class Gadget {
         ctx.arcTo(x, height, x, height - arc.bl, arc.bl);
         ctx.lineTo(x, y + arc.tl);
         ctx.fill();
+        if (image) {
+            // The image is cut by the rounded corners and drawn under the border
+            ctx.save();
+            ctx.clip();
+            this.#drawBackgroundImage(ctx, x, y, width - x, height - y);
+            ctx.restore();
+        }
         if (lineWidth) {                    
             ctx.lineWidth = lineWidth;
             ctx.strokeStyle = this.#renderStyle.border.color;
             ctx.stroke();
         }
+    }
+
+    // Background image
+    // Load an image once for all the gadgets; the gadgets using it are redrawn when it is loaded
+    #loadImage(src) {
+        if (src === null) return;
+        let image = Gadget.#images.get(src);
+        if (!image) {
+            image = new Image();
+            image.onerror = () => console.error(`[JSGE] Gadget.backgroundImage: failed to load image ${src}`);
+            image.src = src;
+            Gadget.#images.set(src, image);
+        }
+        if (!image.complete) image.addEventListener('load', () => { this.#dirty = true; }, { once: true });
+    }
+    // Loaded image of a path (undefined while it loads or when it failed)
+    static #loadedImage(src) {
+        const image = src ? Gadget.#images.get(src) : undefined;
+        return image && image.complete && image.naturalWidth ? image : undefined;
+    }
+    #drawBackgroundImage(ctx, x, y, width, height) {
+        const image = Gadget.#loadedImage(this.#renderStyle.backgroundImage);
+        if (!image || width <= 0 || height <= 0) return;
+        const slice = this.#renderStyle.backgroundSlice;
+        if (!slice) {
+            ctx.drawImage(image, x, y, width, height);
+            return;
+        }
+        // 9-slice: the corners keep their size, the edges and the center are stretched
+        const iw = image.naturalWidth, ih = image.naturalHeight;
+        const left = Math.min(slice.left, iw), right = Math.min(slice.right, iw - left);
+        const top = Math.min(slice.top, ih), bottom = Math.min(slice.bottom, ih - top);
+        // Gadget smaller than the corners: the corners are reduced
+        const kx = left + right > width ? width / (left + right) : 1;
+        const ky = top + bottom > height ? height / (top + bottom) : 1;
+        const sx = [0, left, iw - right, iw], sy = [0, top, ih - bottom, ih];
+        const dx = [x, x + left * kx, x + width - right * kx, x + width];
+        const dy = [y, y + top * ky, y + height - bottom * ky, y + height];
+        for (let row = 0; row < 3; row++) {
+            for (let col = 0; col < 3; col++) {
+                const sw = sx[col + 1] - sx[col], sh = sy[row + 1] - sy[row];
+                const dw = dx[col + 1] - dx[col], dh = dy[row + 1] - dy[row];
+                if (sw > 0 && sh > 0 && dw > 0 && dh > 0)
+                    ctx.drawImage(image, sx[col], sy[row], sw, sh, dx[col], dy[row], dw, dh);
+            }
+        }
+    }
+    // Background image of the gadget once loaded: {image, width, height} (internal use, see Button.backgroundInfo)
+    get _backgroundImageInfo() {
+        const image = Gadget.#loadedImage(this.#drawInfos.backgroundImage);
+        return image ? { image, width: image.naturalWidth, height: image.naturalHeight } : undefined;
     }
 
     // Setters
@@ -480,6 +573,26 @@ class Gadget {
     set color(color) {
         if (color === this.#drawInfos.color) return;
         this.#drawInfos.color = color;
+        this.#dirty = true;
+    }
+    /**
+     * Background image path (null: none). Drawn over the background color, stretched to the size of the gadget
+     * (see backgroundSlice), cut by the rounded corners and under the border. Also accepted in hoverStyle / activeStyle.
+     */
+    set backgroundImage(src) {
+        src = normalizeBackgroundImage(src);
+        if (src === this.#drawInfos.backgroundImage) return;
+        this.#drawInfos.backgroundImage = src;
+        this.#loadImage(src);
+        this.#dirty = true;
+    }
+    /**
+     * 9-slice of the background image, in pixels of the image: a number, [vertical, horizontal],
+     * [top, right, bottom, left] or {top, right, bottom, left}. The corners keep their size, the edges and the center
+     * are stretched. null (default): the whole image is stretched.
+     */
+    set backgroundSlice(value) {
+        this.#drawInfos.backgroundSlice = normalizeBackgroundSlice(value);
         this.#dirty = true;
     }
     set hoverStyle(style) {
@@ -570,6 +683,8 @@ class Gadget {
     get backgroundColor() { return this.#drawInfos.backgroundColor; }
     get color() { return this.#drawInfos.color; }
     get boxShadow() { return this.#drawInfos.boxShadow; }
+    get backgroundImage() { return this.#drawInfos.backgroundImage; }
+    get backgroundSlice() { return this.#drawInfos.backgroundSlice ? { ...this.#drawInfos.backgroundSlice } : null; }
     get hoverStyle() { return this.#hoverStyle; }
     get activeStyle() { return this.#activeStyle; }
     get value() { return this.#textValue?.value; }

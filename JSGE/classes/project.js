@@ -27,7 +27,22 @@ const CALLBACKS = {
 };
 
 // Options holding an image path: relative to the JSON file
-const PATH_KEYS = { Sprite: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'] };
+const PATH_KEYS = { Sprite: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
+// Styles of the gadgets that can hold an image path too
+const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle'], TextArea: ['hoverStyle', 'activeStyle'] };
+
+// Apply convert to the image paths of the options of an object (its styles included)
+function convertPaths(type, json, convert) {
+    (PATH_KEYS[type] || []).forEach((key) => {
+        if (typeof json[key] === 'string') json[key] = convert(json[key]);
+    });
+    (STYLE_KEYS[type] || []).forEach((key) => {
+        const style = json[key];
+        if (style && typeof style === 'object' && typeof style.backgroundImage === 'string')
+            json[key] = { ...style, backgroundImage: convert(style.backgroundImage) };
+    });
+    return json;
+}
 
 const hasProtocol = (path) => /^[a-z][a-z0-9+.-]*:/i.test(path);
 
@@ -393,10 +408,7 @@ class Project {
         return cameras;
     }
     #exportPaths(type, json) {
-        (PATH_KEYS[type] || []).forEach((key) => {
-            if (typeof json[key] === 'string') json[key] = relativePath(json[key], this.#baseUrl);
-        });
-        return json;
+        return convertPaths(type, json, (path) => relativePath(path, this.#baseUrl));
     }
     // Add the callbacks (as handler names) and make the image paths relative
     #exportObject(type, obj, json) {
@@ -534,8 +546,7 @@ class Project {
                     options.sprite = sprite;
                 }
                 if (type === 'TileMap') this.#importTileMap(options);
-                if (type === 'Button' && options.backgroundImage !== undefined)
-                    options.backgroundImage = resolvePath(options.backgroundImage, this.#baseUrl);
+                convertPaths(type, options, (path) => resolvePath(path, this.#baseUrl));
                 if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
                     throw new Error('assigns must be an object');
                 const obj = assigns ? cls.create(options, [assigns]) : cls.create(options);

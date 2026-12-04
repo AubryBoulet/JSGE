@@ -2061,5 +2061,76 @@ await test('gadget default size', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Gadgets: background image
+await test('gadget background image', async () => {
+    // 30x30 image: a red frame of 10 pixels around a blue center
+    const image = (frameColor, center) => {
+        const t = document.createElement('canvas');
+        t.width = 30; t.height = 30;
+        const g = t.getContext('2d');
+        g.fillStyle = frameColor; g.fillRect(0, 0, 30, 30);
+        g.fillStyle = center; g.fillRect(10, 10, 10, 10);
+        return t.toDataURL();
+    };
+    const FRAME = image('#f00', '#00f'), GREEN = image('#0f0', '#0f0');
+    const c = makeCanvas(300, 160, 'image de fond : étirée, 9-slice, survol, TextArea');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 300, height: 160 }, backgroundColor: '#fff' });
+    const style = { border: null, borderRadius: [0], hoverStyle: null, activeStyle: null, backgroundImage: FRAME };
+    const stretched = Button.create({ ...style, position: { x: 10, y: 10 }, dimensions: { width: 120, height: 60 } });
+    const sliced = Button.create({ ...style, position: { x: 150, y: 10 }, dimensions: { width: 120, height: 60 }, backgroundSlice: 10,
+        hoverStyle: { backgroundImage: GREEN } });
+    const area = TextArea.create({ value: 'Hi', position: { x: 10, y: 90 }, dimensions: { width: 60, height: 60 }, backgroundImage: FRAME,
+        backgroundSlice: { top: 10, right: 10, bottom: 10, left: 10 } });
+    for (let i = 0; i < 100 && stretched.backgroundType !== 'image'; i++) await sleep(20);
+    check('Button.backgroundType / backgroundInfo', stretched.backgroundType === 'image' && stretched.backgroundInfo.width === 30);
+    const r = c.getBoundingClientRect();
+    const move = (x, y) => document.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y }));
+    move(295, 155);
+    const draw = () => { stretched.draw(cam); sliced.draw(cam); area.draw(cam); };
+    await frame(cam, draw);
+    // Stretched x4 / x2: the frame is 40 pixels wide, 20 pixels high
+    check('étirée : cadre agrandi', eq(px(c, 10 + 30, 10 + 30), RED) && eq(px(c, 10 + 60, 10 + 30), BLUE) && eq(px(c, 10 + 60, 10 + 15), RED),
+        JSON.stringify([px(c, 40, 40), px(c, 70, 40), px(c, 70, 25)]));
+    // 9-slice: the frame keeps its 10 pixels
+    check('9-slice : coins et bords gardent leur taille', eq(px(c, 150 + 5, 10 + 30), RED) && eq(px(c, 150 + 30, 10 + 30), BLUE) &&
+        eq(px(c, 150 + 60, 10 + 15), BLUE) && eq(px(c, 150 + 115, 10 + 55), RED), JSON.stringify([px(c, 155, 40), px(c, 180, 40), px(c, 210, 25)]));
+    check('TextArea : image de fond 9-slice', eq(px(c, 10 + 5, 90 + 30), RED) && eq(px(c, 10 + 45, 90 + 45), BLUE) && eq(px(c, 10 + 45, 90 + 55), RED),
+        JSON.stringify([px(c, 15, 120), px(c, 55, 135), px(c, 55, 145)]));
+    move(210, 40);
+    for (let i = 0; i < 10 && !eq(px(c, 210, 40), [0, 255, 0, 255]); i++) await frame(cam, draw);
+    check('hoverStyle.backgroundImage', eq(px(c, 210, 40), [0, 255, 0, 255]), px(c, 210, 40).join());
+    move(295, 155);
+    await frame(cam, draw);
+    check('fin du survol : image de base', eq(px(c, 210, 40), BLUE));
+    sliced.backgroundImage = null;
+    await frame(cam, draw);
+    check('backgroundImage = null : couleur de fond', eq(px(c, 210, 40), [211, 211, 211, 255]), px(c, 210, 40).join());
+
+    // Export / import
+    const json = JSON.parse(JSON.stringify(area.toJSON()));
+    check('TextArea.toJSON : backgroundImage / backgroundSlice', json.backgroundImage === FRAME && json.backgroundSlice === 10, JSON.stringify(json.backgroundSlice));
+    const back = TextArea.create(json);
+    check('TextArea.create(toJSON) : relu', back.backgroundImage === FRAME && back.backgroundSlice.left === 10);
+    const btn = Button.create({ backgroundImage: 'fixtures/project/assets/red.png', backgroundSlice: [1, 2, 3, 4],
+        hoverStyle: { backgroundImage: 'fixtures/project/assets/red.png', backgroundSlice: null } });
+    const btnJSON = btn.toJSON();
+    check('Button.toJSON : slice et styles', JSON.stringify(btnJSON.backgroundSlice) === '[1,2,3,4]' &&
+        btnJSON.hoverStyle.backgroundImage === 'fixtures/project/assets/red.png' && btnJSON.hoverStyle.backgroundSlice === null, JSON.stringify(btnJSON.hoverStyle));
+    const scene = Scene.create({ name: 'bg' });
+    scene.add(btn);
+    const pjson = JSON.parse(JSON.stringify(Project.create({ scenes: [scene], baseUrl: 'fixtures/project/level.json' })));
+    const exported = pjson.scenes[0].objects[0];
+    check('Project.toJSON : chemins relatifs (styles compris)', exported.backgroundImage === 'assets/red.png' && exported.hoverStyle.backgroundImage === 'assets/red.png',
+        JSON.stringify(exported));
+    const loaded = (await Project.load(pjson, { baseUrl: 'fixtures/project/level.json' })).scene('bg')._items[0].el;
+    check('Project.load : chemins résolus (styles compris)', loaded.backgroundImage.endsWith('/tests/fixtures/project/assets/red.png') &&
+        loaded.hoverStyle.backgroundImage.endsWith('/tests/fixtures/project/assets/red.png'), loaded.backgroundImage);
+    let error = '';
+    try { Button.create({ backgroundSlice: -1 }); } catch (e) { error = e.message; }
+    check('backgroundSlice invalide refusé', error.includes('Invalid backgroundSlice'), error);
+    [stretched, sliced, area, back, btn, loaded].forEach((g) => g.destroy());
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;
