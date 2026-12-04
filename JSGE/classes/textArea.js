@@ -24,7 +24,7 @@ class TextArea extends Gadget {
      * @param {object} options
      * @param {string} options.value - The text, text effects allowed (default "")
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
-     * @param {object} options.dimensions - Dimensions {width,height} (default {width:0,height:0})
+     * @param {object} options.dimensions - Dimensions {width,height} (default {width:200,height:60})
      * @param {boolean} options.letterByLetter - Display the text letter by letter instead of all at once (default false)
      * @param {number} options.framesPerLetter - Letter by letter: number of frames between two letters (default 1)
      * @param {string} options.backgroundColor - Background color (default "transparent")
@@ -49,7 +49,7 @@ class TextArea extends Gadget {
      */
     static create(options) {
         options = checkOptions(options, 'TextArea');
-        const { value = "", position = { x: 0, y: 0 }, dimensions = { width: 0, height: 0 } } = options;
+        const { value = "", position = { x: 0, y: 0 }, dimensions = { width: 200, height: 60 } } = options;
         if (typeof value !== 'string')
             throw new Error('TextArea.create: value must be a string');
         const textArea = new TextArea({ position: { x: position.x, y: position.y }, dimensions, value });

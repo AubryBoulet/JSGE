@@ -30,7 +30,7 @@ class Button extends Gadget {
      * @param {object} options
      * @param {string} options.value - Text of the button, text effects allowed (default "")
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
-     * @param {object} options.dimensions - Dimensions {width,height} (default {width:0,height:0})
+     * @param {object} options.dimensions - Dimensions {width,height} (default {width:120,height:40})
      * @param {string} options.backgroundColor - Background color (default "lightGrey")
      * @param {string} options.color - Text color
      * @param {object} options.border - Border {color, lineWidth, style} (default {color:"black"})
@@ -62,7 +62,7 @@ class Button extends Gadget {
             if (backgroundType === 'image' && src !== undefined) options.backgroundImage = src;
         }
         options = checkOptions(options, 'Button');
-        const { value = "", position = { x: 0, y: 0 }, dimensions = { width: 0, height: 0 } } = options;
+        const { value = "", position = { x: 0, y: 0 }, dimensions = { width: 120, height: 40 } } = options;
         const button = new Button({ position: { x: position.x, y: position.y }, dimensions, value });
         return applyOptions(button, { ...Button.#defaultStyle, ...options }, Button.#optionKeys, 'Button',
             ['value', 'position', 'dimensions']);

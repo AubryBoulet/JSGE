@@ -277,6 +277,8 @@ class Gadget {
             this.#dirty = false;
             this.#updateCachCanvas();
         }
+        // A gadget of size 0 (and without border nor shadow) has nothing to draw: drawImage refuses an empty canvas
+        if (!this._cachCanvas.width || !this._cachCanvas.height) return;
         cam.cameraCtx.drawImage(
             this._cachCanvas,
             this.position.x - this.#shadowOffset.x,

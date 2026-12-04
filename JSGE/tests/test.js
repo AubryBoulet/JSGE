@@ -2039,5 +2039,27 @@ await test('entity display', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Gadgets: default size
+await test('gadget default size', async () => {
+    const c = makeCanvas(300, 120, 'gadget default size');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 300, height: 120 }, backgroundColor: '#fff' });
+    const button = Button.create({ value: 'Go', position: { x: 10, y: 10 } });
+    const area = TextArea.create({ value: 'Text', position: { x: 10, y: 60 } });
+    check('Button.create : taille par défaut 120x40', button.dimensions.width === 120 && button.dimensions.height === 40, JSON.stringify(button.dimensions));
+    check('TextArea.create : taille par défaut 200x60', area.dimensions.width === 200 && area.dimensions.height === 60, JSON.stringify(area.dimensions));
+    // A gadget of size 0 without border is not drawn, without error
+    const empty = Button.create({ dimensions: { width: 0, height: 0 }, border: null, hoverStyle: null, activeStyle: null });
+    let error = null;
+    try {
+        await frame(cam, () => { button.draw(cam); area.draw(cam); empty.draw(cam); });
+    } catch (e) { error = e; }
+    check('gadget de taille 0 : pas d’erreur au dessin', !error, String(error));
+    check('Button par défaut dessiné', !eq(px(c, 60, 30), WHITE), px(c, 60, 30).join());
+    const json = button.toJSON();
+    check('Button.toJSON : taille par défaut exportée', json.dimensions.width === 120 && json.dimensions.height === 40);
+    [button, area, empty].forEach((g) => g.destroy());
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;
