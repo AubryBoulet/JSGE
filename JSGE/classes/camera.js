@@ -22,6 +22,7 @@ class Camera {
     #cacheCanvas;
     #targetFPS;
     #frameDuration; // Duration of a frame in ms (1000 / targetFPS)
+    #follow = null; // {entity, deadZone, lerp, bounds, snap}: entity followed by the scroll (see follow())
     #smoothing = true; // Smooth the images drawn scaled or rotated (false: sharp pixels, for pixel art)
     #name = null;
     #updateTime=undefined;
@@ -141,7 +142,75 @@ class Camera {
             backgroundImageVelocity: velocity ? {x: velocity.x, y: velocity.y} : undefined,
             targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
             smoothing: this.#smoothing,
+            follow: this.#follow ? {
+                entity: this.#follow.entity.name,
+                deadZone: {...this.#follow.deadZone},
+                lerp: this.#follow.lerp,
+                bounds: this.#follow.bounds ? {...this.#follow.bounds} : null,
+            } : undefined,
         });
+    }
+    /**
+     * Scroll the camera to keep an entity in view, on each frame (before the drawing). null to stop following.
+     * The camera scroll stays a free property: scrollX() / scrollY() still work, but the next frame follows again.
+     * @param {Entity|null} entity - Entity to follow (its hitbox center)
+     * @param {object} options
+     * @param {object} options.deadZone - {width, height} box centered in the camera in which the entity moves without
+     *   scrolling (default {width: 0, height: 0}: the entity stays at the center)
+     * @param {number} options.lerp - Part of the distance covered on each frame, in ]0, 1]: 1 instant, 0.1 smooth (default 1)
+     * @param {object} options.bounds - {x, y, width, height} the camera never shows outside, e.g. scene.bounds
+     *   (default null: no limit). Smaller than the camera: centered.
+     * @param {boolean} options.snap - Jump to the entity at the first frame, instead of moving smoothly to it (default true)
+     */
+    follow(entity, { deadZone = {width: 0, height: 0}, lerp = 1, bounds = null, snap = true } = {}) {
+        if(entity === null){ this.#follow = null; return; }
+        if(!entity || typeof entity !== 'object' || !entity.position || !('hitBox' in entity))
+            throw new Error('Invalid entity to follow, must be an Entity or null');
+        const size = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+        if(!deadZone || typeof deadZone !== 'object' || !size(deadZone.width) || !size(deadZone.height))
+            throw new Error('Invalid deadZone, must be {width, height} (numbers >= 0)');
+        if(typeof lerp !== 'number' || !(lerp > 0 && lerp <= 1)) throw new Error('Invalid lerp, must be a number in ]0, 1]');
+        if(bounds !== null && (typeof bounds !== 'object' ||
+            !['x', 'y', 'width', 'height'].every((key)=>typeof bounds[key] === 'number' && Number.isFinite(bounds[key])) ||
+            bounds.width <= 0 || bounds.height <= 0))
+            throw new Error('Invalid bounds, must be {x, y, width, height} (finite numbers, width and height > 0) or null');
+        if(typeof snap !== 'boolean') throw new Error('Invalid snap, must be a boolean');
+        this.#follow = {
+            entity,
+            deadZone: {width: deadZone.width, height: deadZone.height},
+            lerp,
+            bounds: bounds ? {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height} : null,
+            snap,
+        };
+    }
+    /** Followed entity and options {entity, deadZone, lerp, bounds} (copy), null when the camera follows nothing (see follow()) */
+    get following() {
+        if(!this.#follow) return null;
+        const {entity, deadZone, lerp, bounds} = this.#follow;
+        return {entity, deadZone: {...deadZone}, lerp, bounds: bounds ? {...bounds} : null};
+    }
+    // Move the scroll toward the followed entity (called once per frame, before the visible elements are listed)
+    #applyFollow() {
+        const follow = this.#follow;
+        if(!follow) return;
+        const box = follow.entity.hitBox;
+        const {width, height} = this.#dimensions;
+        const axis = (scroll, size, center, zone, start, length) => {
+            // Smallest move keeping the center in the dead zone
+            const viewCenter = scroll + size / 2;
+            let target = scroll;
+            if(center > viewCenter + zone / 2) target = center - zone / 2 - size / 2;
+            else if(center < viewCenter - zone / 2) target = center + zone / 2 - size / 2;
+            if(start !== undefined) // Bounds: never show outside, centered when smaller than the camera
+                target = length <= size ? start + (length - size) / 2 : Math.min(Math.max(target, start), start + length - size);
+            if(follow.snap || follow.lerp === 1) return target;
+            const next = scroll + (target - scroll) * follow.lerp;
+            return Math.abs(target - next) < 0.01 ? target : next;
+        };
+        const b = follow.bounds;
+        this.#scroll.x = axis(this.#scroll.x, width, (box.left + box.right) / 2, follow.deadZone.width, b?.x, b?.width);
+        this.#scroll.y = axis(this.#scroll.y, height, (box.top + box.bottom) / 2, follow.deadZone.height, b?.y, b?.height);
+        follow.snap = false;
     }
     deleteCamera(camera){
         Camera.cameras = Camera.cameras.filter((cam) => cam !== camera);
@@ -360,6 +429,7 @@ class Camera {
             this._isInView(box.left, box.top, box.right - box.left, box.bottom - box.top);
     }
     #updateVisibleElements(){
+        this.#applyFollow();
         this.#visibleElements = [];
         this.#obstacles = [];
         this.#frameId++;

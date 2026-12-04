@@ -86,9 +86,11 @@ function drawSprite(camera, obj, dimension, position) {
     if (!camera._isInView(bounds.x, bounds.y, bounds.width, bounds.height))
         return;
     const ctx = camera.cameraCtx;
-    const transformed = obj.angle || obj.flippedX || obj.flippedY;
+    const opacity = obj.opacity ?? 1;
+    const transformed = obj.angle || obj.flippedX || obj.flippedY || opacity < 1;
     if (transformed) {
         ctx.save();
+        if (opacity < 1) ctx.globalAlpha *= opacity;
         if (obj.angle) {
             const p = pivot(obj);
             ctx.translate(p.x, p.y);

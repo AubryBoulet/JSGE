@@ -1873,5 +1873,171 @@ await test('element planes', async () => {
     cam.deleteCamera(cam);
 });
 
+await test('camera follow', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(100, 100, 'follow');
+    const cam = Camera.create({ canvas: c, name: 'main', dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'blue');
+    const hero = Entity.create({ sprite: box, name: 'hero', position: { x: 300, y: 200 } });   // center 305, 205
+    const scene = Scene.create({ name: 'level', camera: cam });
+    scene.add(hero);
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    const scroll = () => `${cam.scroll.x},${cam.scroll.y}`;
+
+    // Centered, instant
+    cam.follow(hero);
+    await run();
+    check('follow : entité centrée', scroll() === '255,155', scroll());
+    check('follow : following', cam.following.entity === hero && cam.following.lerp === 1 && cam.following.bounds === null);
+    hero.position.x += 20; await run();
+    check('follow : suit le déplacement', scroll() === '275,155', scroll());
+    // Drawn where it is: the entity is at the center of the canvas
+    hero.position = { x: 300, y: 200 }; hero.sprite = rectSprite(10, 10, 'red');
+    await run();
+    check('follow : dessinée au centre', eq(px(c, 50, 50), RED) && eq(px(c, 30, 50), BLACK), JSON.stringify(px(c, 50, 50)));
+    // Dead zone: no scroll while the center stays inside
+    cam.follow(hero, { deadZone: { width: 40, height: 40 } });
+    await run();
+    hero.position.x += 15; await run();
+    check('deadZone : pas de défilement à l’intérieur', scroll() === '255,155', scroll());
+    hero.position.x += 15; await run();   // center 30 px right of the view center: 10 px past the zone
+    check('deadZone : défile du dépassement', scroll() === '265,155', scroll());
+    // Smooth: snap at the first frame, then half the distance per frame
+    hero.position = { x: 300, y: 200 };
+    cam.follow(hero, { lerp: 0.5 });
+    await run();
+    check('lerp : saut au premier frame (snap)', scroll() === '255,155', scroll());
+    hero.position.x += 40; await run();
+    check('lerp : moitié de la distance', scroll() === '275,155', scroll());
+    await run();
+    check('lerp : continue de rattraper', scroll() === '285,155', scroll());
+    cam.follow(hero, { lerp: 0.5, snap: false });
+    hero.position = { x: 300, y: 200 }; await run();
+    check('lerp sans snap : pas de saut', scroll() === '270,155', scroll());
+    // Bounds: never shows outside, centered when smaller than the camera
+    cam.follow(hero, { bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    hero.position = { x: 10, y: 290 }; await run();
+    check('bounds : bloquée au bord', scroll() === '0,200', scroll());
+    hero.position = { x: 390, y: 10 }; await run();
+    check('bounds : bloquée à l’autre bord', scroll() === '300,0', scroll());
+    cam.follow(hero, { bounds: { x: 0, y: 0, width: 60, height: 300 } });
+    await run();
+    check('bounds plus petites que la caméra : centrées', cam.scroll.x === -20, scroll());
+    // Stop
+    cam.follow(null);
+    hero.position = { x: 1000, y: 1000 }; await run();
+    check('follow(null) : arrête de suivre', cam.following === null && cam.scroll.x === -20);
+    check('follow : validé', throws(() => cam.follow({})) && throws(() => cam.follow(hero, { lerp: 0 })) && throws(() => cam.follow(hero, { lerp: 2 })) &&
+        throws(() => cam.follow(hero, { deadZone: { width: -1, height: 0 } })) && throws(() => cam.follow(hero, { bounds: { x: 0, y: 0, width: 0, height: 1 } })) &&
+        throws(() => cam.follow(hero, { snap: 1 })));
+
+    // JSON: export by entity name, defaults left out, read back, followed again after a reset
+    cam.follow(hero, { deadZone: { width: 40, height: 20 }, lerp: 0.2, bounds: { x: 0, y: 0, width: 800, height: 600 } });
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [scene] })); });
+    check('Project.toJSON : follow', JSON.stringify(json.cameras[0].follow) === '{"entity":"hero","deadZone":{"width":40,"height":20},"lerp":0.2,"bounds":{"x":0,"y":0,"width":800,"height":600}}', JSON.stringify(json.cameras[0].follow));
+    cam.follow(hero);
+    let plain;
+    await warnings(() => { plain = roundTrip(Project.create({ scenes: [scene] })); });
+    check('Project.toJSON : follow, défauts omis', JSON.stringify(plain.cameras[0].follow) === '{"entity":"hero"}', JSON.stringify(plain.cameras[0].follow));
+    const anonymous = Entity.create({ sprite: box });
+    scene.add(anonymous);
+    cam.follow(anonymous);
+    let anon;
+    const w = await warnings(() => { anon = roundTrip(Project.create({ scenes: [scene] })); });
+    check('Project.toJSON : entité sans nom signalée', !('follow' in anon.cameras[0]) && w.some((m) => m.includes('without name')), w.join('|'));
+    cam.follow(null);
+    const c2 = makeCanvas(100, 100, 'follow2');
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json, { canvas: c2 }); });
+    const lcam = loaded.camera('main'), lhero = loaded.scene('level').get('hero');
+    check('Project.load : follow relu', lcam.following?.entity === lhero && lcam.following.lerp === 0.2 && lcam.following.deadZone.width === 40 && lcam.following.bounds.width === 800);
+    let fresh;
+    await warnings(() => { fresh = loaded.goTo('level', { reset: true }); });
+    check('goTo reset : suit la nouvelle copie', lcam.following.entity === fresh.get('hero') && lcam.following.entity !== lhero && lcam.following.lerp === 0.2);
+    const bad = roundTrip(json); bad.cameras[0].follow.entity = 'nobody';
+    let err = '';
+    await warnings(async () => { try { await Project.load(bad, { canvas: c2 }); } catch (e) { err = e.message; } });
+    check('Project.load : entité suivie introuvable', err.includes('"nobody" not found'), err);
+    Camera.cameras.filter((camera) => camera.canvas === c2).forEach((camera) => camera.deleteCamera(camera));
+    cam.deleteCamera(cam);
+});
+
+await test('entity display', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(60, 20, 'display');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 60, height: 20 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    // visible / opacity
+    const e = Entity.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 0, y: 0 }, velocity: { x: 1, y: 0 } });
+    const el = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 30, y: 0 } });
+    scene.add(e); scene.add(el);
+    await run();
+    check('visible : dessinés par défaut', eq(px(c, 5, 5), RED) && eq(px(c, 35, 5), RED));
+    e.visible = false; el.visible = false;
+    await run(2);
+    check('visible false : non dessinés, entité mise à jour', eq(px(c, 5, 5), BLACK) && eq(px(c, 35, 5), BLACK) && e.position.x === 3, String(e.position.x));
+    e.visible = true; el.visible = true; e.opacity = 0.5; el.opacity = 0.5;
+    e.velocity = { x: 0, y: 0 };
+    await run();
+    const half = px(c, 5, 5), half2 = px(c, 35, 5);
+    check('opacity 0.5 : à moitié transparent', Math.abs(half[0] - 128) < 4 && Math.abs(half2[0] - 128) < 4, JSON.stringify([half, half2]));
+    e.opacity = 0;
+    await run();
+    check('opacity 0 : invisible', eq(px(c, 5, 5), BLACK));
+    // Hidden element: still blocks and collides
+    let touched = 0;
+    const wall = GameElement.create({ sprite: rectSprite(10, 10, 'red'), visible: false, position: { x: 30, y: 0 }, onCollision: () => touched++ });
+    const walker = Entity.create({ sprite: rectSprite(10, 10, 'blue'), physic: true, blockedAt: 1, position: { x: 12, y: 0 }, velocity: { x: 3, y: 0 } });
+    const s2 = Scene.create(); s2.add(wall); s2.add(walker);
+    for (let i = 0; i < 4; i++) await frame(cam, () => s2.draw(cam));
+    check('GameElement caché : bloque et appelle onCollision', walker.position.x === 20 && touched > 0 && eq(px(c, 35, 5), BLACK), `${walker.position.x} ${touched}`);
+    check('visible / opacity : validés', throws(() => { e.visible = 1; }) && throws(() => { e.opacity = 2; }) && throws(() => { el.opacity = -0.1; }) && throws(() => { el.visible = 'no'; }));
+
+    // hitBox: public, world coordinates, animation hitbox
+    const sheet = Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, frameRate: 1, list: [
+        { name: 'walk', start: 0, end: 1, hitBox: { startWidth: 2, endWidth: 8, startHeight: 1, endHeight: 10 } },
+        { name: 'jump', start: 2, end: 3 }] } });
+    const hero = Entity.create({ sprite: sheet, currentAnimation: 'walk', position: { x: 100, y: 50 }, scale: 2 });
+    check('hitBox : animation, échelle, monde', JSON.stringify(hero.hitBox) === '{"left":104,"right":116,"top":52,"bottom":70}', JSON.stringify(hero.hitBox));
+    check('hitBox : GameElement', JSON.stringify(el.hitBox) === '{"left":30,"right":40,"top":0,"bottom":10}' && throws(() => { 'use strict'; hero.hitBox = {}; }));
+    // currentAnimation: the same name does not restart
+    hero.update();
+    const frameBefore = hero.currentAnimation.currentFrame;
+    hero.currentAnimation = 'walk';
+    check('currentAnimation : même nom, pas de redémarrage', frameBefore === 1 && hero.currentAnimation.currentFrame === 1, String(frameBefore));
+    hero.restartAnimation();
+    check('restartAnimation : retour à la première image', hero.currentAnimation.currentFrame === 0 && hero.currentAnimation.elapsedFrames === 0);
+    hero.update();
+    // Changing the sprite: same animation name -> goes on from the same picture
+    const copy = Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, frameRate: 1, list: [{ name: 'walk', start: 0, end: 1 }] } });
+    hero.sprite = copy;
+    check('sprite : animation conservée (même nom)', hero.currentAnimation.animationName === 'walk' && hero.currentAnimation.currentFrame === 1);
+    hero.currentAnimation = 'walk';
+    const other = Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, list: [{ name: 'run', start: 0, end: 3 }] } });
+    hero.sprite = other;
+    check('sprite : animation absente -> à redéfinir', hero.currentAnimation === undefined);
+    hero.sprite = rectSprite(10, 10);
+    check('sprite : non animé -> pas d’animation', hero.currentAnimation === undefined);
+
+    // JSON
+    const level = Scene.create({ name: 'disp' });
+    level.add(Entity.create({ sprite: rectSprite(10, 10), name: 'ghost', visible: false, opacity: 0.4 }));
+    level.add(GameElement.create({ sprite: rectSprite(10, 10), name: 'glass', opacity: 0.5 }));
+    level.add(Entity.create({ sprite: rectSprite(10, 10), name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); });
+    const [g, gl, plain] = json.scenes[0].objects;
+    check('Project.toJSON : visible, opacity', g.visible === false && g.opacity === 0.4 && gl.opacity === 0.5 && !('visible' in gl) && !('visible' in plain) && !('opacity' in plain), JSON.stringify([g, gl, plain]));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    const sc = loaded.scene('disp');
+    check('Project.load : visible, opacity relus', sc.get('ghost').visible === false && sc.get('ghost').opacity === 0.4 && sc.get('glass').opacity === 0.5 && sc.get('plain').visible === true);
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;

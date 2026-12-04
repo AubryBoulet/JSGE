@@ -131,7 +131,7 @@ class Scene {
         const {x, y, width, height} = this.#bounds;
         // Iterate over a copy: destroy() modifies #elements
         this.#elements.map(({el})=>el).forEach((el)=>{
-            const box = el?._hitBox;
+            const box = (el instanceof GameElement || el?.constructor?.jsonType === 'Entity') ? el.hitBox : null;
             if(!box) return; // Gadgets, tile maps, emitters... are not checked
             const out = box.right <= x || box.left >= x + width || box.bottom <= y || box.top >= y + height;
             if(!out){ this.#outside.delete(el); return; }

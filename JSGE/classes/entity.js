@@ -26,6 +26,8 @@ class Entity {
     #blockingEntities = new Set(); // Entities that stopped this one during its last update (count as a collision)
     #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
     #plane = 0; // Entities block each other only on the same plane
+    #visible = true; // false: updated but not drawn
+    #opacity = 1;
     #gravity = null; // {axis, force}: pull added each update to #fallSpeed, null: no gravity
     #maxFallSpeed = null; // Highest #fallSpeed, null: no limit
     #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
@@ -69,6 +71,8 @@ class Entity {
      * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
      * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
      * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
+     * @param {boolean} options.visible - Draw the entity (default true). Hidden, it is still updated (moves, collisions)
+     * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
      * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
      * @param {string} options.name - Name of the entity (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
@@ -80,7 +84,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -116,6 +120,8 @@ class Entity {
             angle: this.angle,
             origin: this.origin,
             autoUpdate: this.autoUpdate,
+            visible: this.visible,
+            opacity: this.opacity,
             assigns: exportAssigns(this, 'Entity'),
         });
     }
@@ -148,6 +154,14 @@ class Entity {
         if(typeof force !== 'number' || !Number.isFinite(force) || force <= 0) throw new Error('Invalid jump force, must be a number > 0');
         if(!this.#gravity) throw new Error('The entity cannot jump without gravity');
         this.#fallSpeed = -force;
+    }
+    /**
+     * Play the current animation again from its first picture
+     */
+    restartAnimation(){
+        if(!this.#currentAnimation) throw new Error('No animation set');
+        this.#currentAnimation.currentFrame = 0;
+        this.#currentAnimation.elapsedFrames = 0;
     }
     resetAcceleration(){
         this.#currentAcceleration = 0;
@@ -207,6 +221,7 @@ class Entity {
         this.#cameras.set(cam, cam._frameId);
         if(this.#autoUpdate)
             this.update();
+        if(!this.#visible || this.#opacity <= 0) return; // Hidden: updated, not drawn
         let width, height, frame
         if(this.sprite.animate){
             frame = this.currentAnimation.frames[this.currentAnimation.currentFrame]
@@ -379,7 +394,12 @@ class Entity {
         });
     }
     // Hitbox in world coordinates {left, right, top, bottom} (internal use: Scene bounds)
-    get _hitBox(){
+    /**
+     * Hitbox in world coordinates {left, right, top, bottom} (read only, a new object each time): the hitbox of the current
+     * animation, or the whole sprite, scaled, moved by the rotation. Example: the player lands on an enemy when
+     * player.hitBox.bottom <= enemy.hitBox.top.
+     */
+    get hitBox(){
         return Entity.#hitBox(this);
     }
     static #isColliding(a, b){
@@ -400,11 +420,25 @@ class Entity {
     }
 
     // Setters
+    /**
+     * Sprite of the entity. When the new sprite has an animation with the name of the current one, it goes on from the
+     * same picture (e.g. a translucent or recolored copy of the sheet); otherwise currentAnimation must be set again.
+     */
     set sprite(sprite){
         if(!(sprite instanceof Sprite)){
             throw new Error('Invalide sprite');
         }
+        const current = this.#currentAnimation;
         this.#sprite = sprite;
+        if(!current) return;
+        let next;
+        try { next = sprite.animate ? sprite.animations.getAnimationFrame(current.animationName) : undefined; }
+        catch { next = undefined; }
+        if(next){
+            next.currentFrame = current.currentFrame < next.frames.length ? current.currentFrame : 0;
+            next.elapsedFrames = current.elapsedFrames;
+        }
+        this.#currentAnimation = next;
     }
     set position(position){
         if(!(position instanceof Object) || !('x' in position) || !('y' in position)) {
@@ -433,7 +467,12 @@ class Entity {
             this.#currentAcceleration = 0;
         this.#velocity = velocity;
     }
+    /**
+     * Name of the animation to play (animated sprite). Setting the name of the animation already playing does nothing:
+     * it can be set on every frame. See restartAnimation() to play it again from the start.
+     */
     set currentAnimation(animationName) {
+        if(this.#currentAnimation && this.#currentAnimation.animationName === animationName) return;
         try{
             const animation = this.sprite.animations.getAnimationFrame(animationName)
             this.#currentAnimation = animation;
@@ -514,6 +553,22 @@ class Entity {
     set plane(plane){
         if(!Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
         this.#plane = plane;
+    }
+    /** Draw the entity (default true). Hidden, it is still updated: it moves and collides */
+    get visible(){
+        return this.#visible;
+    }
+    set visible(visible){
+        if(typeof visible !== 'boolean') throw new Error('Invalid visible, must be a boolean');
+        this.#visible = visible;
+    }
+    /** Opacity from 0 (transparent) to 1 (default 1) */
+    get opacity(){
+        return this.#opacity;
+    }
+    set opacity(opacity){
+        if(typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) throw new Error('Invalid opacity, must be a number from 0 to 1');
+        this.#opacity = opacity;
     }
     get blockedAt(){
         return this.#blockedAt;

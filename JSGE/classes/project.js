@@ -279,6 +279,17 @@ class Project {
             const camerasJSON = cameras.map((cam) => {
                 const json = cam.toJSON();
                 if (blanks) removeDefaults(json, blanks.get('Camera'));
+                if (json.follow) {
+                    if (typeof json.follow.entity !== 'string') {
+                        console.warn(`[JSGE] Project.toJSON: camera${cam.name ? ` "${cam.name}"` : ''} follows an entity without name, follow not exported`);
+                        delete json.follow;
+                    } else if (blanks) {
+                        const follow = json.follow;
+                        if (follow.deadZone.width === 0 && follow.deadZone.height === 0) delete follow.deadZone;
+                        if (follow.lerp === 1) delete follow.lerp;
+                        if (follow.bounds === null) delete follow.bounds;
+                    }
+                }
                 return this.#exportObject('Camera', cam, json);
             });
             const scenesJSON = this.#scenes.map((scene) => {
@@ -449,6 +460,22 @@ class Project {
         this.#scenes = scenesJSON.map((sceneJSON, i) => this.#loadScene(sceneJSON, i));
         this.#scenes.forEach((scene, i) => this.#scenesJSON.set(scene, { json: structuredClone(scenesJSON[i]), index: i }));
         checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
+        // Followed entities: by name, in the scenes (cameras are loaded before the scenes)
+        camerasJSON.forEach((camJSON, i) => {
+            const follow = camJSON?.follow;
+            if (follow === undefined || follow === null) return;
+            const where = `cameras[${i}]${camJSON.name ? ` ("${camJSON.name}")` : ''}`;
+            if (typeof follow !== 'object' || typeof follow.entity !== 'string')
+                throw new Error(`Project.load: ${where}: follow.entity must be the name of an entity`);
+            const entity = this.#findEntity(follow.entity);
+            if (!entity) throw new Error(`Project.load: ${where}: followed entity "${follow.entity}" not found in the scenes`);
+            const { entity: _, ...options } = follow;
+            try {
+                this.#cameras[i].follow(entity, options);
+            } catch (error) {
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        });
         if (json.startScene !== undefined && json.startScene !== null) {
             const start = typeof json.startScene === 'string' ? this.scene(json.startScene) : null;
             if (!start) throw new Error(`Project.load: startScene "${json.startScene}" not found in the scenes`);
@@ -459,6 +486,7 @@ class Project {
         const where = `cameras[${index}]${camJSON?.name ? ` ("${camJSON.name}")` : ''}`;
         try {
             const options = this.#importObject('Camera', camJSON, where);
+            delete options.follow; // Set once the scenes are loaded
             if (options.parent !== undefined && options.parent !== null) {
                 options.parent = created.find((cam) => cam.name === options.parent);
             } else {
@@ -521,14 +549,31 @@ class Project {
     // A new scene built from the JSON of a loaded scene, in its place (goTo with reset). The objects of the old one
     // are removed from it (an element out of every scene is not used by the collisions any more, a gadget no longer
     // receives the mouse events).
+    // First entity of the scenes with this name
+    #findEntity(name) {
+        for (const scene of this.#scenes) {
+            const found = scene._items.find(({ el }) => el instanceof Entity && el.name === name);
+            if (found) return found.el;
+        }
+        return null;
+    }
     #resetScene(scene) {
         const { json, index } = this.#scenesJSON.get(scene);
         const fresh = this.#loadScene(structuredClone(json), index);
+        const old = new Set(scene._items.map(({ el }) => el));
         scene._items.forEach(({ el }) => {
             scene.remove(el);
             if (el instanceof Gadget) el.destroy();
         });
         this.#scenes[this.#scenes.indexOf(scene)] = fresh;
+        // The cameras following an entity of the old scene follow its new copy (same name)
+        this.#cameras.forEach((cam) => {
+            const following = cam.following;
+            if (!following || !old.has(following.entity)) return;
+            const copy = following.entity.name !== null ? fresh._items.find(({ el }) => el instanceof Entity && el.name === following.entity.name)?.el : null;
+            const { entity, ...options } = following;
+            if (copy) cam.follow(copy, options); else cam.follow(null);
+        });
         if (this.#startScene === scene) this.#startScene = fresh;
         this.#scenesJSON.delete(scene);
         this.#scenesJSON.set(fresh, { json, index });

@@ -15,6 +15,8 @@ class GameElement {
     #tile = null; // Number of the tile of the sprite drawn, null for the whole sprite
     #elevation = 1;
     #plane = null; // Plane of the entities the element blocks, null: every plane
+    #visible = true; // false: not drawn, still blocks and collides (invisible wall, trigger zone)
+    #opacity = 1;
     #scenes = new Set(); // Scenes in which this element has been placed
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
@@ -35,6 +37,8 @@ class GameElement {
      *   (default 1, 0 for a decor nothing bumps into)
      * @param {number} options.plane - The element blocks only the entities of this plane (see Entity plane),
      *   null: every plane (default null)
+     * @param {boolean} options.visible - Draw the element (default true). Hidden, it still blocks and collides
+     * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
      * @param {number} options.scale - Scale of the sprite (default 1)
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
@@ -52,7 +56,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -74,6 +78,8 @@ class GameElement {
             tile: this.tile,
             elevation: this.elevation,
             plane: this.plane,
+            visible: this.visible,
+            opacity: this.opacity,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,
@@ -121,6 +127,7 @@ class GameElement {
         if(this.sprite.animate){
             throw new Error('GameElement cannot be animated');
         }
+        if(!this.#visible || this.#opacity <= 0) return;
         const dimension = this._frame;
         const position = {
             x: this.position.x,
@@ -185,6 +192,22 @@ class GameElement {
     }
     get plane() {
         return this.#plane;
+    }
+    /** Draw the element (default true). Hidden, it still blocks the entities and calls onCollision */
+    set visible(visible) {
+        if(typeof visible !== 'boolean') throw new Error('Invalid visible, must be a boolean');
+        this.#visible = visible;
+    }
+    get visible() {
+        return this.#visible;
+    }
+    /** Opacity from 0 (transparent) to 1 (default 1) */
+    set opacity(opacity) {
+        if(typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) throw new Error('Invalid opacity, must be a number from 0 to 1');
+        this.#opacity = opacity;
+    }
+    get opacity() {
+        return this.#opacity;
     }
     set position(position) {
         this.#position = position;
@@ -259,8 +282,11 @@ class GameElement {
     get onCollision(){
         return this.#onCollision;
     }
-    // Hitbox in world coordinates {left, right, top, bottom}: the frame, moved by the rotation (internal use: Scene bounds)
-    get _hitBox(){
+    /**
+     * Hitbox in world coordinates {left, right, top, bottom} (read only, a new object each time): the tile or the whole
+     * sprite, scaled, moved by the rotation
+     */
+    get hitBox(){
         const frame = this._frame;
         const {x, y} = this.#position;
         return moveBox(this, {left: x, right: x + frame.width * this.#scale, top: y, bottom: y + frame.height * this.#scale});
