@@ -17,11 +17,11 @@ const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, Ti
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
 const CALLBACKS = {
     Camera: ['onUpdate', 'postProcess', 'onMouseMove'],
-    Scene: ['onEnter', 'onLeave', 'onUpdate'],
+    Scene: ['onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'],
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
     GameElement: ['onCollision'],
-    Entity: [],
+    Entity: ['onLand'],
     ParticleEmitter: [],
     TileMap: [],
 };
@@ -53,7 +53,7 @@ function removeDefaults(json, defaults, keep = []) {
 /**
  * Remove the default values of an exported sprite (see Sprite.load: animate is implied by animations,
  * column / row / frameRate default 1, the frameRate of an animation defaults to the sheet frameRate,
- * tiles margin / spacing default 0)
+ * tiles margin / spacing default 0, elevations default {})
  */
 function removeSpriteDefaults(json) {
     if (json.name === null) delete json.name;
@@ -70,12 +70,13 @@ function removeSpriteDefaults(json) {
     }
     if (json.tiles) {
         ['margin', 'spacing'].forEach((key) => { if (json.tiles[key] === 0) delete json.tiles[key]; });
+        if (json.tiles.elevations && Object.keys(json.tiles.elevations).length === 0) delete json.tiles.elevations;
     }
     return json;
 }
 
 /**
- * Remove the default values of the layers of an exported tile map (name / tileset null, visible true, opacity 1)
+ * Remove the default values of the layers of an exported tile map (name / tileset null, visible / blocking true, opacity 1)
  */
 function removeLayerDefaults(json) {
     (json.layers ?? []).forEach((layer) => {
@@ -83,6 +84,8 @@ function removeLayerDefaults(json) {
         if (layer.tileset === null) delete layer.tileset;
         if (layer.visible === true) delete layer.visible;
         if (layer.opacity === 1) delete layer.opacity;
+        if (layer.blocking === true) delete layer.blocking;
+        if (layer.plane === null) delete layer.plane;
     });
     return json;
 }
@@ -280,7 +283,7 @@ class Project {
             });
             const scenesJSON = this.#scenes.map((scene) => {
                 const json = this.#exportObject('Scene', scene, scene.toJSON());
-                if (blanks) ['name', 'camera', 'script'].forEach((key) => { if (json[key] === null) delete json[key]; });
+                if (blanks) ['name', 'camera', 'script', 'bounds'].forEach((key) => { if (json[key] === null) delete json[key]; });
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
                 json.objects = json.objects.map((obj, i) => {
@@ -481,8 +484,9 @@ class Project {
         }
         let scene;
         try {
-            const handlers = this.#importObject('Scene', { onEnter: sceneJSON.onEnter, onLeave: sceneJSON.onLeave, onUpdate: sceneJSON.onUpdate }, where);
-            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, ...handlers });
+            const handlers = this.#importObject('Scene', { onEnter: sceneJSON.onEnter, onLeave: sceneJSON.onLeave, onUpdate: sceneJSON.onUpdate,
+                onLeaveBounds: sceneJSON.onLeaveBounds }, where);
+            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null, ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }

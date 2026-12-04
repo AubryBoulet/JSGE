@@ -31,6 +31,7 @@ class Camera {
     #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
+    #obstacles = []; // Elements and tile maps of the drawn scenes that can block an entity, rebuilt with #visibleElements
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -360,13 +361,24 @@ class Camera {
     }
     #updateVisibleElements(){
         this.#visibleElements = [];
+        this.#obstacles = [];
         this.#frameId++;
         this.#scenes.forEach((scene)=>{
             scene.forEach((item)=>{
                 const el = item.el;
-                if(el instanceof GameElement && this.#isElementInView(el))
-                    this.#visibleElements.push(el);
+                if(el instanceof GameElement){
+                    if(this.#isElementInView(el)) this.#visibleElements.push(el);
+                    if(el.elevation > 0) this.#obstacles.push(el); // Elevation <= 0: decor (a blockedAt is > 0)
+                } else if(typeof el?._obstaclesIn === 'function'){ // TileMap
+                    this.#obstacles.push(el);
+                } else if(el?.constructor?.jsonType === 'Entity' && el.elevation !== null && el.elevation > 0){
+                    this.#obstacles.push(el); // Entity blocking the others
+                }
             });
+        });
+        // Entities drawn directly (entity.draw(camera))
+        this.#drawList.forEach(({el})=>{
+            if(el?.constructor?.jsonType === 'Entity' && el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
         });
         this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
     }
@@ -375,6 +387,13 @@ class Camera {
      */
     get _visibleElements(){
         return this.#visibleElements;
+    }
+    /**
+     * Elements and tile maps of the scenes drawn by this camera that can block an entity (whole scenes, not only
+     * the field of the camera: an entity leaving the view still bumps into them)
+     */
+    get _obstacles(){
+        return this.#obstacles;
     }
     get _frameId(){
         return this.#frameId;

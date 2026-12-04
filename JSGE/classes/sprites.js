@@ -10,7 +10,7 @@ class Sprite {
     #ctx;
     #name = null;
     #src = null; // Path given to Sprite.load() (image.src returns an absolute URL), null for Sprite.create()
-    #tiles = null; // Tileset grid {width, height, margin, spacing}, null when the sprite is not cut into tiles
+    #tiles = null; // Tileset grid {width, height, margin, spacing, elevations}, null when the sprite is not cut into tiles
     // Use Sprite.create() or Sprite.load()
     constructor(imageSrc,animate,width,height) {
         if(!imageSrc) {
@@ -168,7 +168,7 @@ class Sprite {
         }
         json.animate = this.animate;
         if(this.animate) json.animations = this.animations.toJSON();
-        if(this.#tiles) json.tiles = {...this.#tiles};
+        if(this.#tiles) json.tiles = this.tiles;
         return json;
     }
 
@@ -214,7 +214,8 @@ class Sprite {
     }
     /**
      * Cut the image into tiles of the same size (tileset): {width, height, margin, spacing} in image pixels,
-     * margin being the space around the grid and spacing the space between two tiles (both default 0).
+     * margin being the space around the grid and spacing the space between two tiles (both default 0),
+     * elevations the height of the tiles {tile number: elevation} (default {}: every tile at 0, see Entity blockedAt).
      * null: the sprite is not a tileset. An animated sprite cannot be cut into tiles.
      */
     set tiles(tiles) {
@@ -227,7 +228,23 @@ class Sprite {
             throw new Error('Invalid tiles, width and height must be integers > 0');
         if(!Number.isInteger(margin) || !Number.isInteger(spacing) || margin < 0 || spacing < 0)
             throw new Error('Invalid tiles, margin and spacing must be integers >= 0');
-        this.#tiles = {width, height, margin, spacing};
+        const elevations = tiles.elevations ?? {};
+        if(typeof elevations !== 'object' || Array.isArray(elevations))
+            throw new Error('Invalid tiles, elevations must be an object {tile number: elevation}');
+        Object.entries(elevations).forEach(([tile, elevation]) => {
+            if(!/^(0|[1-9][0-9]*)$/.test(tile))
+                throw new Error(`Invalid tiles, elevations: "${tile}" is not a tile number`);
+            if(typeof elevation !== 'number' || !Number.isFinite(elevation))
+                throw new Error(`Invalid tiles, elevations: the elevation of the tile ${tile} must be a finite number`);
+        });
+        this.#tiles = {width, height, margin, spacing, elevations: {...elevations}};
+    }
+    /**
+     * Elevation of a tile (see tiles elevations): 0 when it is not listed
+     * @param {number} tile - Number of the tile
+     */
+    tileElevation(tile) {
+        return this.#tiles?.elevations[tile] ?? 0;
     }
     set animations(animations) {
         this.#animations = animations;
@@ -252,9 +269,9 @@ class Sprite {
     get animate() {
         return this.#animate;
     }
-    /** Tileset grid {width, height, margin, spacing}, null when the sprite is not cut into tiles */
+    /** Tileset grid {width, height, margin, spacing, elevations}, null when the sprite is not cut into tiles */
     get tiles() {
-        return this.#tiles ? {...this.#tiles} : null;
+        return this.#tiles ? {...this.#tiles, elevations: {...this.#tiles.elevations}} : null;
     }
     /** Number of tile columns of the image (0 when not a tileset or not loaded yet) */
     get tileColumns() {

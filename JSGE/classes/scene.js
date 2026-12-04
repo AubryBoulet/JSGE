@@ -17,6 +17,9 @@ class Scene {
     #onEnter = null;
     #onLeave = null;
     #onUpdate = null;
+    #bounds = null; // {x, y, width, height}: limits of the world, null: no limit
+    #onLeaveBounds = null;
+    #outside = new Set(); // Objects already reported out of the bounds (onLeaveBounds called once per exit)
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -34,11 +37,15 @@ class Scene {
      *   onLeave(scene, nextScene) (default null)
      * @param {Function} options.onUpdate - Called on each frame of the camera drawing the scene, after the camera
      *   onUpdate and before the drawing: onUpdate(scene) (default null)
+     * @param {object} options.bounds - Limits of the world {x, y, width, height} (default null: no limit). An entity
+     *   whose hitbox gets entirely out of them is destroyed (see onLeaveBounds)
+     * @param {Function} options.onLeaveBounds - Called once when an entity or a GameElement gets entirely out of the
+     *   bounds: onLeaveBounds(object, scene). Return false to keep an entity; GameElements are never destroyed (default null)
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
-        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'onEnter', 'onLeave', 'onUpdate'], 'Scene');
+        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -52,7 +59,7 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, camera, script, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
+     * {name, camera, script, bounds, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
      * The callbacks (onEnter...) are not exported here, they are handled by Project.
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
@@ -67,7 +74,7 @@ class Scene {
             }
             objects.push({type, zOrder, ...el.toJSON()});
         });
-        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, objects};
+        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, objects};
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -75,7 +82,7 @@ class Scene {
             return;
         }
         this.#elements.push({el:elem,zOrder:zOrder});
-        if(elem instanceof GameElement)
+        if(typeof elem?._addScene === 'function') // GameElement, Entity
             elem._addScene(this);
         if(zOrder<this.#maxZorder){
             this.#elements.sort((a,b)=>a.zOrder-b.zOrder);
@@ -91,7 +98,8 @@ class Scene {
     }
     remove(elem){
         this.#elements=this.#elements.filter((el)=>el.el !== elem);
-        if(elem instanceof GameElement)
+        this.#outside.delete(elem);
+        if(typeof elem?._removeScene === 'function')
             elem._removeScene(this);
     }
     zOrder(elem,zOrder){
@@ -114,7 +122,25 @@ class Scene {
     }
     // Called by the camera on each of its frames (internal use)
     _update(){
+        this.#checkBounds();
         if(this.#onUpdate) this.#onUpdate(this);
+    }
+    // Destroy the entities entirely out of the bounds, call onLeaveBounds once per exit (entities and GameElements)
+    #checkBounds(){
+        if(!this.#bounds) return;
+        const {x, y, width, height} = this.#bounds;
+        // Iterate over a copy: destroy() modifies #elements
+        this.#elements.map(({el})=>el).forEach((el)=>{
+            const box = el?._hitBox;
+            if(!box) return; // Gadgets, tile maps, emitters... are not checked
+            const out = box.right <= x || box.left >= x + width || box.bottom <= y || box.top >= y + height;
+            if(!out){ this.#outside.delete(el); return; }
+            if(this.#outside.has(el)) return; // Already reported (kept by onLeaveBounds, or a GameElement)
+            this.#outside.add(el);
+            const keep = this.#onLeaveBounds ? this.#onLeaveBounds(el, this) === false : false;
+            if(el instanceof GameElement || keep) return;
+            this.remove(el); // Only from this scene: an entity can still live in other scenes
+        });
     }
     // Called by Project.goTo (internal use)
     _enter(previousScene){
@@ -145,6 +171,23 @@ class Scene {
     get script(){
         return this.#script;
     }
+    /**
+     * Limits of the world {x, y, width, height}, null: no limit. Checked on each frame of a camera drawing the scene:
+     * an entity whose hitbox is entirely out of them is removed from the scene, after onLeaveBounds.
+     */
+    set bounds(bounds){
+        if(bounds === null){ this.#bounds = null; return; }
+        if(typeof bounds !== 'object' || Array.isArray(bounds) ||
+            !['x', 'y', 'width', 'height'].every((key)=>typeof bounds[key] === 'number' && Number.isFinite(bounds[key])) ||
+            bounds.width <= 0 || bounds.height <= 0)
+            throw new Error('Invalid bounds, must be {x, y, width, height} (finite numbers, width and height > 0) or null');
+        this.#bounds = {x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height};
+    }
+    get bounds(){
+        return this.#bounds ? {...this.#bounds} : null;
+    }
+    set onLeaveBounds(callback){ this.#onLeaveBounds = checkCallback(callback, 'onLeaveBounds'); }
+    get onLeaveBounds(){ return this.#onLeaveBounds; }
     set onEnter(callback){ this.#onEnter = checkCallback(callback, 'onEnter'); }
     get onEnter(){ return this.#onEnter; }
     set onLeave(callback){ this.#onLeave = checkCallback(callback, 'onLeave'); }

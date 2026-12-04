@@ -20,6 +20,18 @@ class Entity {
     #origin = null;
     #autoUpdate = true;
     #name = null;
+    #blockedAt = null; // Lowest elevation blocking the entity, null: never blocked
+    #blocked = {left: false, right: false, top: false, bottom: false}; // Sides stopped by an obstacle during the last update
+    #blockers = new Set(); // Elements that stopped the entity during the last update (their onCollision is called)
+    #blockingEntities = new Set(); // Entities that stopped this one during its last update (count as a collision)
+    #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
+    #plane = 0; // Entities block each other only on the same plane
+    #gravity = null; // {axis, force}: pull added each update to #fallSpeed, null: no gravity
+    #maxFallSpeed = null; // Highest #fallSpeed, null: no limit
+    #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
+    #grounded = null; // Stopped on the gravity side during the last update, null before the first update
+    #onLand = null;
+    #scenes = new Set(); // Scenes in which this entity has been placed
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
     static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
@@ -42,6 +54,16 @@ class Entity {
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
      * @param {boolean} options.flippedY - Draw the sprite flipped vertically (default false)
      * @param {boolean} options.physic - Enable the collisions (default false)
+     * @param {number} options.blockedAt - With physic, the entity cannot enter the elements and tile map cells whose
+     *   elevation is >= blockedAt (see GameElement elevation, Sprite tiles elevations), null: never blocked (default null)
+     * @param {number} options.elevation - Height of the entity: it blocks the other entities with physic of the same plane
+     *   whose blockedAt is <= elevation (default null: blocks no entity)
+     * @param {number} options.plane - Level of the game the entity is on (bridge / under it...): entities block each other
+     *   only on the same plane, elements and tile map layers with a plane only block the entities of their plane (default 0)
+     * @param {object} options.gravity - Pull on one axis, in pixels per frame², e.g. {y: 0.5} downward, {x: -0.5} to the left
+     *   (default null: no gravity, needs physic, see gravity)
+     * @param {number} options.maxFallSpeed - Highest fall speed in pixels per frame (default null: no limit)
+     * @param {Function} options.onLand - Called when the entity lands on an obstacle: onLand(entity, speed) (default null)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
      * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
      * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
@@ -58,7 +80,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -81,6 +103,11 @@ class Entity {
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             physic: this.physic,
+            blockedAt: this.blockedAt,
+            elevation: this.elevation,
+            plane: this.plane,
+            gravity: this.gravity,
+            maxFallSpeed: this.maxFallSpeed,
             acceleration: copy(this.acceleration),
             velocity: copy(this.velocity),
             currentAnimation: this.currentAnimation?.animationName,
@@ -92,9 +119,35 @@ class Entity {
             assigns: exportAssigns(this, 'Entity'),
         });
     }
+    // Called by Scene.add / Scene.remove to keep track of the scenes containing this entity
+    _addScene(scene){
+        this.#scenes.add(scene);
+    }
+    _removeScene(scene){
+        this.#scenes.delete(scene);
+    }
+    /**
+     * Remove the entity from every scene it was placed in. The memory is freed once the game keeps no reference to it
+     * (arrays, collisions registered with addColisionWithEntity...).
+     */
+    destroy(){
+        // Iterate over a copy: scene.remove() modifies #scenes
+        [...this.#scenes].forEach((scene)=>scene.remove(this));
+        this.#scenes.clear();
+    }
     // Public methodes
     draw(cam,zOrder=0){
         cam._addToDrawList(this,zOrder);
+    }
+    /**
+     * Throw the entity against its gravity: its fall speed becomes -force (see fallSpeed).
+     * Example: if(keys.up && player.grounded) player.jump(9);
+     * @param {number} force - Starting speed in pixels per frame, > 0
+     */
+    jump(force){
+        if(typeof force !== 'number' || !Number.isFinite(force) || force <= 0) throw new Error('Invalid jump force, must be a number > 0');
+        if(!this.#gravity) throw new Error('The entity cannot jump without gravity');
+        this.#fallSpeed = -force;
     }
     resetAcceleration(){
         this.#currentAcceleration = 0;
@@ -117,8 +170,13 @@ class Entity {
     }
     update() {
         if(this.sprite.animate && !this.currentAnimation) throw new Error('You must set a currentAnimation first')
-        this.#updatePositionX();
-        this.#updatePositionY();
+        this.#blocked = {left: false, right: false, top: false, bottom: false};
+        this.#blockers.clear();
+        this.#blockingEntities.clear();
+        this.#forgetCameras();
+        this.#move('x', this.#delta('x'));
+        this.#move('y', this.#delta('y'));
+        this.#fall();
         if(this.sprite.animate) this.#updateAnimationFrame();
         if(this.physic){
             this.#checkEntityCollision();
@@ -186,45 +244,97 @@ class Entity {
             this.currentAnimation.elapsedFrames = 0;
         }     
     }
-    #updatePositionX(){
-        if(this.velocity.x === 0 || typeof this.velocity.x !== "number"){
-            return
+    // Move of this update on an axis ('x' or 'y'), with the acceleration
+    #delta(axis){
+        const velocity = this.velocity[axis];
+        if(velocity === 0 || typeof velocity !== "number") return 0;
+        const acceleration = this.acceleration[axis];
+        if(acceleration && this.#currentAcceleration < Math.abs(velocity)){
+            this.#currentAcceleration += acceleration;
+            if(this.#currentAcceleration > Math.abs(velocity)) this.#currentAcceleration = Math.abs(velocity);
+            return velocity > 0 ? this.#currentAcceleration : -this.#currentAcceleration;
         }
-        if(this.acceleration.x && (this.#currentAcceleration < Math.abs(this.velocity.x))){
-            this.#currentAcceleration += this.acceleration.x;
-            if(this.#currentAcceleration > Math.abs(this.velocity.x)) this.#currentAcceleration = Math.abs(this.velocity.x);
-            if(this.velocity.x > 0){
-                this.position.x += this.#currentAcceleration;
-            } else {
-                this.position.x -= this.#currentAcceleration;
-            }
-        } else {
-            this.position.x += this.velocity.x
-        }
+        return velocity;
     }
-    #updatePositionY(){
-        if(this.velocity.y === 0 || typeof this.velocity.y !== "number"){
-            return
+    // Apply the gravity: a move of its own, after the velocity, on the gravity axis
+    #fall(){
+        if(!this.physic || !this.#gravity){
+            this.#grounded = false;
+            return;
         }
-        if(this.acceleration.y && this.#currentAcceleration < Math.abs(this.velocity.y)){
-            this.#currentAcceleration += this.acceleration.y;
-            if(this.#currentAcceleration > Math.abs(this.velocity.y)) this.#currentAcceleration = Math.abs(this.velocity.y);
-            if(this.velocity.y > 0){
-                this.position.y += this.#currentAcceleration;
-            } else {
-                this.position.y -= this.#currentAcceleration;
-            }
-        } else {
-            this.position.y += this.velocity.y
+        const {axis, force} = this.#gravity;
+        this.#fallSpeed += Math.abs(force);
+        if(this.#maxFallSpeed !== null && this.#fallSpeed > this.#maxFallSpeed) this.#fallSpeed = this.#maxFallSpeed;
+        const speed = this.#fallSpeed;
+        const blocked = this.#move(axis, Math.sign(force) * speed);
+        const wasGrounded = this.#grounded;
+        this.#grounded = blocked && speed > 0;
+        if(blocked) this.#fallSpeed = 0; // Landed, or bumped into a ceiling during a jump
+        if(this.#grounded && wasGrounded === false && this.#onLand) this.#onLand(this, speed);
+    }
+    // Move on an axis, stopped against the first obstacle on the way when the entity is blocked (see blockedAt):
+    // elements and tile map cells of elevation >= blockedAt, in the scenes of the cameras drawing the entity.
+    // The whole way is checked (no step): a fast entity does not go through a thin wall.
+    // Return true when an obstacle stopped the entity.
+    #move(axis, delta){
+        if(!delta) return false;
+        if(!this.physic || this.#blockedAt === null){
+            this.position[axis] += delta;
+            return false;
         }
+        const box = Entity.#hitBox(this);
+        const EPSILON = 1e-6; // Rounding margin: an obstacle exactly touching the entity is ahead of it
+        // Sides of the box and of the obstacles along the move, and across it
+        const [start, end, crossStart, crossEnd] = axis === 'x' ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom', 'left', 'right'];
+        const forward = delta > 0;
+        const front = forward ? box[end] : box[start];
+        // Swept area: from the front side of the box to where it would be after the move
+        const sweep = {...box};
+        if(forward) sweep[end] += delta; else sweep[start] += delta;
+        let allowed = delta, blocked = false;
+        const blockers = [];
+        const stop = (obstacle, owner) => {
+            if(!(obstacle[crossStart] < box[crossEnd] && obstacle[crossEnd] > box[crossStart])) return; // Not on the way
+            // Only the obstacles ahead: an entity already inside an obstacle can move out of it
+            const distance = forward ? obstacle[start] - front : obstacle[end] - front;
+            if(forward ? distance < -EPSILON || distance > allowed : distance > EPSILON || distance < allowed) return;
+            const clamped = forward ? Math.max(0, distance) : Math.min(0, distance);
+            if(clamped !== allowed) blockers.length = 0;
+            allowed = clamped;
+            blocked = true;
+            if(owner) blockers.push(owner);
+        };
+        const seen = new Set(); // An object can be in the scenes of several cameras
+        this.#cameras.forEach((frameId, cam)=>{
+            cam._obstacles.forEach((obstacle)=>{
+                if(seen.has(obstacle)) return;
+                seen.add(obstacle);
+                if(obstacle instanceof GameElement){
+                    if(obstacle.elevation < this.#blockedAt || !obstacle._inScene) return;
+                    if(obstacle.plane !== null && obstacle.plane !== this.#plane) return;
+                    stop(Entity.#hitBox(obstacle), obstacle);
+                } else if(obstacle instanceof Entity){
+                    if(obstacle === this || obstacle.#elevation === null || obstacle.#elevation < this.#blockedAt || obstacle.#plane !== this.#plane) return;
+                    stop(Entity.#hitBox(obstacle), obstacle);
+                } else {
+                    obstacle._obstaclesIn(sweep.left, sweep.top, sweep.right, sweep.bottom, this.#blockedAt, this.#plane).forEach((cell)=>stop(cell, null));
+                }
+            });
+        });
+        this.position[axis] += allowed;
+        if(blocked){
+            this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
+            blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).add(owner));
+        }
+        return blocked;
     }
     #checkEntityCollision(){
         this.physics.forEach(elem => {
             const el = elem.entity
             const onCollision = elem.onCollision
             if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
-            // Check if the entity is colliding with another entity or element
-            if(Entity.#isColliding(this, el)) {
+            // Check if the entity is colliding with another entity or element (an entity blocking the other one touches it)
+            if(Entity.#isColliding(this, el) || (el instanceof Entity && (this.#blockingEntities.has(el) || el.#blockingEntities.has(this)))) {
                 // Collision detected!
                 if(onCollision && typeof onCollision === 'function') {
                     onCollision(el);
@@ -233,22 +343,28 @@ class Entity {
         })
     }
     // Check the collision with the elements (having an onCollision callback) visible by the cameras drawing this entity
+    // Forget the cameras that stopped drawing this entity (current or previous frame only) or were deleted
+    #forgetCameras(){
+        this.#cameras.forEach((frameId, cam)=>{
+            if(cam._frameId - frameId > 1 || !Camera.cameras.includes(cam))
+                this.#cameras.delete(cam);
+        });
+    }
+    // Elements overlapping the entity, or that stopped it during this update (see blockedAt)
     #checkElementCollision(){
         const tested = new Set(); // An element can be visible by several cameras
+        const touch = (elem)=>{
+            if(tested.has(elem)) return;
+            tested.add(elem);
+            if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
+            elem.onCollision(this, elem);
+        };
         this.#cameras.forEach((frameId, cam)=>{
-            // Forget the cameras that stopped drawing this entity (current or previous frame only) or were deleted
-            if(cam._frameId - frameId > 1 || !Camera.cameras.includes(cam)){
-                this.#cameras.delete(cam);
-                return;
-            }
             cam._visibleElements.forEach((elem)=>{
-                if(tested.has(elem)) return;
-                tested.add(elem);
-                if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
-                if(Entity.#isColliding(this, elem))
-                    elem.onCollision(this, elem);
+                if(Entity.#isColliding(this, elem) || this.#blockers.has(elem)) touch(elem);
             });
         });
+        this.#blockers.forEach(touch); // Out of the view
     }
     // Hitbox in world coordinates: the current animation hitbox if any, the tile of an element, the whole sprite
     // otherwise, moved by the rotation (see rotation.js)
@@ -261,6 +377,10 @@ class Entity {
             top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
             bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : size.height * obj.scale)
         });
+    }
+    // Hitbox in world coordinates {left, right, top, bottom} (internal use: Scene bounds)
+    get _hitBox(){
+        return Entity.#hitBox(this);
     }
     static #isColliding(a, b){
         const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
@@ -367,6 +487,108 @@ class Entity {
     }
     get physics(){
         return this.#physics;
+    }
+    /**
+     * With physic, the entity cannot enter the elements and tile map cells whose elevation is >= blockedAt
+     * (a player at 1 is stopped by a crate at 1, an arrow at 2 flies over it). null: never blocked.
+     */
+    /**
+     * Height of the entity for the other entities: it blocks those with physic, on the same plane, whose blockedAt is
+     * lower or equal (see GameElement elevation). null: the entity blocks no entity.
+     */
+    get elevation(){
+        return this.#elevation;
+    }
+    set elevation(elevation){
+        if(elevation !== null && (typeof elevation !== 'number' || !Number.isFinite(elevation)))
+            throw new Error('Invalid elevation, must be a finite number or null');
+        this.#elevation = elevation;
+    }
+    /**
+     * Level of the game the entity is on: entities block each other only on the same plane, and the elements / tile map
+     * layers with a plane only block the entities of their plane (a player on a bridge, plane 1, and a boat under it, plane 0)
+     */
+    get plane(){
+        return this.#plane;
+    }
+    set plane(plane){
+        if(!Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
+        this.#plane = plane;
+    }
+    get blockedAt(){
+        return this.#blockedAt;
+    }
+    set blockedAt(blockedAt){
+        if(blockedAt !== null && (typeof blockedAt !== 'number' || !Number.isFinite(blockedAt) || blockedAt <= 0))
+            throw new Error('Invalid blockedAt, must be a number > 0 or null');
+        this.#blockedAt = blockedAt;
+    }
+    /**
+     * Sides of the entity stopped by an obstacle during its last update {left, right, top, bottom} (read only):
+     * bottom is true when the entity walks into a ground below it
+     */
+    get blocked(){
+        return {...this.#blocked};
+    }
+    /**
+     * Pull of the gravity on one axis, in pixels per frame² (needs physic): {y: 0.5} downward, {y: -0.5} upward,
+     * {x: 0.5} to the right, {x: -0.5} to the left. Each update it adds to fallSpeed, then the entity moves by fallSpeed
+     * toward the gravity, besides its velocity. null: no gravity.
+     */
+    get gravity(){
+        return this.#gravity ? {[this.#gravity.axis]: this.#gravity.force} : null;
+    }
+    set gravity(gravity){
+        if(gravity === null){ this.#gravity = null; return; }
+        if(typeof gravity !== 'object' || Array.isArray(gravity)) throw new Error('Invalid gravity, must be {x} or {y} or null');
+        const keys = Object.keys(gravity);
+        if(keys.some((key)=>key !== 'x' && key !== 'y') || keys.some((key)=>typeof gravity[key] !== 'number' || !Number.isFinite(gravity[key])))
+            throw new Error('Invalid gravity, must be {x} or {y} with a finite number, or null');
+        const pulling = keys.filter((key)=>gravity[key] !== 0);
+        if(pulling.length > 1) throw new Error('Invalid gravity, it pulls on one axis only: {x} or {y}');
+        const axis = pulling[0];
+        if(axis !== this.#gravity?.axis) this.#fallSpeed = 0;
+        this.#gravity = axis ? {axis, force: gravity[axis]} : null;
+    }
+    /** Highest fall speed in pixels per frame (> 0), null: no limit */
+    get maxFallSpeed(){
+        return this.#maxFallSpeed;
+    }
+    set maxFallSpeed(speed){
+        if(speed !== null && (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0))
+            throw new Error('Invalid maxFallSpeed, must be a number > 0 or null');
+        this.#maxFallSpeed = speed;
+        if(speed !== null && this.#fallSpeed > speed) this.#fallSpeed = speed;
+    }
+    /**
+     * Current speed along the gravity in pixels per frame: > 0 falling, < 0 going against it (see jump()).
+     * Back to 0 when an obstacle stops the fall (or the jump).
+     */
+    get fallSpeed(){
+        return this.#fallSpeed;
+    }
+    set fallSpeed(speed){
+        if(typeof speed !== 'number' || !Number.isFinite(speed)) throw new Error('Invalid fallSpeed, must be a finite number');
+        this.#fallSpeed = speed;
+    }
+    /**
+     * True when the entity stands on an obstacle on the gravity side (an element or a tile map cell it is blocked by,
+     * see blockedAt) during its last update: e.g. allow a jump only from the ground. False without gravity.
+     */
+    get grounded(){
+        return this.#grounded === true;
+    }
+    /**
+     * Callback called once when the entity lands (its fall is stopped by an obstacle): callback(entity, speed),
+     * speed being the fall speed at the impact. Not called at the first update. Set null to remove it.
+     */
+    get onLand(){
+        return this.#onLand;
+    }
+    set onLand(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onLand callback, must be a function or null');
+        this.#onLand = callback || null;
     }
     get acceleration(){
         return this.#acceleration;

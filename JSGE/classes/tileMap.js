@@ -32,16 +32,20 @@ class TileLayer {
     #tileset = null;
     #visible = true;
     #opacity = 1;
+    #blocking = true;
+    #plane = null; // Plane of the entities the layer blocks, null: every plane
 
     // Use tileMap.addLayer()
     constructor(map, options) {
         this.#map = map;
         options = checkOptions(options, 'TileLayer');
         Object.keys(options).forEach((key) => {
-            if (!['name', 'tileset', 'visible', 'opacity', 'tiles'].includes(key))
+            if (!['name', 'tileset', 'visible', 'opacity', 'blocking', 'plane', 'tiles'].includes(key))
                 console.warn(`[JSGE] TileMap layer: unknown option "${key}" ignored`);
         });
-        const { name = null, tileset = null, visible = true, opacity = 1, tiles = null } = options;
+        const { name = null, tileset = null, visible = true, opacity = 1, blocking = true, plane = null, tiles = null } = options;
+        this.blocking = blocking;
+        this.plane = plane;
         this.name = name;
         this.tileset = tileset;
         this.visible = visible;
@@ -50,11 +54,11 @@ class TileLayer {
         if (tiles !== null) this.tiles = tiles;
     }
     /**
-     * Export the layer: {name, tileset, visible, opacity, tiles}, the tileset given by its name (null: the tileset of
+     * Export the layer: {name, tileset, visible, opacity, blocking, plane, tiles}, the tileset given by its name (null: the tileset of
      * the map), tiles being the tile numbers of the cells row by row (-1: empty cell)
      */
     toJSON() {
-        return { name: this.#name, tileset: this.#tileset?.name ?? null, visible: this.#visible, opacity: this.#opacity, tiles: this.tiles };
+        return { name: this.#name, tileset: this.#tileset?.name ?? null, visible: this.#visible, opacity: this.#opacity, blocking: this.#blocking, plane: this.#plane, tiles: this.tiles };
     }
     /** Name of the layer (string or null), used by tileMap.layer(name) */
     set name(name) { this.#name = checkName(name); }
@@ -85,6 +89,24 @@ class TileLayer {
         this.#opacity = opacity;
     }
     get opacity() { return this.#opacity; }
+    /**
+     * The tiles of the layer block the entities (see Entity blockedAt and Sprite tiles elevations), false for a layer
+     * nothing bumps into (roofs drawn over the player...) (default true)
+     */
+    set blocking(blocking) {
+        if (typeof blocking !== 'boolean') throw new Error('Invalid blocking, must be a boolean');
+        this.#blocking = blocking;
+    }
+    get blocking() { return this.#blocking; }
+    /**
+     * Plane of the entities the tiles of the layer block (see Entity plane): a bridge layer on plane 1 and a water layer
+     * on plane 0 let the player cross the bridge. null: every plane (default null)
+     */
+    set plane(plane) {
+        if (plane !== null && !Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer or null');
+        this.#plane = plane;
+    }
+    get plane() { return this.#plane; }
     /**
      * Tile numbers of the cells, row by row (columns x rows numbers, -1: empty cell). The getter returns a copy:
      * change a cell with tileMap.setTile()
@@ -211,6 +233,8 @@ class TileMap {
      *   tileset of the map)
      * @param {boolean} options.visible - Draw the layer (default true)
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
+     * @param {boolean} options.blocking - The tiles of the layer block the entities (default true)
+     * @param {number} options.plane - The layer blocks only the entities of this plane (default null: every plane)
      * @param {number[]} options.tiles - Tile numbers of the cells row by row, -1 for an empty cell (default: empty)
      * @param {number} index - Position of the layer, 0 being the bottom one (default: on top of the others)
      * @returns {TileLayer}
@@ -313,6 +337,45 @@ class TileMap {
         this.#layers.forEach((layer) => layer._resize(columns, rows));
         this.#columns = columns;
         this.#rows = rows;
+    }
+    /**
+     * Elevation of a cell: the highest elevation of its tiles in the blocking layers (see Sprite tiles elevations),
+     * 0 for a cell without tile
+     * @param {number} column
+     * @param {number} row
+     * @param {number} plane - Only the layers blocking the entities of this plane (default: every layer)
+     */
+    elevationAt(column, row, plane) {
+        this.#checkCell(column, row);
+        if (plane !== undefined && !Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
+        return this.#cellElevation(row * this.#columns + column, plane);
+    }
+    #cellElevation(index, plane) {
+        let elevation = 0;
+        this.#layers.forEach((layer) => {
+            if (!layer.blocking) return;
+            if (plane !== undefined && layer.plane !== null && layer.plane !== plane) return;
+            const tile = layer._cells[index];
+            if (tile >= 0) elevation = Math.max(elevation, layer.drawnTileset.tileElevation(tile));
+        });
+        return elevation;
+    }
+    // Cells blocking an entity of a plane (elevation >= blockedAt) overlapping a rectangle of the world, as rectangles
+    // {left, right, top, bottom} (internal use: Entity)
+    _obstaclesIn(left, top, right, bottom, blockedAt, plane) {
+        const cellWidth = this.cellWidth, cellHeight = this.cellHeight, obstacles = [];
+        if (!this.#layers.some((layer) => layer.blocking)) return obstacles;
+        const x = this.#position.x, y = this.#position.y;
+        const first = Math.max(0, Math.floor((left - x) / cellWidth)), last = Math.min(this.#columns - 1, Math.ceil((right - x) / cellWidth) - 1);
+        const firstRow = Math.max(0, Math.floor((top - y) / cellHeight)), lastRow = Math.min(this.#rows - 1, Math.ceil((bottom - y) / cellHeight) - 1);
+        for (let row = firstRow; row <= lastRow; row++) {
+            for (let column = first; column <= last; column++) {
+                if (this.#cellElevation(row * this.#columns + column, plane) < blockedAt) continue;
+                const cellLeft = x + column * cellWidth, cellTop = y + row * cellHeight;
+                obstacles.push({ left: cellLeft, right: cellLeft + cellWidth, top: cellTop, bottom: cellTop + cellHeight });
+            }
+        }
+        return obstacles;
     }
     /**
      * Cell under a point of the world

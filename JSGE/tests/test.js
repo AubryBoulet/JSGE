@@ -231,11 +231,11 @@ await test('entity', async () => {
     check('GameElement.create avec assigns (point 2)', el.hp === 3);
     const warns = [];
     const ow = console.warn; console.warn = (...a) => { warns.push(a[0]); };
-    const e = Entity.create({ sprite: rectSprite(10, 10), gravity: 2, gravityAcceleration: 1 });
+    const e = Entity.create({ sprite: rectSprite(10, 10), gravityAcceleration: 1 });
     e.update(); e.update();
     console.warn = ow;
-    check('gravité retirée : options signalées inconnues, aucune chute', warns.filter(w => String(w).includes('unknown option "gravity')).length === 2 &&
-        !('gravity' in e) && e.position.y === 0, JSON.stringify(warns));
+    check('ancienne gravité : option signalée inconnue, aucune chute', warns.filter(w => String(w).includes('unknown option "gravityAcceleration')).length === 1 &&
+        e.gravity === null && e.position.y === 0, JSON.stringify(warns));
     const falling = Entity.create({ sprite: rectSprite(10, 10), velocity: { x: 0, y: 3 } });
     falling.update(); falling.update();
     check('velocity.y appliquée sans gravité', falling.position.y === 6, falling.position.y);
@@ -1061,7 +1061,7 @@ await test('scene camera / startScene', async () => {
     check('Scene.draw() : sans caméra -> erreur', throws(() => Scene.create().draw()).includes('no camera'));
     check('Scene : caméra invalide', throws(() => Scene.create({ camera: {} })).includes('Invalid camera'));
     check('Scene : script invalide', throws(() => Scene.create({ script: 3 })).includes('Invalid script'));
-    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'objects']) && Scene.create().toJSON().camera === null);
+    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'objects']) && Scene.create().toJSON().camera === null);
 
     // Project export: the scene camera is added and named, the start scene is named
     const menu = Scene.create({ name: 'menu' });
@@ -1202,7 +1202,7 @@ await test('scene goTo', async () => {
     loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
 });
 
-// ---------------------------------------------------------------- Tilesets: Sprite tiles, GameElement tile / solid
+// ---------------------------------------------------------------- Tilesets: Sprite tiles, GameElement tile / elevation
 await test('tiles', async () => {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
@@ -1223,8 +1223,8 @@ await test('tiles', async () => {
     check('Sprite tiles : incompatible avec animate', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, animate: true, tiles: { width: 2, height: 2 } })) &&
         throws(() => { const s = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } }); s.animate = true; }));
     const plain = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } });
-    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0 }) && plain.tileCount === 4 &&
-        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2 }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
+    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0, elevations: {} }) && plain.tileCount === 4 &&
+        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2, elevations: {} }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
     plain.tiles = null;
     check('Sprite tiles : null retire la grille', plain.tiles === null && plain.tileCount === 0);
 
@@ -1252,9 +1252,9 @@ await test('tiles', async () => {
     check('GameElement tile : rotation autour du centre de la tuile', eq(px(c, 11, 11), MAGENTA) && eq(px(c, 27, 27), MAGENTA) && eq(px(c, 31, 20), BLACK),
         JSON.stringify([px(c, 11, 11), px(c, 27, 27), px(c, 31, 20)]));
 
-    // tile / solid values
+    // tile / elevation values
     const el = GameElement.create({ sprite: tileset });
-    check('GameElement : tile null et solid true par défaut', el.tile === null && el.solid === true && same(el._frame, { x: 0, y: 0, width: 36, height: 24 }));
+    check('GameElement : tile null et elevation 1 par défaut', el.tile === null && el.elevation === 1 && same(el._frame, { x: 0, y: 0, width: 36, height: 24 }));
     check('GameElement tile : valeurs invalides refusées', throws(() => { el.tile = 6; }) && throws(() => { el.tile = -1; }) && throws(() => { el.tile = 1.5; }) &&
         throws(() => GameElement.create({ sprite: rectSprite(4, 4), tile: 0 })));
     el.tile = 5;
@@ -1262,12 +1262,12 @@ await test('tiles', async () => {
     el.tile = null;
     el.sprite = rectSprite(4, 4);
     check('GameElement tile : null puis sprite sans tuiles', el.tile === null && el._frame.width === 4);
-    el.solid = false;
-    check('GameElement solid : setter et validation', el.solid === false && throws(() => { el.solid = 'yes'; }) && el.solid === false);
-    const floor = GameElement.create({ sprite: tileset, name: 'grass', tile: 2, solid: false });
-    check('GameElement : toJSON tile / solid', floor.toJSON().tile === 2 && floor.toJSON().solid === false && same(GameElement.create(roundTrip({ ...floor.toJSON(), sprite: tileset })).toJSON(), floor.toJSON()));
+    el.elevation = 0;
+    check('GameElement elevation : setter et validation', el.elevation === 0 && throws(() => { el.elevation = 'high'; }) && throws(() => { el.elevation = Infinity; }) && el.elevation === 0);
+    const floor = GameElement.create({ sprite: tileset, name: 'grass', tile: 2, elevation: 0 });
+    check('GameElement : toJSON tile / elevation', floor.toJSON().tile === 2 && floor.toJSON().elevation === 0 && same(GameElement.create(roundTrip({ ...floor.toJSON(), sprite: tileset })).toJSON(), floor.toJSON()));
 
-    // Project: tiles and tile / solid exported without their default values, then loaded back
+    // Project: tiles and tile / elevation exported without their default values, then loaded back
     const grid = Sprite.create({ name: 'grid', dimensions: { width: 8, height: 8 }, tiles: { width: 4, height: 4 } });
     const level = Scene.create({ name: 'tiles' });
     level.add(GameElement.create({ sprite: grid, name: 'block', tile: 3 }));
@@ -1279,13 +1279,13 @@ await test('tiles', async () => {
     const objects = json.scenes[0].objects;
     check('Project.toJSON : tiles sans margin / spacing à 0', same(sprite('grid').tiles, { width: 4, height: 4 }) && same(sprite('tileset').tiles, { width: 10, height: 10, margin: 1, spacing: 2 }),
         JSON.stringify(json.sprites));
-    check('Project.toJSON : tile / solid par défaut omis', objects[0].tile === 3 && !('solid' in objects[0]) && !('tile' in objects[1]) && !('solid' in objects[1]) &&
-        objects[2].tile === 2 && objects[2].solid === false, JSON.stringify(objects));
+    check('Project.toJSON : tile / elevation par défaut omis', objects[0].tile === 3 && !('elevation' in objects[0]) && !('tile' in objects[1]) && !('elevation' in objects[1]) &&
+        objects[2].tile === 2 && objects[2].elevation === 0, JSON.stringify(objects));
     let loaded;
     await warnings(async () => { loaded = await Project.load(json); });
     const back = loaded.scene('tiles');
-    check('Project.load : tiles / tile / solid relus', loaded.sprite('grid').tileCount === 4 && back.get('block').tile === 3 && back.get('block').solid === true &&
-        back.get('plain').tile === null && back.get('grass').tile === 2 && back.get('grass').solid === false);
+    check('Project.load : tiles / tile / elevation relus', loaded.sprite('grid').tileCount === 4 && back.get('block').tile === 3 && back.get('block').elevation === 1 &&
+        back.get('plain').tile === null && back.get('grass').tile === 2 && back.get('grass').elevation === 0);
     let json2;
     await warnings(() => { json2 = roundTrip(loaded); });
     check('Project : aller-retour tiles identique', same(json2, json), JSON.stringify(json2).slice(0, 300));
@@ -1445,6 +1445,431 @@ await test('smoothing', async () => {
     check('TileMap smoothing true + caméra nette : bords nets', eq(edge(), RED), JSON.stringify(edge()));
     check('TileMap smoothing : validé, exporté', throws(() => { map.smoothing = 1; }) && map.toJSON().smoothing === true &&
         TileMap.create({ ...roundTrip(map.toJSON()), tileset }).smoothing === true);
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- Blocking: Entity blockedAt / elevations
+await test('blocking', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Tiles of 10 px: 0 grass (elevation 0), 1 crate (1), 2 wall (3)
+    const tileset = Sprite.create({ name: 'blocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 3 } } });
+    check('Sprite tiles : elevations', tileset.tileElevation(0) === 0 && tileset.tileElevation(1) === 1 && tileset.tileElevation(2) === 3 && same(tileset.tiles.elevations, { 1: 1, 2: 3 }));
+    check('Sprite tiles : elevations validées', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2, elevations: { a: 1 } } })) &&
+        throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2, elevations: { 1: 'x' } } })));
+    const c = makeCanvas(200, 100, 'blocking');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const map = TileMap.create({ tileset, columns: 20, rows: 10, layers: [{ name: 'ground' }, { name: 'walls' }] });
+    map.fill(0, { layer: 'ground' });
+    map.fill(2, { layer: 'walls', column: 10, rows: 10, columns: 1 });   // wall: x 100..110
+    map.setTile(5, 2, 1, 'walls');                                       // crate: x 50..60, y 20..30
+    check('TileMap : elevationAt', map.elevationAt(10, 0) === 3 && map.elevationAt(5, 2) === 1 && map.elevationAt(0, 0) === 0);
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entity, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); entity.draw(cam); }); };
+    const box = rectSprite(8, 8, 'blue');
+
+    // Stopped against the wall, the whole way checked (no tunnelling at high speed)
+    const player = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 80, y: 1 }, velocity: { x: 5, y: 0 } });
+    await run(player, 4);
+    check('blocage : arrêté contre le mur', player.position.x === 92 && player.blocked.right && !player.blocked.left, `${player.position.x} ${JSON.stringify(player.blocked)}`);
+    await run(player);
+    check('blocage : reste contre le mur', player.position.x === 92 && player.blocked.right);
+    player.position = { x: 10, y: 1 }; player.velocity = { x: 300, y: 0 };
+    await run(player);
+    check('blocage : pas de traversée à grande vitesse', player.position.x === 92, String(player.position.x));
+    // Sliding along the wall
+    player.position = { x: 90, y: 1 }; player.velocity = { x: 4, y: 3 };
+    await run(player);
+    check('blocage : glisse le long du mur', player.position.x === 92 && player.position.y === 4 && player.blocked.right && !player.blocked.bottom, JSON.stringify(player.position));
+    // Left / top sides
+    player.position = { x: 112, y: 1 }; player.velocity = { x: -5, y: -5 };
+    await run(player);
+    check('blocage : côté gauche / haut (bord de carte non bloquant)', player.position.x === 110 && player.position.y === -4 && player.blocked.left && !player.blocked.top, JSON.stringify(player.position));
+
+    // Elevations: the crate (1) stops the player (blockedAt 1) but not an arrow (blockedAt 2); the wall (3) stops both
+    const arrow = Entity.create({ sprite: box, physic: true, blockedAt: 2, position: { x: 40, y: 21 }, velocity: { x: 6, y: 0 } });
+    player.position = { x: 40, y: 21 }; player.velocity = { x: 6, y: 0 };
+    await run(player, 2); await run(arrow, 2);
+    check('hauteurs : la caisse arrête le joueur', player.position.x === 42 && player.blocked.right, String(player.position.x));
+    check('hauteurs : la flèche passe au-dessus', arrow.position.x === 52 && !arrow.blocked.right, String(arrow.position.x));
+    await run(arrow, 10);
+    check('hauteurs : le mur arrête la flèche', arrow.position.x === 92 && arrow.blocked.right, String(arrow.position.x));
+    // Not blocked: no physic, blockedAt null, layer not blocking
+    const ghost = Entity.create({ sprite: box, blockedAt: 1, position: { x: 90, y: 1 }, velocity: { x: 5, y: 0 } });
+    const free = Entity.create({ sprite: box, physic: true, position: { x: 90, y: 1 }, velocity: { x: 5, y: 0 } });
+    await run(ghost); await run(free);
+    check('blocage : seulement avec physic et blockedAt', ghost.position.x === 95 && free.position.x === 95 && free.blockedAt === null);
+    map.layer('walls').blocking = false;
+    player.position = { x: 90, y: 1 }; player.velocity = { x: 5, y: 0 };
+    await run(player);
+    check('blocage : calque non bloquant ignoré', player.position.x === 95 && map.elevationAt(10, 0) === 0);
+    map.layer('walls').blocking = true;
+    // Inside an obstacle: can move out
+    player.position = { x: 101, y: 1 }; player.velocity = { x: 5, y: 0 };
+    await run(player);
+    check('blocage : sort d\'un obstacle dans lequel il est', player.position.x === 106, String(player.position.x));
+
+    // GameElements: elevation, contact calls onCollision, off-screen elements still block
+    const hits = [];
+    const crate = GameElement.create({ sprite: rectSprite(10, 10), position: { x: 150, y: 60 }, onCollision: (entity, el) => hits.push(el) });
+    const flat = GameElement.create({ sprite: rectSprite(10, 10), position: { x: 130, y: 60 }, elevation: 0 });
+    const far = GameElement.create({ sprite: rectSprite(10, 10), position: { x: 260, y: 80 } });
+    scene.add(crate); scene.add(flat); scene.add(far);
+    player.position = { x: 120, y: 61 }; player.velocity = { x: 5, y: 0 };
+    await run(player, 6);
+    check('GameElement : elevation 0 traversé, elevation 1 arrête', player.position.x === 142 && player.blocked.right, String(player.position.x));
+    check('GameElement : onCollision au contact bloquant', hits.length > 0 && hits.every((h) => h === crate), String(hits.length));
+    player.position = { x: 230, y: 81 }; player.velocity = { x: 30, y: 0 };
+    await run(player);
+    check('GameElement : bloque aussi hors du champ de la caméra', player.position.x === 252, String(player.position.x));
+    // Falling on a ground: blocked.bottom
+    player.position = { x: 150, y: 40 }; player.velocity = { x: 0, y: 7 };
+    await run(player, 4);
+    check('blocage : posé sur un sol (blocked.bottom)', player.position.y === 52 && player.blocked.bottom, String(player.position.y));
+    check('blockedAt : validé', throws(() => { player.blockedAt = 0; }) && throws(() => { player.blockedAt = '1'; }) && (() => { player.blockedAt = null; player.blockedAt = 1; return true; })());
+
+    // JSON
+    map.layer('walls').blocking = false;
+    const level = Scene.create({ name: 'blocking' });
+    level.add(map); level.add(Entity.create({ sprite: box, name: 'hero', physic: true, blockedAt: 1 }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); });
+    const objects = json.scenes[0].objects;
+    check('Project.toJSON : elevations, blockedAt, blocking', same(json.sprites.find((s) => s.name === 'blocks').tiles, { width: 10, height: 10, elevations: { 1: 1, 2: 3 } }) &&
+        objects[1].blockedAt === 1 && objects[0].layers[1].blocking === false && !('blocking' in objects[0].layers[0]), JSON.stringify([json.sprites, objects[1], objects[0].layers.map((l) => l.blocking)]));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    check('Project.load : elevations, blockedAt, blocking relus', loaded.sprite('blocks').tileElevation(2) === 3 && loaded.scene('blocking').get('hero').blockedAt === 1 &&
+        loaded.scene('blocking')._items[0].el.layer('walls').blocking === false);
+    cam.deleteCamera(cam);
+});
+
+await test('gravity', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Tiles of 10 px: 0 empty, 1 block (elevation 1). Floor on row 9 (y 90..100), wall on column 19 (x 190..200)
+    const tileset = Sprite.create({ name: 'gblocks', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    const c = makeCanvas(200, 100, 'gravity');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const map = TileMap.create({ tileset, columns: 20, rows: 10 });
+    map.fill(1, { row: 9, rows: 1 });
+    map.fill(1, { column: 19, columns: 1 });
+    map.setTile(3, 0, 1); // Ceiling: x 30..40, y 0..10
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entity, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); entity.draw(cam); }); };
+    const box = rectSprite(8, 8, 'blue');
+
+    // Fall: the fall speed grows by the gravity each update
+    const lands = [];
+    const player = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 10, y: 20 }, gravity: { y: 1 }, onLand: (entity, speed) => lands.push(speed) });
+    await run(player, 3);
+    check('gravité : chute accélérée', player.position.y === 26 && player.fallSpeed === 3 && !player.grounded, `${player.position.y} ${player.fallSpeed}`);
+    player.maxFallSpeed = 4;
+    await run(player, 3);
+    check('gravité : maxFallSpeed', player.position.y === 38 && player.fallSpeed === 4, `${player.position.y} ${player.fallSpeed}`);
+    // Landing on the floor
+    await run(player, 20);
+    check('gravité : posé sur le sol', player.position.y === 82 && player.grounded && player.blocked.bottom && player.fallSpeed === 0, `${player.position.y} ${player.fallSpeed}`);
+    check('onLand : appelé une fois avec la vitesse', lands.length === 1 && lands[0] > 0, JSON.stringify(lands));
+    await run(player, 3);
+    check('gravité : reste au sol, onLand pas rappelé', player.position.y === 82 && player.grounded && lands.length === 1);
+    // Walking on the ground keeps grounded
+    player.velocity = { x: 2, y: 0 };
+    await run(player, 2);
+    check('gravité : marche au sol', player.position.x === 14 && player.position.y === 82 && player.grounded, JSON.stringify(player.position));
+    player.velocity = { x: 0, y: 0 };
+    // Jump
+    player.jump(5);
+    await run(player);
+    check('jump : part contre la gravité', player.position.y === 78 && player.fallSpeed === -4 && !player.grounded, `${player.position.y} ${player.fallSpeed}`);
+    await run(player, 20);
+    check('jump : retombe au sol, onLand', player.position.y === 82 && player.grounded && lands.length === 2, `${player.position.y} ${lands}`);
+    // Ceiling: the jump stops against it
+    player.position = { x: 31, y: 30 }; player.fallSpeed = 0;
+    player.jump(25);
+    await run(player);
+    check('jump : arrêté par un plafond', player.position.y === 10 && player.fallSpeed === 0 && player.blocked.top && !player.grounded, `${player.position.y} ${player.fallSpeed}`);
+
+    // Other directions
+    const up = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 32, y: 30 }, gravity: { y: -2 } });
+    await run(up, 10);
+    check('gravité vers le haut : posé au plafond', up.position.y === 10 && up.grounded && up.blocked.top, String(up.position.y));
+    const side = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 150, y: 40 }, gravity: { x: 3 } });
+    await run(side, 10);
+    check('gravité vers la droite : contre le mur', side.position.x === 182 && side.grounded && side.blocked.right, String(side.position.x));
+    side.jump(6);
+    await run(side);
+    check('gravité vers la droite : jump vers la gauche', side.position.x === 179 && !side.grounded, String(side.position.x));
+
+    // No physic: no gravity. No blockedAt: falls forever
+    const ghost = Entity.create({ sprite: box, position: { x: 60, y: 20 }, gravity: { y: 1 } });
+    await run(ghost, 3);
+    check('gravité : ignorée sans physic', ghost.position.y === 20 && !ghost.grounded);
+    const debris = Entity.create({ sprite: box, physic: true, position: { x: 60, y: 20 }, gravity: { y: 5 } });
+    await run(debris, 10);
+    check('gravité : sans blockedAt, traverse le sol', debris.position.y > 100 && !debris.grounded, String(debris.position.y));
+    // Created on the ground: onLand not called at the first update
+    let landed = 0;
+    const standing = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 100, y: 82 }, gravity: { y: 1 }, onLand: () => landed++ });
+    await run(standing, 2);
+    check('onLand : pas appelé au départ', standing.grounded && landed === 0);
+
+    // Validation
+    check('gravity : validée', throws(() => { player.gravity = { x: 1, y: 1 }; }) && throws(() => { player.gravity = { z: 1 }; }) &&
+        throws(() => { player.gravity = { y: '1' }; }) && throws(() => { player.gravity = 2; }));
+    player.gravity = { x: 0, y: 0 };
+    check('gravity : {x:0,y:0} = pas de gravité', player.gravity === null && throws(() => player.jump(3)));
+    player.gravity = { x: 0, y: 2 };
+    check('gravity : getter sur un axe', JSON.stringify(player.gravity) === '{"y":2}');
+    check('maxFallSpeed / jump / onLand : validés', throws(() => { player.maxFallSpeed = 0; }) && throws(() => player.jump(0)) &&
+        throws(() => { player.onLand = 3; }) && throws(() => { player.fallSpeed = NaN; }));
+
+    // JSON
+    const handlers = { land() {} };
+    const level = Scene.create({ name: 'gravity' });
+    level.add(Entity.create({ sprite: box, name: 'hero', physic: true, blockedAt: 1, gravity: { y: 0.5 }, maxFallSpeed: 8, onLand: handlers.land }));
+    level.add(Entity.create({ sprite: box, name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level], handlers })); });
+    const [hero, plain] = json.scenes[0].objects;
+    check('Project.toJSON : gravity, maxFallSpeed, onLand', JSON.stringify(hero.gravity) === '{"y":0.5}' && hero.maxFallSpeed === 8 && hero.onLand === 'land' &&
+        !('gravity' in plain) && !('maxFallSpeed' in plain) && !('onLand' in plain), JSON.stringify([hero, plain]));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json, { handlers }); });
+    const back = loaded.scene('gravity').get('hero');
+    check('Project.load : gravity, maxFallSpeed, onLand relus', back.gravity.y === 0.5 && back.maxFallSpeed === 8 && back.onLand === handlers.land);
+    cam.deleteCamera(cam);
+});
+
+await test('bounds', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(100, 100, 'bounds');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'blue');
+    const left = [];
+    const scene = Scene.create({ bounds: { x: 0, y: 0, width: 100, height: 100 }, onLeaveBounds: (obj, sc) => { left.push([obj.name, sc === scene]); return obj.name === 'player' ? false : undefined; } });
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    const inScene = (obj) => scene._items.some(({ el }) => el === obj);
+
+    // An arrow leaving the world on the right: destroyed once entirely out
+    const arrow = Entity.create({ sprite: box, name: 'arrow', position: { x: 85, y: 10 }, velocity: { x: 5, y: 0 } });
+    scene.add(arrow);
+    await run(2);
+    check('bounds : partiellement sortie, gardée', inScene(arrow) && left.length === 0, String(arrow.position.x));
+    await run(3);
+    check('bounds : entièrement sortie, détruite', !inScene(arrow) && left.length === 1 && left[0][0] === 'arrow' && left[0][1], JSON.stringify(left));
+    // Falling debris (gravity, no blockedAt), any side
+    const debris = Entity.create({ sprite: box, name: 'debris', physic: true, position: { x: 40, y: 80 }, gravity: { y: 2 } });
+    scene.add(debris);
+    await run(10);
+    check('bounds : débris tombé détruit', !inScene(debris) && left.at(-1)[0] === 'debris');
+    // onLeaveBounds returns false: kept, called once per exit
+    left.length = 0;
+    const player = Entity.create({ sprite: box, name: 'player', position: { x: -20, y: 10 } });
+    scene.add(player);
+    await run(3);
+    check('bounds : false garde l’entité, un seul appel', inScene(player) && left.length === 1, JSON.stringify(left));
+    player.position = { x: 10, y: 10 }; await run();
+    player.position = { x: 10, y: 200 }; await run(2);
+    check('bounds : rappelé à chaque nouvelle sortie', inScene(player) && left.length === 2, JSON.stringify(left));
+    // GameElement: never destroyed, onLeaveBounds called once
+    left.length = 0;
+    const crate = GameElement.create({ sprite: box, name: 'crate', position: { x: 50, y: 50 } });
+    scene.add(crate);
+    await run();
+    crate.position = { x: 150, y: 50 };
+    await run(3);
+    check('bounds : GameElement signalé, pas détruit', inScene(crate) && left.length === 1 && left[0][0] === 'crate', JSON.stringify(left));
+    // No callback: destroyed silently. No bounds: nothing happens
+    const plain = Scene.create({ bounds: { x: 0, y: 0, width: 100, height: 100 } });
+    const lost = Entity.create({ sprite: box, position: { x: 500, y: 0 } });
+    plain.add(lost);
+    await frame(cam, () => plain.draw(cam));
+    check('bounds : sans callback, détruite', plain._items.length === 0);
+    const free = Scene.create();
+    const far = Entity.create({ sprite: box, position: { x: 5000, y: 0 } });
+    free.add(far);
+    await frame(cam, () => free.draw(cam));
+    check('bounds : null, aucune limite', free._items.length === 1 && free.bounds === null);
+    check('bounds : validées', throws(() => { free.bounds = { x: 0, y: 0, width: 0, height: 10 }; }) && throws(() => { free.bounds = { x: 0, y: 0, width: 10 }; }) &&
+        throws(() => { free.bounds = [0, 0, 1, 1]; }) && throws(() => { free.onLeaveBounds = 3; }));
+
+    // destroy(): removed from every scene
+    const shared = Entity.create({ sprite: box });
+    const s1 = Scene.create(), s2 = Scene.create();
+    s1.add(shared); s2.add(shared);
+    shared.destroy();
+    check('Entity.destroy : retirée de toutes ses scènes', s1._items.length === 0 && s2._items.length === 0);
+
+    // JSON
+    const handlers = { out() {} };
+    const level = Scene.create({ name: 'world', bounds: { x: -10, y: 0, width: 400, height: 300 }, onLeaveBounds: handlers.out });
+    const other = Scene.create({ name: 'other' });
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level, other], handlers })); });
+    check('Project.toJSON : bounds, onLeaveBounds', JSON.stringify(json.scenes[0].bounds) === '{"x":-10,"y":0,"width":400,"height":300}' &&
+        json.scenes[0].onLeaveBounds === 'out' && !('bounds' in json.scenes[1]) && !('onLeaveBounds' in json.scenes[1]), JSON.stringify(json.scenes));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json, { handlers }); });
+    check('Project.load : bounds, onLeaveBounds relus', loaded.scene('world').bounds.width === 400 && loaded.scene('world').onLeaveBounds === handlers.out &&
+        loaded.scene('other').bounds === null);
+    cam.deleteCamera(cam);
+});
+
+await test('entity blocking', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(200, 100, 'entityblocking');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'blue');
+    const scene = Scene.create();
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+
+    // A guard (elevation 1) stops the player (blockedAt 1)
+    const guard = Entity.create({ sprite: box, physic: true, elevation: 1, position: { x: 100, y: 10 } });
+    const player = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 70, y: 10 }, velocity: { x: 4, y: 0 } });
+    scene.add(guard); scene.add(player);
+    await run(10);
+    check('entités : arrêté par une autre entité', player.position.x === 90 && player.blocked.right, String(player.position.x));
+    // Touching counts as a collision for addColisionWithEntity, on both sides
+    let hits = 0, hitsBack = 0;
+    player.addColisionWithEntity(guard, () => hits++);
+    guard.addColisionWithEntity(player, () => hitsBack++);
+    await run(2);
+    check('entités : collision au contact (les deux sens)', hits >= 2 && hitsBack >= 1, `${hits} ${hitsBack}`);
+    player.removeColisionWithEntity(guard); guard.removeColisionWithEntity(player);
+    // An arrow (blockedAt 2) flies over the guard (elevation 1)
+    const arrow = Entity.create({ sprite: box, physic: true, blockedAt: 2, position: { x: 80, y: 30 }, velocity: { x: 5, y: 0 } });
+    guard.position = { x: 100, y: 30 };
+    scene.add(arrow);
+    await run(6);
+    check('entités : la flèche passe au-dessus du garde', arrow.position.x === 110, String(arrow.position.x));
+    scene.remove(arrow);
+    // No elevation: blocks nobody
+    guard.position = { x: 100, y: 10 };
+    guard.elevation = null;
+    player.position = { x: 90, y: 10 };
+    await run(5);
+    check('entités : elevation null, ne bloque pas', player.position.x === 110 && !player.blocked.right, String(player.position.x));
+    // Other plane: no blocking
+    guard.elevation = 1;
+    player.position = { x: 70, y: 10 }; player.plane = 1;
+    await run(10);
+    check('entités : plans différents, pas de blocage', player.position.x === 110, String(player.position.x));
+    player.plane = 0;
+    player.position = { x: 70, y: 10 };
+    await run(10);
+    check('entités : même plan, blocage', player.position.x === 90);
+    // Standing on another entity (gravity)
+    player.velocity = { x: 0, y: 0 };
+    const crate = Entity.create({ sprite: box, physic: true, elevation: 1, position: { x: 30, y: 60 } });
+    const jumper = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 30, y: 10 }, gravity: { y: 1 } });
+    scene.add(crate); scene.add(jumper);
+    await run(15);
+    check('entités : debout sur une entité (grounded)', jumper.position.y === 50 && jumper.grounded, String(jumper.position.y));
+    // An entity is never blocked by itself; drawn directly (no scene) it blocks too
+    const self = Entity.create({ sprite: box, physic: true, blockedAt: 1, elevation: 1, position: { x: 150, y: 80 }, velocity: { x: 1, y: 0 } });
+    scene.add(self);
+    await run(2);
+    check('entités : pas bloquée par elle-même', self.position.x === 152);
+    scene.remove(self);
+    const wall = Entity.create({ sprite: box, physic: true, elevation: 2, position: { x: 170, y: 80 } });
+    const walker = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 150, y: 80 }, velocity: { x: 3, y: 0 } });
+    for (let i = 0; i < 5; i++) await frame(cam, () => { wall.draw(cam); walker.draw(cam); });
+    check('entités : dessinée sans scène, bloque aussi', walker.position.x === 160, String(walker.position.x));
+
+    // Validation, JSON
+    check('elevation / plane : validés', throws(() => { guard.elevation = '1'; }) && throws(() => { guard.plane = 1.5; }) && throws(() => { guard.plane = null; }));
+    const level = Scene.create({ name: 'eb' });
+    level.add(Entity.create({ sprite: box, name: 'guard', elevation: 2, plane: 1 }));
+    level.add(Entity.create({ sprite: box, name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); });
+    const [g, p] = json.scenes[0].objects;
+    check('Project.toJSON : elevation, plane', g.elevation === 2 && g.plane === 1 && !('elevation' in p) && !('plane' in p), JSON.stringify([g, p]));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    const back = loaded.scene('eb').get('guard');
+    check('Project.load : elevation, plane relus', back.elevation === 2 && back.plane === 1 && loaded.scene('eb').get('plain').elevation === null);
+    cam.deleteCamera(cam);
+});
+
+await test('element planes', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(200, 100, 'planes');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'blue');
+    // Tiles of 10 px: 0 deck (elevation 0), 1 water / railing (elevation 1)
+    const tileset = Sprite.create({ name: 'bridge', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    const map = TileMap.create({ tileset, columns: 20, rows: 10, layers: [{ name: 'water', plane: 0 }, { name: 'bridge', plane: 1 }] });
+    map.fill(1, { layer: 'water', column: 10, columns: 1 });                 // water: x 100..110
+    map.fill(1, { layer: 'bridge', column: 5, row: 0, columns: 10, rows: 1 }); // railing: y 0..10
+    check('TileLayer plane : lu', map.layer('water').plane === 0 && map.layer('bridge').plane === 1 && TileMap.create({ tileset, columns: 1, rows: 1 }).layer(0).plane === null);
+    check('elevationAt avec plan', map.elevationAt(10, 3) === 1 && map.elevationAt(10, 3, 1) === 0 && map.elevationAt(10, 3, 0) === 1 && map.elevationAt(7, 0, 0) === 0 && map.elevationAt(7, 0, 1) === 1);
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entity, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); entity.draw(cam); }); };
+
+    // Plane 0: stopped by the water. Plane 1: crosses it on the bridge
+    const player = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 80, y: 30 }, velocity: { x: 5, y: 0 } });
+    await run(player, 6);
+    check('calque plan 0 : bloque le plan 0', player.position.x === 90 && player.blocked.right, String(player.position.x));
+    player.plane = 1;
+    await run(player, 6);
+    check('calque plan 0 : ne bloque pas le plan 1', player.position.x === 120, String(player.position.x));
+    // The railing (plane 1) blocks plane 1, not plane 0
+    player.velocity = { x: 0, y: -5 }; player.position = { x: 60, y: 30 };
+    await run(player, 6);
+    check('calque plan 1 : bloque le plan 1', player.position.y === 10 && player.blocked.top, String(player.position.y));
+    player.plane = 0;
+    await run(player, 2);
+    check('calque plan 1 : ne bloque pas le plan 0', player.position.y === 0, String(player.position.y));
+    // A layer without plane blocks every plane
+    map.layer('water').plane = null;
+    player.plane = 1; player.position = { x: 80, y: 30 }; player.velocity = { x: 5, y: 0 };
+    await run(player, 6);
+    check('calque plan null : bloque tous les plans', player.position.x === 90, String(player.position.x));
+    map.layer('water').plane = 0;
+
+    // GameElement plane
+    const marked = [];
+    const crate = GameElement.create({ sprite: box, plane: 1, position: { x: 160, y: 60 }, onCollision: (entity) => marked.push(entity.plane) });
+    scene.add(crate);
+    player.plane = 0; player.position = { x: 140, y: 60 }; player.velocity = { x: 5, y: 0 };
+    await run(player, 4);
+    check('GameElement plan 1 : ne bloque pas le plan 0, onCollision quand même', player.position.x === 160 && marked.includes(0), `${player.position.x} ${marked}`);
+    player.plane = 1; player.position = { x: 140, y: 60 };
+    await run(player, 4);
+    check('GameElement plan 1 : bloque le plan 1', player.position.x === 150 && player.blocked.right, String(player.position.x));
+    crate.plane = null; player.plane = 7; player.position = { x: 140, y: 60 };
+    await run(player, 4);
+    check('GameElement plan null : bloque tous les plans', player.position.x === 150);
+    // Marker changing the plane (game code)
+    const marker = GameElement.create({ sprite: box, elevation: 0, position: { x: 30, y: 80 }, onCollision: (entity) => { entity.plane = 1; } });
+    scene.add(marker);
+    player.plane = 0; player.position = { x: 15, y: 80 }; player.velocity = { x: 5, y: 0 };
+    await run(player, 3);
+    check('marqueur : onCollision change le plan', player.plane === 1);
+
+    check('plane : validé', throws(() => { crate.plane = 1.5; }) && throws(() => { map.layer(0).plane = '1'; }) && throws(() => map.elevationAt(0, 0, 0.5)));
+    // JSON
+    crate.plane = 2;
+    const level = Scene.create({ name: 'pl' });
+    level.add(map); level.add(crate);
+    level.add(GameElement.create({ sprite: box, name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); });
+    const [m, cr, plain] = json.scenes[0].objects;
+    check('Project.toJSON : plane des éléments et calques', cr.plane === 2 && !('plane' in plain) && m.layers[0].plane === 0 && m.layers[1].plane === 1, JSON.stringify([cr, plain, m.layers.map((l) => l.plane)]));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json); });
+    const items = loaded.scene('pl')._items;
+    check('Project.load : plane relus', items[1].el.plane === 2 && items[2].el.plane === null && items[0].el.layer('bridge').plane === 1);
     cam.deleteCamera(cam);
 });
 

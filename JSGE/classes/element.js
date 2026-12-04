@@ -1,6 +1,6 @@
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
-import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
+import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 
 class GameElement {
     #sprite;
@@ -13,7 +13,8 @@ class GameElement {
     #name = null;
     #onCollision;
     #tile = null; // Number of the tile of the sprite drawn, null for the whole sprite
-    #solid = true;
+    #elevation = 1;
+    #plane = null; // Plane of the entities the element blocks, null: every plane
     #scenes = new Set(); // Scenes in which this element has been placed
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
@@ -30,8 +31,10 @@ class GameElement {
      * @param {Sprite} options.sprite - The sprite of the element (cannot be animated)
      * @param {number} options.tile - Number of the tile drawn when the sprite is cut into tiles (see Sprite tiles),
      *   null for the whole sprite (default null)
-     * @param {boolean} options.solid - The element blocks the entities with physic (wall, obstacle), false for a
-     *   decor they go through (grass...) (default true)
+     * @param {number} options.elevation - Height of the element: it blocks the entities whose blockedAt is <= elevation
+     *   (default 1, 0 for a decor nothing bumps into)
+     * @param {number} options.plane - The element blocks only the entities of this plane (see Entity plane),
+     *   null: every plane (default null)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
      * @param {number} options.scale - Scale of the sprite (default 1)
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
@@ -49,7 +52,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'solid', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -69,7 +72,8 @@ class GameElement {
             name: this.name,
             sprite: this.sprite?.name ?? null,
             tile: this.tile,
-            solid: this.solid,
+            elevation: this.elevation,
+            plane: this.plane,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,
@@ -163,12 +167,24 @@ class GameElement {
         this.#tile = tile;
     }
     /**
-     * The element blocks the entities with physic (wall, obstacle...), false for a decor they go through
-     * (a field of grass in a top-down game...)
+     * Height of the element: it blocks the entities with physic whose blockedAt is lower or equal (see Entity blockedAt).
+     * Example: a crate of elevation 1 blocks a player (blockedAt 1) but lets the arrows (blockedAt 2) fly over it.
+     * 0: a decor nothing bumps into.
      */
-    set solid(solid) {
-        if(typeof solid !== 'boolean') throw new Error('Invalid solid, must be a boolean');
-        this.#solid = solid;
+    set elevation(elevation) {
+        if(typeof elevation !== 'number' || !Number.isFinite(elevation)) throw new Error('Invalid elevation, must be a finite number');
+        this.#elevation = elevation;
+    }
+    /**
+     * Plane of the entities the element blocks (see Entity plane): the railings of a bridge on plane 1 do not block a boat
+     * passing under it on plane 0. null: every plane. Only the blocking depends on it, not onCollision.
+     */
+    set plane(plane) {
+        if(plane !== null && !Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer or null');
+        this.#plane = plane;
+    }
+    get plane() {
+        return this.#plane;
     }
     set position(position) {
         this.#position = position;
@@ -209,8 +225,8 @@ class GameElement {
     get tile() {
         return this.#tile;
     }
-    get solid() {
-        return this.#solid;
+    get elevation() {
+        return this.#elevation;
     }
     // Part of the image drawn {x, y, width, height}: the tile, or the whole sprite (internal use)
     get _frame() {
@@ -242,6 +258,12 @@ class GameElement {
     }
     get onCollision(){
         return this.#onCollision;
+    }
+    // Hitbox in world coordinates {left, right, top, bottom}: the frame, moved by the rotation (internal use: Scene bounds)
+    get _hitBox(){
+        const frame = this._frame;
+        const {x, y} = this.#position;
+        return moveBox(this, {left: x, right: x + frame.width * this.#scale, top: y, bottom: y + frame.height * this.#scale});
     }
     // True while the element is placed in at least one scene
     get _inScene(){
