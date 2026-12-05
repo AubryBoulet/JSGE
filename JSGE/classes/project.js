@@ -20,8 +20,8 @@ const CALLBACKS = {
     Scene: ['onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'],
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
-    GameElement: ['onCollision'],
-    Entity: ['onLand'],
+    GameElement: ['onCollision', 'onUpdate'],
+    Entity: ['onLand', 'onUpdate'],
     ParticleEmitter: [],
     TileMap: [],
 };

@@ -18,6 +18,8 @@ class GameElement {
     #visible = true; // false: not drawn, still blocks and collides (invisible wall, trigger zone)
     #opacity = 1;
     #scenes = new Set(); // Scenes in which this element has been placed
+    #onUpdate = null;
+    #destroyed = false; // destroy() removed it from its scenes: not drawn until it is added again
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
     // Use GameElement.create()
@@ -46,6 +48,7 @@ class GameElement {
      * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
      * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
      * @param {Function} options.onCollision - Called when an entity with physic collides with the element: onCollision(entity, element) (default null)
+     * @param {Function} options.onUpdate - Behaviour of the element, called on each frame of the scene: onUpdate(element) (default null, see onUpdate)
      * @param {string} options.name - Name of the element (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods (optional)
      * @returns {GameElement}
@@ -56,7 +59,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -91,6 +94,7 @@ class GameElement {
     }
     // Called by Scene.add / Scene.remove to keep track of the scenes containing this element
     _addScene(scene){
+        this.#destroyed = false;
         this.#scenes.add(scene);
     }
     _removeScene(scene){
@@ -100,6 +104,7 @@ class GameElement {
      * Remove the element from every scene it was placed in
      */
     destroy(){
+        if(this.#scenes.size) this.#destroyed = true; // Not drawn in this frame (destroyed in its onUpdate)
         // Iterate over a copy: scene.remove() modifies #scenes
         [...this.#scenes].forEach((scene)=>scene.remove(this));
         this.#scenes.clear();
@@ -127,6 +132,11 @@ class GameElement {
         // The sprite was made animated after it was given to the element
         if(this.sprite.animate){
             throw new Error('GameElement cannot be animated: use an Entity for an animated sprite');
+        }
+        if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
+        if(this.#onUpdate){
+            this.#onUpdate(this);
+            if(this.#destroyed) return;
         }
         if(!this.#visible || this.#opacity <= 0) return;
         const dimension = this._frame;
@@ -238,6 +248,18 @@ class GameElement {
      * Callback called at each update of an entity (with physic enabled) colliding with this element,
      * while the element is visible by a camera: callback(entity, element). Set null to remove it.
      */
+    /**
+     * Behaviour of the element: callback(element), called on each frame of the scene, before the element is drawn, even
+     * when it is hidden or out of the view. An element destroyed in it (element.destroy()) is not drawn. Set null to remove it.
+     */
+    get onUpdate(){
+        return this.#onUpdate;
+    }
+    set onUpdate(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onUpdate callback, must be a function or null');
+        this.#onUpdate = callback || null;
+    }
     set onCollision(callback){
         if(callback !== null && callback !== undefined && typeof callback !== 'function')
             throw new Error('Invalid onCollision callback, must be a function or null');

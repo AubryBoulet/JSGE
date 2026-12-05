@@ -1649,6 +1649,62 @@ await test('gravity', async () => {
     cam.deleteCamera(cam);
 });
 
+await test('onUpdate', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(100, 100, 'onUpdate');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'red');
+    const calls = [];
+    const scene = Scene.create({ onUpdate: () => calls.push('scene') });
+    // The velocity set in onUpdate applies in the same frame (called before the move)
+    const walker = Entity.create({ sprite: box, name: 'walker', onUpdate: (e) => { calls.push('entity:' + e.position.x); e.velocity = { x: 2, y: 0 }; } });
+    const hidden = Entity.create({ sprite: box, visible: false, onUpdate: () => calls.push('hidden') });
+    const manual = Entity.create({ sprite: box, autoUpdate: false, onUpdate: () => calls.push('manual') });
+    const far = GameElement.create({ sprite: box, position: { x: 500, y: 500 }, onUpdate: (el) => calls.push('element:' + (el === far)) });
+    [walker, hidden, manual, far].forEach((obj) => scene.add(obj));
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    await run();
+    check('onUpdate : scène puis objets, avant le déplacement', calls[0] === 'scene' && calls.includes('entity:0') && walker.position.x === 2, JSON.stringify(calls));
+    check('onUpdate : entité cachée et élément hors de la vue appelés', calls.includes('hidden') && calls.includes('element:true'));
+    check('onUpdate : pas appelé sans autoUpdate', !calls.includes('manual'));
+    manual.update();
+    check('onUpdate : appelé par update()', calls.includes('manual'));
+    await run(2);
+    check('onUpdate : une fois par image', calls.filter((x) => x === 'scene').length === 3 && calls.filter((x) => x.startsWith('entity')).length === 3 && walker.position.x === 6);
+
+    // Destroyed in its own onUpdate: no move, not drawn in this frame
+    const doomed = Entity.create({ sprite: box, name: 'doomed', position: { x: 50, y: 50 }, velocity: { x: 5, y: 0 }, onUpdate: (e) => e.destroy() });
+    const vanishing = GameElement.create({ sprite: box, name: 'vanishing', position: { x: 20, y: 70 }, onUpdate: (el) => el.destroy() });
+    scene.add(doomed); scene.add(vanishing);
+    await run();
+    check('onUpdate : entité détruite, ni déplacée ni dessinée', doomed.position.x === 50 && !scene.get('doomed') && eq(px(c, 55, 55), BLACK), JSON.stringify(px(c, 55, 55)));
+    check('onUpdate : élément détruit, pas dessiné', !scene.get('vanishing') && eq(px(c, 25, 75), BLACK), JSON.stringify(px(c, 25, 75)));
+    // Added again: updated and drawn again
+    doomed.onUpdate = null;
+    scene.add(doomed);
+    await run();
+    check('onUpdate : ajoutée à nouveau, mise à jour et dessinée', doomed.position.x === 55 && eq(px(c, 57, 55), RED), JSON.stringify(px(c, 57, 55)));
+    check('onUpdate : validé', throws(() => { walker.onUpdate = 3; }) && throws(() => { far.onUpdate = 'x'; }) &&
+        throws(() => Entity.create({ sprite: box, onUpdate: {} })));
+
+    // JSON: exported and loaded as handler names
+    const handlers = { patrol() {}, glow() {} };
+    const level = Scene.create({ name: 'behaviours' });
+    level.add(Entity.create({ sprite: box, name: 'slime', onUpdate: handlers.patrol }));
+    level.add(GameElement.create({ sprite: box, name: 'torch', onUpdate: handlers.glow }));
+    level.add(Entity.create({ sprite: box, name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level], handlers })); });
+    const [slime, torch, plain] = json.scenes[0].objects;
+    check('Project.toJSON : onUpdate', slime.onUpdate === 'patrol' && torch.onUpdate === 'glow' && !('onUpdate' in plain), JSON.stringify(json.scenes[0].objects));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json, { handlers }); });
+    const back = loaded.scene('behaviours');
+    check('Project.load : onUpdate relu', back.get('slime').onUpdate === handlers.patrol && back.get('torch').onUpdate === handlers.glow && back.get('plain').onUpdate === null);
+    cam.deleteCamera(cam);
+});
+
 await test('bounds', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return false; } catch { return true; } };

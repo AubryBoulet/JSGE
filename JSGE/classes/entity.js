@@ -33,6 +33,8 @@ class Entity {
     #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
     #grounded = null; // Stopped on the gravity side during the last update, null before the first update
     #onLand = null;
+    #onUpdate = null;
+    #destroyed = false; // destroy() removed it from its scenes: stops its update and drawing until it is added again
     #scenes = new Set(); // Scenes in which this entity has been placed
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
     static jsonType = 'Entity'; // Type written in the exported scenes
@@ -66,6 +68,8 @@ class Entity {
      *   (default null: no gravity, needs physic, see gravity)
      * @param {number} options.maxFallSpeed - Highest fall speed in pixels per frame (default null: no limit)
      * @param {Function} options.onLand - Called when the entity lands on an obstacle: onLand(entity, speed) (default null)
+     * @param {Function} options.onUpdate - Behaviour of the entity, called at the start of each update (before it moves):
+     *   onUpdate(entity) (default null, see onUpdate)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
      * @param {object} options.velocity - Velocity {x,y} in pixels per frame (default {x:0,y:0})
      * @param {string} options.currentAnimation - Name of the animation to play (animated sprite only, default none)
@@ -84,7 +88,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -127,6 +131,7 @@ class Entity {
     }
     // Called by Scene.add / Scene.remove to keep track of the scenes containing this entity
     _addScene(scene){
+        this.#destroyed = false;
         this.#scenes.add(scene);
     }
     _removeScene(scene){
@@ -137,6 +142,7 @@ class Entity {
      * (arrays, collisions registered with addColisionWithEntity...).
      */
     destroy(){
+        if(this.#scenes.size) this.#destroyed = true; // Stops the current update (destroyed in its onUpdate) and drawing
         // Iterate over a copy: scene.remove() modifies #scenes
         [...this.#scenes].forEach((scene)=>scene.remove(this));
         this.#scenes.clear();
@@ -183,6 +189,10 @@ class Entity {
         this.#physics = this.#physics.filter((elem) => elem.entity !== entity);
     }
     update() {
+        if(this.#onUpdate){
+            this.#onUpdate(this);
+            if(this.#destroyed) return; // Destroyed by its own behaviour: no move this frame
+        }
         if(this.sprite.animate && !this.currentAnimation) throw new Error('You must set a currentAnimation first')
         this.#blocked = {left: false, right: false, top: false, bottom: false};
         this.#blockers.clear();
@@ -218,9 +228,11 @@ class Entity {
     // Private methodes
     _processDraw(cam){
         if(!(cam instanceof Camera)) throw new Error('Invalid camera object');
+        if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
         this.#cameras.set(cam, cam._frameId);
         if(this.#autoUpdate)
             this.update();
+        if(this.#destroyed) return;
         if(!this.#visible || this.#opacity <= 0) return; // Hidden: updated, not drawn
         let width, height, frame
         if(this.sprite.animate){
@@ -644,6 +656,19 @@ class Entity {
         if(callback !== null && callback !== undefined && typeof callback !== 'function')
             throw new Error('Invalid onLand callback, must be a function or null');
         this.#onLand = callback || null;
+    }
+    /**
+     * Behaviour of the entity: callback(entity), called at the start of each update, before the entity moves (a velocity
+     * set here applies at once). Called while the entity is hidden too; with autoUpdate false only when update() is called.
+     * An entity destroyed in it (entity.destroy()) neither moves nor is drawn in this frame. Set null to remove it.
+     */
+    get onUpdate(){
+        return this.#onUpdate;
+    }
+    set onUpdate(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onUpdate callback, must be a function or null');
+        this.#onUpdate = callback || null;
     }
     get acceleration(){
         return this.#acceleration;
