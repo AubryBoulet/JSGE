@@ -29,8 +29,9 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 | 🖼️ **Sprites and animations** | Sprite sheets, named animations, hitboxes per frame. | [View](https://jsgedocumentation.netlify.app/pages/sprite.html) |
 | 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, nested cameras for parallax and filters, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
 | 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
-| 📦 **Projects** | A whole game (sprites, sounds, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
+| 📦 **Projects** | A whole game (sprites, sounds, input actions, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
 | 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, pause and resume, end callback, volumes and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
+| 🎮 **Input** | Keyboard, mouse buttons, touches and wheel read once per frame (held, just pressed, just released), actions bound to several keys, keys released when the window loses the focus. | [View](https://jsgedocumentation.netlify.app/pages/input.html) |
 | 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color and lifetime. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
 | 💡 **Lights** | **Basic** mask-based lighting, without shadow casting. | [View](https://jsgedocumentation.netlify.app/pages/maskLightEngine.html) |
 | 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |
@@ -191,7 +192,7 @@ It holds a page per class with live demos, a first game tutorial and a migration
 | **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
 | **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Done |
 | **0.2.x alpha** | One-way platforms crossed from below (`dropThrough()`), anchoring (`attachTo()`: an object attached to another), moving platforms carrying entities | ✅ Current |
-| **Beta** | Input (keyboard, mouse, gamepads), sound | ⏳ Planned |
+| **Beta** | Sound, input (keyboard, mouse, touch; gamepads next) | 🚧 In progress |
 | **Later** | Lighting with raycast shadows, particle improvements | ⏳ Future |
 | **1.0** | Stable version with the full feature set | ⏳ Future |
 

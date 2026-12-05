@@ -3,13 +3,13 @@
  and reach the flag.
  Shows: a TileMap with tile elevations and one-way wooden platforms, gravity / jump / grounded / onLand, entities blocking each other
  (stomping the slimes), a moving platform carrying the player, scene bounds (falling into a pit), a camera following the player with a dead zone,
- smoothing and bounds, a parallax background, animated sprite sheets and a HUD drawn in postProcess.
+ smoothing and bounds, keyboard actions (Input), a parallax background, animated sprite sheets and a HUD drawn in postProcess.
  Controls: Left / Right (or A / D) to run, Space / Up / W to jump (hold for a higher jump), Down (or S) + jump to drop
  through a wooden platform, Enter to start.
  All the graphics in ./assets were generated locally with ComfyUI.
  */
 
-import { Camera, Sprite, Scene, Entity, GameElement, TileMap } from "../../JSGE/jsge.js";
+import { Camera, Sprite, Scene, Entity, GameElement, TileMap, Input } from "../../JSGE/jsge.js";
 
 // ============ Settings ===============================================
 const WIDTH = 960;
@@ -226,21 +226,17 @@ function leftLevel(object) {
 }
 
 // ============ Inputs =================================================
-// Keys held, and keys pressed since the last game frame (a press shorter than a frame is not missed)
-const held = new Set(), pressed = new Set();
-window.addEventListener("keydown", (e) => {
-    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
-    if (!e.repeat) pressed.add(e.code);
-    held.add(e.code);
-});
-window.addEventListener("keyup", (e) => held.delete(e.code));
-const isHeld = (...codes) => codes.some((code) => held.has(code));
-const wasPressed = (...codes) => codes.some((code) => pressed.has(code));
+// Actions bound to keys: Input.isDown (held) and Input.wasPressed (pressed during this frame) read them
+Input.bind("left", ["ArrowLeft", "KeyA"]);
+Input.bind("right", ["ArrowRight", "KeyD"]);
+Input.bind("jump", ["Space", "ArrowUp", "KeyW"]);
+Input.bind("down", ["ArrowDown", "KeyS"]);
+Input.bind("start", ["Enter", "Space"]);
 
 // ============ Update (camera onUpdate: once per game frame) =========
 function update() {
     if (state === "title" || state === "win" || state === "over") {
-        if (wasPressed("Enter", "Space")) {
+        if (Input.wasPressed("start")) {
             if (state !== "title") buildLevel();
             state = "play";
         }
@@ -250,24 +246,23 @@ function update() {
     }
     updateSlimes();
     cam.backgroundImagePosition = { x: -cam.scroll.x * PARALLAX, y: 0 };
-    pressed.clear();
 }
 
 function updatePlayer() {
     if (knockback > 0) {
         knockback--;
     } else {
-        const direction = (isHeld("ArrowRight", "KeyD") ? 1 : 0) - (isHeld("ArrowLeft", "KeyA") ? 1 : 0);
+        const direction = (Input.isDown("right") ? 1 : 0) - (Input.isDown("left") ? 1 : 0);
         player.velocity = { x: direction * RUN_SPEED, y: 0 };
         if (direction !== 0) player.flippedX = direction < 0;
     }
     if (player.position.x < 0) player.position.x = 0;
-    if (wasPressed("Space", "ArrowUp", "KeyW") && player.grounded) {
+    if (Input.wasPressed("jump") && player.grounded) {
         // Down + jump on a wooden platform: drop through it (on a solid ground: a normal jump)
-        if (!(isHeld("ArrowDown", "KeyS") && player.dropThrough())) player.jump(JUMP_FORCE);
+        if (!(Input.isDown("down") && player.dropThrough())) player.jump(JUMP_FORCE);
     }
     // Released early: a lower jump
-    if (!isHeld("Space", "ArrowUp", "KeyW") && player.fallSpeed < -JUMP_CUT) player.fallSpeed = -JUMP_CUT;
+    if (!Input.isDown("jump") && player.fallSpeed < -JUMP_CUT) player.fallSpeed = -JUMP_CUT;
 
     // Blinking while invincible
     player.opacity = invincible > 0 && Math.floor(invincible / 5) % 2 ? 0.35 : 1;

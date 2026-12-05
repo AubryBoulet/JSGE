@@ -3,6 +3,7 @@ import { GameElement } from "./element.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact } from "./options.js";
 import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
+import { Input } from "./input.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -298,6 +299,9 @@ class Camera {
         if(this.#newFrame || this.#childCamera){
             this.cameraCtx.imageSmoothingEnabled = this.#smoothing; // Reset when the canvas is resized
             // Build the visible elements lists (this camera + child cameras) before any update / drawing
+            // Start of a game frame: the inputs of the frame (keys pressed since the previous one)
+            if(!this.#childCamera)
+                Input._frame(this);
             if(!this.#childCamera)
                 this.#updateVisibleElements();
             // Process onUpdate function

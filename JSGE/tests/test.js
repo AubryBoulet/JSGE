@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input } from "../jsge.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
@@ -1988,6 +1988,145 @@ await test('obstacle grid', async () => {
         diff === -1 ? '' : `frame ${diff}: ${linear.log[diff].split(' ').find((v, i) => v !== gridded.log[diff].split(' ')[i])} / ${gridded.log[diff].split(' ').find((v, i) => v !== linear.log[diff].split(' ')[i])}`);
     check('grille des obstacles : peu de candidats, la carte toujours', linear.candidates === 157 && gridded.candidates < 25 && gridded.candidates >= 1, `${linear.candidates} / ${gridded.candidates}`);
     check('grille des obstacles : scène qui bloque vraiment (transport, blocages)', linear.riders > 0 && /,(left|right|top|bottom)/.test(linear.log[39]), linear.riders);
+});
+
+await test('input', async () => {
+    const c = makeCanvas(40, 20, 'input');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 40, height: 20 } });
+    const seen = [];
+    cam.onUpdate = () => seen.push({ down: Input.isDown('KeyJ'), pressed: Input.wasPressed('KeyJ'), released: Input.wasReleased('KeyJ') });
+    const key = (type, code, options = {}, target = window) => {
+        const event = new KeyboardEvent(type, { code, bubbles: true, cancelable: true, ...options });
+        target.dispatchEvent(event);
+        return event;
+    };
+    const pointer = (type, options) => window.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', ...options }));
+    Input.isDown('KeyJ'); // Starts listening
+    await sleep(1100);    // The cameras of the previous tests are no longer the clock of the inputs
+    await frame(cam);
+
+    // ---- Keys: held at once, pressed / released during one frame (the camera frame)
+    key('keydown', 'KeyJ');
+    const before = Input.isDown('KeyJ') && !Input.wasPressed('KeyJ');
+    await frame(cam);
+    key('keydown', 'KeyJ', { repeat: true }); // Auto-repeat: not a new press
+    await frame(cam);
+    key('keyup', 'KeyJ');
+    await frame(cam);
+    await frame(cam);
+    check('entrées : touche tenue tout de suite, appuyée pendant une frame', before &&
+        JSON.stringify(seen.slice(-4)) === JSON.stringify([{ down: true, pressed: true, released: false }, { down: true, pressed: false, released: false },
+            { down: false, pressed: false, released: true }, { down: false, pressed: false, released: false }]), JSON.stringify(seen.slice(-4)));
+    // A press shorter than a frame is seen once
+    key('keydown', 'KeyJ'); key('keyup', 'KeyJ');
+    await frame(cam);
+    await frame(cam);
+    check('entrées : appui plus court qu\'une frame vu une fois', JSON.stringify(seen.slice(-2)) ===
+        JSON.stringify([{ down: false, pressed: true, released: true }, { down: false, pressed: false, released: false }]), JSON.stringify(seen.slice(-2)));
+    check('entrées : plusieurs noms (un seul suffit)', (key('keydown', 'KeyK'), Input.isDown('KeyJ', 'KeyK')) && !Input.isDown('KeyJ', 'KeyL'));
+    key('keyup', 'KeyK');
+
+    // ---- Actions
+    Input.bind('jump', ['Space', 'ArrowUp', 'KeyW']);
+    key('keydown', 'ArrowUp');
+    await frame(cam);
+    check('entrées : action liée à plusieurs touches', Input.isDown('jump') && Input.wasPressed('jump') && !Input.isDown('Space') &&
+        JSON.stringify(Input.keysOf('jump')) === '["Space","ArrowUp","KeyW"]' && Input.keysOf('nothing') === null &&
+        JSON.stringify(Input.bindings) === '{"jump":["Space","ArrowUp","KeyW"]}');
+    key('keyup', 'ArrowUp');
+    Input.bind('jump', 'KeyZ');
+    check('entrées : action liée à nouveau (remplacée), supprimée', JSON.stringify(Input.keysOf('jump')) === '["KeyZ"]' &&
+        (Input.unbind('jump'), Input.keysOf('jump') === null && JSON.stringify(Input.bindings) === '{}'));
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    check('entrées : valeurs invalides refusées', throws(() => Input.bind('', ['Space'])).includes('action') && throws(() => Input.bind('a', [3])).includes('keys') &&
+        throws(() => Input.isDown(3)).includes('strings') && throws(() => { Input.bindings = []; }).includes('object') &&
+        throws(() => new Input()).includes('static'));
+    Input.bindings = { left: ['ArrowLeft', 'KeyA'], right: 'ArrowRight' };
+    check('entrées : bindings remplacés', JSON.stringify(Input.bindings) === '{"left":["ArrowLeft","KeyA"],"right":["ArrowRight"]}');
+    Input.bindings = {};
+
+    // ---- Default action of the browser: arrows and Space by default, the context menu on demand
+    const arrow = key('keydown', 'ArrowDown'), letter = key('keydown', 'KeyQ');
+    key('keyup', 'ArrowDown'); key('keyup', 'KeyQ');
+    const menu = () => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    const menuBefore = menu();
+    Input.preventDefault = [...Input.preventDefault, 'MouseRight'];
+    check('entrées : action par défaut empêchée (flèches, Espace, clic droit à la demande)', arrow.defaultPrevented && !letter.defaultPrevented && !menuBefore && menu());
+    Input.preventDefault = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    // A field of the page: its keys are not for the game
+    const field = document.createElement('input');
+    document.body.append(field);
+    key('keydown', 'KeyJ', {}, field);
+    check('entrées : touches d\'un champ de saisie ignorées', !Input.isDown('KeyJ'));
+    field.remove();
+
+    // ---- Mouse: each button, also when another one is held (pointermove); touches: down while a finger is
+    pointer('pointerdown', { button: 0, buttons: 1 });
+    pointer('pointermove', { button: 2, buttons: 3 });
+    const both = Input.isDown('MouseLeft') && Input.isDown('MouseRight');
+    pointer('pointermove', { button: -1, buttons: 3 });
+    pointer('pointerup', { button: 0, buttons: 2 });
+    await frame(cam);
+    check('entrées : boutons de la souris', both && !Input.isDown('MouseLeft') && Input.isDown('MouseRight') && Input.wasPressed('MouseLeft') &&
+        Input.wasReleased('MouseLeft') && Input.wasPressed('MouseRight'));
+    pointer('pointerup', { button: 2, buttons: 0 });
+    pointer('pointerdown', { pointerType: 'touch', pointerId: 7, button: 0, buttons: 1 });
+    pointer('pointerdown', { pointerType: 'touch', pointerId: 8, button: 0, buttons: 1 });
+    pointer('pointerup', { pointerType: 'touch', pointerId: 7, button: 0, buttons: 0 });
+    const oneFinger = Input.isDown('MouseLeft');
+    pointer('pointerup', { pointerType: 'touch', pointerId: 8, button: 0, buttons: 0 });
+    check('entrées : toucher (plusieurs doigts)', oneFinger && !Input.isDown('MouseLeft'));
+
+    // ---- Wheel: pixels of the frame, directions pressed during one frame
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 3, deltaMode: 1, cancelable: true }));
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, deltaX: -4, cancelable: true }));
+    await frame(cam);
+    const wheel = Input.wheel, wheelPressed = Input.wasPressed('WheelDown') && Input.wasPressed('WheelLeft') && !Input.wasPressed('WheelUp');
+    await frame(cam);
+    check('entrées : molette', wheel.y === 58 && wheel.x === -4 && wheelPressed && !Input.wasPressed('WheelDown') && Input.wheel.y === 0 && !Input.isDown('WheelDown'),
+        JSON.stringify(wheel));
+
+    // ---- Focus lost: everything released (the key up would never come)
+    key('keydown', 'KeyJ');
+    pointer('pointerdown', { button: 0, buttons: 1 });
+    await frame(cam);
+    window.dispatchEvent(new Event('blur'));
+    await frame(cam);
+    check('entrées : tout relâché quand la fenêtre perd le focus', Input.down.length === 0 && Input.wasReleased('KeyJ', 'MouseLeft') && Input.wasReleased('MouseLeft'),
+        JSON.stringify(Input.down));
+    key('keydown', 'KeyP'); key('keydown', 'KeyO');
+    await frame(cam);
+    check('entrées : touches tenues / appuyées (listes)', JSON.stringify(Input.pressed) === '["KeyP","KeyO"]' && JSON.stringify(Input.down) === '["KeyP","KeyO"]');
+    key('keyup', 'KeyP'); key('keyup', 'KeyO');
+
+    // ---- Clock: the frames of one camera only, another one takes over when it stops drawing
+    const c2 = makeCanvas(40, 20, 'input 2');
+    const other = Camera.create({ canvas: c2, dimensions: { width: 40, height: 20 } });
+    key('keydown', 'KeyJ');
+    await frame(other); // Not the clock: the press is still waiting for the next frame of cam
+    const ignored = !Input.wasPressed('KeyJ');
+    await frame(cam);
+    const counted = Input.wasPressed('KeyJ');
+    key('keyup', 'KeyJ');
+    await sleep(1100);
+    await frame(other);
+    check('entrées : une seule caméra rythme les entrées, relayée quand elle s\'arrête', ignored && counted && Input.wasReleased('KeyJ'));
+    cam.deleteCamera(cam);
+    other.deleteCamera(other);
+
+    // ---- Project: inputs exported, loaded (bound)
+    const blank = Project.create({ scenes: [] }).toJSON();
+    const project = Project.create({ scenes: [], inputs: { fire: ['KeyX', 'MouseLeft'] } });
+    const json = project.toJSON();
+    check('entrées : projet exporté (seulement s\'il y en a)', !('inputs' in blank) && JSON.stringify(json.inputs) === '{"fire":["KeyX","MouseLeft"]}' &&
+        JSON.stringify(Project.create({ scenes: [], defaults: true }).toJSON().inputs) === '{}' &&
+        Object.keys(json).join() === 'format,version,sprites,inputs,cameras,scenes', Object.keys(json).join());
+    const loaded = await Project.load(json, { canvas: c });
+    check('entrées : projet chargé, actions liées', JSON.stringify(loaded.inputs) === '{"fire":["KeyX","MouseLeft"]}' &&
+        JSON.stringify(Input.keysOf('fire')) === '["KeyX","MouseLeft"]' && JSON.stringify(loaded.toJSON()) === JSON.stringify(json));
+    const loadError = await Project.load({ ...json, inputs: { fire: 'KeyX', bad: [1] } }, { canvas: c }).then(() => '', (e) => e.message);
+    check('entrées : projet invalide refusé', loadError.includes('Project.load: inputs.bad') && throws(() => Project.create({ inputs: [] })).includes('inputs'), loadError);
+    Input.bindings = {};
 });
 
 await test('sound', async () => {
