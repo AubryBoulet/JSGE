@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 
 class GameElement {
@@ -67,6 +67,24 @@ class GameElement {
             element.assign(assigns, {overwrite});
         }
         return element;
+    }
+    /**
+     * Copy of the element, added to no scene (scene.add(copy)). It gets the options of the element (sprite shared,
+     * tile, elevation, position...), its callbacks (onCollision, onUpdate), its name and a deep copy of its state (the
+     * properties added with assign(): plain objects and arrays are copied, functions, entities, sprites... are kept).
+     * @param {object} options - Options of GameElement.create() replacing the copied ones, e.g. {position: {x, y}}
+     * @param {Array} assigns - Objects whose properties replace the copied state (no warning)
+     * @returns {GameElement}
+     */
+    clone(options, assigns){
+        options = checkOptions(options, 'GameElement');
+        const base = {
+            sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane,
+            visible: this.visible, opacity: this.opacity, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
+            flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
+            onCollision: this.onCollision, onUpdate: this.onUpdate,
+        };
+        return cloneState(this, GameElement.create({...base, ...options}), assigns);
     }
     /**
      * Export the element: the options of GameElement.create(), with the sprite given by its name.

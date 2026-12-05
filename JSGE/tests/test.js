@@ -1705,6 +1705,75 @@ await test('onUpdate', async () => {
     cam.deleteCamera(cam);
 });
 
+await test('clone', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(100, 100, 'clone');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'red');
+    const run = async (scene, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    const sheet = Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, frameRate: 1, list: [{ name: 'walk', start: 0, end: 3 }] } });
+
+    const fox = Entity.create({ sprite: box, name: 'fox' });
+    const patrol = (e) => { e.steps++; };
+    const land = () => {};
+    const slime = Entity.create({ sprite: sheet, name: 'slime', currentAnimation: 'walk', position: { x: 10, y: 20 }, scale: 2, physic: true, blockedAt: 1,
+        elevation: 1, plane: 2, gravity: { y: 0.5 }, maxFallSpeed: 6, velocity: { x: 1, y: 0 }, flippedX: true, angle: 90, origin: { x: 5, y: 5 },
+        opacity: 0.5, onUpdate: patrol, onLand: land }, [{ steps: 0, path: [{ x: 1 }, { x: 2 }], stats: { life: 3 }, target: fox, hit() { this.stats.life--; } }]);
+    const scene = Scene.create();
+    scene.add(slime);
+    slime.addColisionWithEntity(fox, () => {});
+    await run(scene, 3);
+    const copy = slime.clone();
+    check('clone : options copiées', copy.sprite === sheet && copy.name === 'slime' && copy.position.x === slime.position.x && copy.scale === 2 && copy.physic &&
+        copy.blockedAt === 1 && copy.elevation === 1 && copy.plane === 2 && copy.gravity.y === 0.5 && copy.maxFallSpeed === 6 && copy.velocity.x === 1 &&
+        copy.flippedX && copy.angle === 90 && copy.origin.x === 5 && copy.opacity === 0.5);
+    check('clone : handlers copiés', copy.onUpdate === patrol && copy.onLand === land);
+    check('clone : état copié en profondeur', copy.steps === 3 && copy.path !== slime.path && copy.path[1] !== slime.path[1] && copy.path[1].x === 2 &&
+        copy.stats !== slime.stats);
+    copy.hit();
+    copy.path.push({ x: 9 });
+    check('clone : état indépendant', copy.stats.life === 2 && slime.stats.life === 3 && slime.path.length === 2);
+    check('clone : références gardées (entités, fonctions)', copy.target === fox && copy.hit === slime.hit);
+    check('clone : objets à part (position, vitesse)', copy.position !== slime.position && copy.velocity !== slime.velocity);
+    check('clone : animation depuis sa première image', copy.currentAnimation.animationName === 'walk' && copy.currentAnimation.currentFrame === 0 && slime.currentAnimation.currentFrame > 0,
+        `${copy.currentAnimation.currentFrame} / ${slime.currentAnimation.currentFrame}`);
+    check('clone : physique remise à zéro', copy.fallSpeed === 0 && slime.fallSpeed > 0 && !copy.grounded && !Object.values(copy.blocked).some(Boolean), `${copy.fallSpeed} ${slime.fallSpeed} ${copy.grounded}`);
+    check('clone : collisions non copiées, dans aucune scène', copy.physics.length === 0 && slime.physics.length === 1 && scene.get('slime') === slime);
+    // Options and assigns replace the copied values
+    const big = slime.clone({ position: { x: 70, y: 5 }, name: 'boss', scale: 3 }, [{ stats: { life: 10 }, steps: 0 }]);
+    check('clone : options et assigns remplacent la copie', big.position.x === 70 && big.name === 'boss' && big.scale === 3 && big.stats.life === 10 && big.steps === 0 &&
+        big.path.length === 2 && slime.name === 'slime');
+    check('clone : arguments validés', throws(() => slime.clone(3)) && throws(() => slime.clone({}, { life: 1 })));
+    // A cycle in the state stays a cycle
+    const node = { name: 'a' }; node.self = node;
+    const looped = Entity.create({ sprite: box }, [{ node }]).clone();
+    check('clone : cycle gardé', looped.node !== node && looped.node.self === looped.node);
+    // The clone lives its own life once added
+    scene.add(copy);
+    const before = slime.steps;
+    await run(scene);
+    check('clone : ajouté à une scène, mis à jour', copy.steps === 4 && slime.steps === before + 1);
+    copy.destroy();
+    check('clone : détruit sans toucher l\'original', !scene.get('slime') || scene.get('slime') === slime);
+
+    // GameElement
+    const touch = () => {}, blink = () => {};
+    const tileset = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10 } });
+    const lift = GameElement.create({ sprite: tileset, tile: 1, name: 'lift', elevation: 2, plane: 1, visible: false, opacity: 0.3, position: { x: 4, y: 8 },
+        scale: 2, flippedY: true, angle: 45, onCollision: touch, onUpdate: blink }, [{ route: [1, 2, 3] }]);
+    const lift2 = lift.clone({ position: { x: 50, y: 8 } });
+    check('GameElement.clone : options, handlers et état', lift2.sprite === tileset && lift2.tile === 1 && lift2.name === 'lift' && lift2.elevation === 2 && lift2.plane === 1 &&
+        !lift2.visible && lift2.opacity === 0.3 && lift2.position.x === 50 && lift.position.x === 4 && lift2.scale === 2 && lift2.flippedY && lift2.angle === 45 &&
+        lift2.onCollision === touch && lift2.onUpdate === blink && lift2.route !== lift.route && lift2.route.join() === '1,2,3');
+
+    // ParticleEmitter: options and name copied, options replace them
+    const sparks = ParticleEmitter.create({ position: { x: 5, y: 6 }, lifetime: { min: 0.5, max: 1 }, name: 'sparks' });
+    const more = sparks.clone({ position: { x: 50, y: 60 } });
+    check('ParticleEmitter.clone : options, nom, remplacement', more.name === 'sparks' && more.lifetime.min === 0.5 && more.position.x === 50 && sparks.position.x === 5 &&
+        more.lifetime !== sparks.lifetime);
+    cam.deleteCamera(cam);
+});
+
 await test('bounds', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return false; } catch { return true; } };

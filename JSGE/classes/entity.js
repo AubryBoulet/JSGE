@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
@@ -96,6 +96,28 @@ class Entity {
             entity.assign(assigns, {overwrite});
         }
         return entity;
+    }
+    /**
+     * Copy of the entity, added to no scene (scene.add(copy)). It gets the options of the entity (sprite shared,
+     * position, physics, velocity...), its callbacks (onUpdate, onLand), its name and a deep copy of its state (the
+     * properties added with assign(): plain objects and arrays are copied, functions, entities, sprites... are kept).
+     * It starts afresh: fall speed 0, nothing blocked, acceleration ramp from zero, current animation from its first
+     * picture. The collisions registered with addColisionWithEntity are not copied.
+     * @param {object} options - Options of Entity.create() replacing the copied ones, e.g. {position: {x, y}}
+     * @param {Array} assigns - Objects whose properties replace the copied state (no warning), e.g. [{life: 10}]
+     * @returns {Entity}
+     */
+    clone(options, assigns){
+        options = checkOptions(options, 'Entity');
+        const base = {
+            sprite: this.sprite, name: this.name, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
+            physic: this.physic, blockedAt: this.blockedAt, elevation: this.elevation, plane: this.plane,
+            gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
+            velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
+            flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
+            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, onLand: this.onLand, onUpdate: this.onUpdate,
+        };
+        return cloneState(this, Entity.create({...base, ...options}), assigns);
     }
     /**
      * Export the entity: the options of Entity.create(), with the sprite given by its name.

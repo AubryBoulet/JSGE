@@ -86,21 +86,14 @@ class ParticleEmitter {
             camera._addToDrawList(this,zOrder);
         }
     }
-    clone() {
-        return ParticleEmitter.create({
-            position: {...this.#position},
-            acceleration: {...this.#acceleration},
-            speed: {...this.#speed},
-            dimensions: {...this.#dimensions},
-            colorRange: {...this.#colorRange},
-            colorChangeRate: {...this.#colorChangeRate},
-            lifetime: {...this.#lifetime},
-            emissionRate: this.#emissionRate,
-            particlesPerEmission: this.#particlesPerEmission,
-            emissionDuration: this.#emissionDuration,
-            angleRange: {...this.#angleRange},
-            direction: {...this.#direction},
-        });
+    /**
+     * Copy of the emitter (its options and its name), not emitting: start it with startEmission(endCallback)
+     * @param {object} options - Options of ParticleEmitter.create() replacing the copied ones, e.g. {position: {x, y}}
+     * @returns {ParticleEmitter}
+     */
+    clone(options) {
+        options = checkOptions(options, 'ParticleEmitter');
+        return ParticleEmitter.create({ ...this.toJSON(), ...options });
     }
 
     // Private methods

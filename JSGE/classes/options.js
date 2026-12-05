@@ -110,6 +110,36 @@ function exportAssigns(target, className) {
 }
 
 /**
+ * Copy of a value for a clone: plain objects and arrays are copied (deeply), anything else is kept as it is
+ * (functions, entities, sprites, other class instances: a reference to the player stays the same player)
+ * @param {*} value
+ * @param {Map} seen - Copies already made (an object referenced twice stays one object, cycles are kept)
+ */
+function copyState(value, seen = new Map()) {
+    if (value === null || typeof value !== 'object') return value;
+    const proto = Object.getPrototypeOf(value);
+    const array = Array.isArray(value);
+    if (!array && proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const copy = array ? [] : Object.create(proto);
+    seen.set(value, copy);
+    for (const key of Object.keys(value)) copy[key] = copyState(value[key], seen);
+    return copy;
+}
+
+/**
+ * Copy the own properties (the state added with assign()) of an object onto its clone, then the assigns given
+ */
+function cloneState(source, clone, assigns) {
+    if (assigns !== undefined && assigns !== null && !Array.isArray(assigns))
+        throw new Error('Invalid assigns, must be an Array of objects');
+    const seen = new Map();
+    for (const key of Object.keys(source)) clone[key] = copyState(source[key], seen);
+    if (assigns) clone.assign(assigns, { overwrite: true });
+    return clone;
+}
+
+/**
  * Remove the undefined values of an exported object (keeps the JSON output clean)
  */
 function compact(object) {
@@ -119,4 +149,4 @@ function compact(object) {
     return object;
 }
 
-export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact };
+export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState };
