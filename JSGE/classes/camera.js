@@ -529,14 +529,21 @@ class Camera {
         return((x+width>this.#scroll.x)&&(x<this.#scroll.x+this.dimensions.width)&&
         (y+height>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
     }
+    // The frame clock moves by whole frame durations (not to the current time): on a screen whose refresh rate is not a
+    // multiple of targetFPS (75 Hz, 144 Hz...) some screen refreshes run a frame and some do not, so the game keeps
+    // targetFPS frames per second on average (its speed is the same on every screen). Late by more than one frame
+    // (hidden tab, slow frames): the clock restarts from now, the lost frames are not run.
     #isNewFrame(){
-        const time = performance.now()
-        if(time-(this.#updateTime - this.#toleranceDelta ) >=  this.#frameDuration || this.#updateTime===undefined){
+        const time = performance.now();
+        if(this.#updateTime === undefined){
             this.#updateTime = time;
-            this.#newFrame = true;
-            return true;
+        } else {
+            if(time - this.#updateTime + this.#toleranceDelta < this.#frameDuration) return false;
+            this.#updateTime += this.#frameDuration;
+            if(time - this.#updateTime >= this.#frameDuration) this.#updateTime = time;
         }
-        return false ;
+        this.#newFrame = true;
+        return true;
     }
     #renderClear(){
         if(this.backgroundType === "color"){

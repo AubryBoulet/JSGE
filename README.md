@@ -1,38 +1,48 @@
 # 🎮 JSGE - Lightweight 2D JavaScript Game Engine
 
-[![Version](https://img.shields.io/badge/version-0.1-blue.svg)](https://github.com/AubryBoulet/JSGE)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-🌧%20Complete-brightgreen)](https://jsge.netlify.app/)
+[![Version](https://img.shields.io/badge/version-0.2%20alpha-orange.svg)](https://github.com/AubryBoulet/JSGE)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL%20v3-blue.svg)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-online-brightgreen)](https://jsgedocumentation.netlify.app/)
 ![JavaScript](https://img.shields.io/badge/javascript-ES6%2B-yellow.svg)
-![No Dependencies](https://img.shields.io/badge/dependencies-0%20🌧-lightgrey.svg)
+![No Dependencies](https://img.shields.io/badge/dependencies-0-lightgrey.svg)
 
 ---
 
 **JSGE** is a **lightweight 2D game engine** written in **pure JavaScript (ES6+)** with **zero dependencies**.
-Designed for rapid game prototyping with advanced visual effects, it's perfect for:
+It draws on an HTML canvas and runs in any modern browser, without a build step. It is made for:
+
 ✅ **Quick prototyping** of game mechanics
 ✅ **Learning** game development
-✅ **Personal projects** or small HTML5 games
-✅ **Experiments** with Canvas and animations
+✅ **Personal projects** and small HTML5 games
+✅ **Experiments** with canvas, particles and lights
 
 ---
 
-## ⚡ **Key Features**
-   Feature | Description | Docs |
- |---------|-------------|------|
- | 🎇 **Particle System** | Create fire, smoke, explosions with precise control over speed, color, lifetime | [View](https://jsgedocumentation.netlify.app/pages/particleemitter) |
- | 💡 **Light Engine** | **Basic** mask-based lighting system for visual effects. *Note: This is a lightweight implementation without true shadow casting. A raycasting-based shadow system is planned for future versions.* | [View](https://jsgedocumentation.netlify.app/pages/masklightengine) |
- | 📹 **Nested Cameras** | Parallax and filter effects with child cameras. Child cameras do **not** clear their content automatically - parent camera handles this. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
- | 🎭 **Scene Management** | Optimized element organization with automatic z-order sorting | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
- | 🎨 **Animated Backgrounds** | Parallax, loops, velocity for dynamic backgrounds | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
- | 🔄 **Smooth Transitions** | Large library of easing functions | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
- | 🎮 **Entity System** | Game object management with position, physics, and collisions | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+## ⚡ Key Features
+
+| Feature | Description | Docs |
+|---------|-------------|------|
+| 🎮 **Entities** | Game objects with sprites, animations, velocity, rotation, scale, opacity and their own behaviour (`onUpdate`). They can be cloned. | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 💥 **Collisions** | Objects belong to a `group`, entities list the groups they collide with (`collidesWith`) and receive `onCollision`. Big groups use a spatial grid (thousands of objects at 60 FPS). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🧱 **Blocking and gravity** | Terrain heights, entities blocked by walls, floors and other entities, gravity on any axis, jumps, landing and planes (bridges). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🗺️ **Tile maps** | Tilesets and maps with several layers, only the visible cells are drawn. | [View](https://jsgedocumentation.netlify.app/pages/tileMap.html) |
+| 🖼️ **Sprites and animations** | Sprite sheets, named animations, hitboxes per frame. | [View](https://jsgedocumentation.netlify.app/pages/sprite.html) |
+| 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, nested cameras for parallax and filters, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+| 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
+| 📦 **Projects** | A whole game (sprites, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
+| 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color and lifetime. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
+| 💡 **Lights** | **Basic** mask-based lighting, without shadow casting. | [View](https://jsgedocumentation.netlify.app/pages/maskLightEngine.html) |
+| 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |
+| 🔄 **Transitions** | A large library of easing functions. | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
+
+The game keeps its frame rate (`targetFPS`, 60 by default) on every screen: a game runs at the same speed on a 60 Hz, 75 Hz or 144 Hz screen.
 
 ---
 
-## 🚀 **Installation**
+## 🚀 Installation
 
-### Via CDN (Recommended for quick testing)
+### Via CDN (recommended for quick testing)
+
 ```html
 <!DOCTYPE html>
 <html>
@@ -42,31 +52,41 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
 <body>
     <canvas id="gameCanvas" width="800" height="600"></canvas>
 
-    <!-- Import JSGE from jsDelivr -->
     <script type="module">
-        import { Camera, ParticleEmitter, Scene } from "https://cdn.jsdelivr.net/gh/AubryBoulet/JSGE@main/JSGE/jsge.js";
+        import { Camera, Sprite, Scene, Entity } from "https://cdn.jsdelivr.net/gh/AubryBoulet/JSGE@main/JSGE/jsge.js";
 
-        // Your code here
-        const canvas = document.getElementById("gameCanvas");
+        // A camera draws on the canvas
         const camera = Camera.create({
-            canvas: canvas,
-            position: { x: 0, y: 0 },
+            canvas: document.getElementById("gameCanvas"),
             dimensions: { width: 800, height: 600 },
             backgroundColor: "#166088"
         });
 
-        // Example: Add a particle emitter
-        const emitter = ParticleEmitter.create({
-            position: { x: 400, y: 300 },
-            colorRange: { startColor: "#ff4400", endColor: "#ffff00" }
+        // A sprite drawn with the canvas API (Sprite.load({ src }) loads an image)
+        const square = Sprite.create({ dimensions: { width: 40, height: 40 } });
+        square.ctx.fillStyle = "#ffd166";
+        square.ctx.fillRect(0, 0, 40, 40);
+
+        // An entity that bounces on the edges of the screen
+        const box = Entity.create({
+            sprite: square,
+            position: { x: 100, y: 100 },
+            velocity: { x: 3, y: 2 },
+            onUpdate: (entity) => {
+                if (entity.position.x < 0 || entity.position.x > 760) entity.velocity.x *= -1;
+                if (entity.position.y < 0 || entity.position.y > 560) entity.velocity.y *= -1;
+            }
         });
-        emitter.startEmission();
+
+        // Objects are drawn through a scene
+        const scene = Scene.create();
+        scene.add(box);
 
         // Game loop
         function gameLoop() {
-            camera.clear();           // ⚠️ Initiates a new frame
-            emitter.draw(camera);     // Draw particles
-            camera.flipBuffer();      // ⚠️ MUST be called manually after establishing draw list
+            camera.clear();        // ⚠️ Starts a new frame
+            scene.draw(camera);    // Adds the scene to the frame
+            camera.flipBuffer();   // ⚠️ Renders the frame: MUST be called after the draw calls
             requestAnimationFrame(gameLoop);
         }
         gameLoop();
@@ -75,140 +95,144 @@ Designed for rapid game prototyping with advanced visual effects, it's perfect f
 </html>
 ```
 
-Via GitHub (For development)
+`@main` always serves the latest version. To keep a game on a fixed version, use a commit or a tag instead of `main` in the URL.
+
+### Via GitHub (for development)
+
 ```
-# Clone the repository
 git clone https://github.com/AubryBoulet/JSGE.git
-
-# Import classes directly
-import { Camera, ParticleEmitter, LightEmitter } from "./classes/jsge.js";
 ```
 
-🎮 Complete Example: Fire Effect
-
+```js
+// From a page next to the JSGE folder of the repository
+import { Camera, Scene, Entity } from "./JSGE/jsge.js";
 ```
-import { Camera, ParticleEmitter } from "./jsge.js";
 
-// 1. Create a camera
-const canvas = document.getElementById("gameCanvas");
+The engine uses ES modules: open your page through a local web server (for example `npx serve`), not as a `file://` page.
+
+## 🔥 Example: Fire Effect
+
+```js
+import { Camera, Scene, ParticleEmitter } from "./JSGE/jsge.js";
+
+// 1. A camera
 const camera = Camera.create({
-    canvas: canvas,
-    position: { x: 0, y: 0 },
+    canvas: document.getElementById("gameCanvas"),
     dimensions: { width: 800, height: 600 },
-    backgroundColor: "#000000" // Black background for light effect
+    backgroundColor: "#000000"
 });
 
-// 2. Create a particle emitter for fire
-const fireEmitter = ParticleEmitter.create({
+// 2. A particle emitter for the fire
+const fire = ParticleEmitter.create({
     position: { x: 400, y: 500 },
     speed: { min: 1, max: 3 },
     dimensions: { width: 6, height: 6 },
     colorRange: { startColor: "#ff4400", endColor: "#ffff00" },
-    colorChangeRate: { r: -1, g: 0, b: 0 }, // Fade to red
+    colorChangeRate: { r: -1, g: 0, b: 0 },  // Fade to red
     lifetime: { min: 0.5, max: 1.5 },        // Seconds
     acceleration: { x: 0, y: -0.1 },         // Particles go up
     emissionRate: 20,
     angleRange: { min: 80, max: 100 },
     direction: { x: 0, y: -1 }
 });
+fire.startEmission();
 
-// 3. Start emission
-fireEmitter.startEmission();
+const scene = Scene.create();
+scene.add(fire);
 
-// 4. Game loop
+// 3. Game loop
 function gameLoop() {
-    camera.clear();               // ⚠️ Initiates a new frame
-    fireEmitter.draw(camera);    // Draw particles
-    camera.flipBuffer();        // ⚠️ MUST be called manually
+    camera.clear();
+    scene.draw(camera);
+    camera.flipBuffer();
     requestAnimationFrame(gameLoop);
 }
 gameLoop();
 ```
 
-📖 Complete Documentation
+## 🕹️ Samples
+
+The [exemples](exemples) folder holds small games and tests, to run through a local web server:
+
+| Sample | Shows |
+|--------|-------|
+| [platformer](exemples/platformer) | Tile map, gravity and jumps, blocking, groups and collisions, scene bounds, camera following the player |
+| [flappy](exemples/flappy) | A game described in a JSON project (`Project.load`), animated sprites, collisions, particles, texts |
+| [brick break](exemples/brick%20break) | The first game tutorial of the documentation: collisions, particles, mouse |
+| [benchmark](exemples/benchmark) | Performance test: a "survivor" scene with thousands of enemies |
+
+## 📖 Documentation
 
 👉 [Read the full documentation](https://jsgedocumentation.netlify.app/)
 
-The documentation includes:
+It holds a page per class with live demos, a first game tutorial and a migration guide from version 0.1.
 
-   📘 Detailed guides for each class  
-   🎯 Practical examples with copyable code  
-   ⚠️ Important warnings about pitfalls to avoid  
-   🔍 Explanations of usage patterns  
+## 💡 Best Practices & Pitfalls
 
-💡 Best Practices & Pitfalls to Avoid
-✅ DO THIS
+✅ **Do**
 
-   Always use Scenes: Elements MUST be added to a Scene to be drawn. scene.draw(camera) followed by camera.flipBuffer() is MANDATORY.  
-   Call flipBuffer() manually: This method is NOT called automatically. You must call it after establishing the draw list.  
-   Use clear() to initiate new frame: Calling camera.clear() every frame prevents visual artifacts.  
-   Limit light emitters: The light engine uses multiple canvases. Too many lights may impact performance.   
+- **Draw through scenes**: entities and elements are drawn by a scene. `scene.draw(camera)` followed by `camera.flipBuffer()` is mandatory.
+- **Start each frame with `camera.clear()`** and end it with `camera.flipBuffer()`: nothing is shown without it.
+- **Put the game code in `onUpdate`** (of an entity, a scene or the camera): it runs once per frame of the game, at `targetFPS`, whatever the refresh rate of the screen.
+- **Scroll with the camera**: `camera.follow(entity)` follows a player, `camera.scrollX()` / `scrollY()` move the view.
+- **Limit the light emitters**: the light engine uses several canvases.
 
-❌ AVOID THIS
+❌ **Avoid**
 
-   Don't use private methods: Methods starting with _ or # are PRIVATE. Incorrect usage can crash the engine.  
-   Don't draw without Scene: Entities and Elements do NOT have their own draw functions. They MUST be drawn via a Scene.  
-   Don't forget flipBuffer(): Without this call, nothing will be displayed on screen.  
-   Don't use moveCamera() for scrolling: This method moves the camera and its content, it is NOT a scrolling solution. A dedicated scrolling method is planned but not yet implemented.  
+- **Private members**: methods and properties starting with `_` or `#` are internal. They can change at any time and misusing them can break the engine.
+- **`moveCamera()` for scrolling**: it moves the camera on the canvas, not the view of the world.
+- **Deprecated APIs**: they still work in 0.2 and log a warning (for example `addColisionWithEntity()`, replaced by `group` / `collidesWith` / `onCollision`). The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) lists them.
 
-🤝 Contributing
+## 🗺️ Roadmap
 
-All contributions are welcome! Here's how you can help:
-🐞 Report a Bug
-
-   Open an [Issue](https://github.com/AubryBoulet/JSGE/issues)  
-   Describe the problem with:  
-       Steps to reproduce  
-       Expected behavior  
-       Actual behavior  
-       Your browser and version  
-
-💻 Contribute Code
-
-   Fork the project
-   Create a branch (git checkout -b feature/my-feature)  
-   Commit your changes (git commit -m "Add my feature")  
-   Push to the branch (git push origin feature/my-feature)  
-   Open a Pull Request  
-
-📝 Improve Documentation
-
-   Fix errors  
-   Add examples  
-   Translate to other languages  
-
-🗺️ Roadmap
-
-| Version | Planned Features | Status |
+| Version | Content | Status |
 | :--- | :--- | :--- |
-| **0.1** | Core engine (Particles, Basic Lighting, Cameras, Scenes) | ✅ Current |
-| **0.2** | Stabilization & Optimization - Fix bugs based on user feedback. | 🚧 Planned |
-| **0.3** | Advanced collision system, Basic audio support, Spritesheets | ⏳ Planned |
-| **0.4** | Advanced lighting with raycasting shadows, Particle improvements | ⏳ Planned |
-| **1.0** | Stable version with full feature set | ⏳ Future |
+| **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
+| **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Current |
+| **0.2.x alpha** | Platforms crossed from below, anchoring (moving platforms carrying entities, an object attached to another) | 🚧 Planned |
+| **Beta** | Input (keyboard, mouse, gamepads), sound | ⏳ Planned |
+| **Later** | Lighting with raycast shadows, particle improvements | ⏳ Future |
+| **1.0** | Stable version with the full feature set | ⏳ Future |
 
+> This roadmap is flexible and may change based on community feedback and contributions.
 
-    Note: This roadmap is flexible and may change based on community feedback and contributions.
+## ⚠️ Version 0.2 - Alpha
 
-📜 License
+- JSGE is in **alpha**: the main features are there, the API may still change before 1.0 (deprecated APIs log a warning before they are removed).
+- Use it for prototypes, game jams and personal projects. It is not recommended for production yet.
 
-This project is licensed under the GPL V3 License - see the LICENSE file for details.  
-🙏 Acknowledgments
+## 🤝 Contributing
 
-   To all contributors who will help improve JSGE  
-   To the GameDev community for its support  
-   To you, for using JSGE!  
+All contributions are welcome!
 
-📢 Stay in Touch
+🐞 **Report a bug**: open an [issue](https://github.com/AubryBoulet/JSGE/issues) with the steps to reproduce, the expected and the actual behaviour, and your browser and its version.
 
-   GitHub: AubryBoulet/JSGE  
-   Documentation: aubryboulet.github.io/docJSGE  
-   Questions: Open an Issue  
+💻 **Contribute code**:
 
-⚠️ Version 0.1 - Pre-Alpha
+1. Fork the project
+2. Create a branch (`git checkout -b feature/my-feature`)
+3. Commit your changes (`git commit -m "Add my feature"`)
+4. Push to the branch (`git push origin feature/my-feature`)
+5. Open a pull request
 
-   ⚠️ This project is version 0.1 (pre-alpha) and is intended for testing and feedback collection only.  
-   All features may change before version 1.0.  
-   Use it for prototyping and testing, not for production projects.  
+The engine tests run in a browser: see [JSGE/tests/README.md](JSGE/tests/README.md).
+
+📝 **Improve the documentation**: fix errors, add examples, translate.
+
+## 📜 License
+
+This project is licensed under the **GNU General Public License v3.0**: see the [LICENSE](LICENSE) file.
+
+## 🙏 Acknowledgments
+
+- To all the contributors who help improve JSGE
+- To the game development community for its support
+- To you, for using JSGE!
+
+## 📢 Stay in Touch
+
+- GitHub: [AubryBoulet/JSGE](https://github.com/AubryBoulet/JSGE)
+- Documentation: [jsgedocumentation.netlify.app](https://jsgedocumentation.netlify.app/)
+- Questions: open an [issue](https://github.com/AubryBoulet/JSGE/issues)
 
 ⭐ If you like JSGE, don't hesitate to ⭐ the project to support it!

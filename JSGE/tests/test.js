@@ -2490,5 +2490,50 @@ await test('gadget background image', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Frame rate on every screen
+await test('frame rate', async () => {
+    const c = makeCanvas(20, 20, 'frame rate');
+    const realNow = performance.now;
+    let now = 0;
+    performance.now = () => now;
+    try {
+        // Frames run in one second of screen refreshes at `hz` (with some jitter), for a camera targeting `target`
+        const run = (hz, target = 60, jitter = 0.5, seconds = 1) => {
+            const cam = Camera.create({ canvas: c, dimensions: { width: 20, height: 20 }, targetFPS: target });
+            let frames = 0;
+            cam.onUpdate = () => frames++;
+            now = 1000;
+            let tick = 0;
+            const refreshes = Math.round(hz * seconds);
+            for (let i = 0; i < refreshes; i++) {
+                now = 1000 + i * 1000 / hz + (tick++ % 2 ? jitter : -jitter);
+                cam.clear();
+                cam.flipBuffer();
+            }
+            cam.deleteCamera(cam);
+            return frames / seconds;
+        };
+        for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+            const fps = run(hz, 60, 0.5, 4);
+            check(`écran ${hz} Hz : 60 frames par seconde`, Math.abs(fps - 60) <= 1, fps);
+        }
+        check('écran 50 Hz : une frame par rafraîchissement', Math.abs(run(50, 60, 0.5, 4) - 50) <= 1);
+        check('écran 144 Hz, targetFPS 30', Math.abs(run(144, 30, 0.5, 4) - 30) <= 1);
+        // A long pause (hidden tab): the lost frames are not run afterwards
+        const cam = Camera.create({ canvas: c, dimensions: { width: 20, height: 20 } });
+        let frames = 0;
+        cam.onUpdate = () => frames++;
+        const step = () => { cam.clear(); cam.flipBuffer(); };
+        now = 0; step();
+        now = 5000; step();
+        frames = 0;
+        for (let i = 1; i <= 60; i++) { now = 5000 + i * 1000 / 60; step(); }
+        check('après une pause : pas de rattrapage', frames === 60, frames);
+        cam.deleteCamera(cam);
+    } finally {
+        performance.now = realNow;
+    }
+});
+
 window.__results = results;
 window.__done = true;

@@ -55,39 +55,45 @@
                     "zOrder": 0,
                     "name": "pipeTop1",
                     "sprite": "pipe",
+                    "group": "pipe",
                     "flippedY": true
                 },
                 {
                     "type": "Entity",
                     "zOrder": 0,
                     "name": "pipeBottom1",
-                    "sprite": "pipe"
+                    "sprite": "pipe",
+                    "group": "pipe"
                 },
                 {
                     "type": "Entity",
                     "zOrder": 0,
                     "name": "pipeTop2",
                     "sprite": "pipe",
+                    "group": "pipe",
                     "flippedY": true
                 },
                 {
                     "type": "Entity",
                     "zOrder": 0,
                     "name": "pipeBottom2",
-                    "sprite": "pipe"
+                    "sprite": "pipe",
+                    "group": "pipe"
                 },
                 {
                     "type": "Entity",
                     "zOrder": 0,
                     "name": "pipeTop3",
                     "sprite": "pipe",
+                    "group": "pipe",
                     "flippedY": true
                 },
                 {
                     "type": "Entity",
                     "zOrder": 0,
                     "name": "pipeBottom3",
-                    "sprite": "pipe"
+                    "sprite": "pipe",
+                    "group": "pipe"
                 },
                 {
                     "type": "Entity",
@@ -100,6 +106,10 @@
                     },
                     "scale": 0.8,
                     "physic": true,
+                    "collidesWith": [
+                        "pipe"
+                    ],
+                    "onCollision": "hit",
                     "currentAnimation": "flap"
                 },
                 {

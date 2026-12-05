@@ -1,10 +1,10 @@
-/*** Block breaker sample for JSGE V0.1
+/*** Block breaker sample for JSGE
  Simple project "My first game with JSGE"
  Step by step tutorial how to use JSGE
  */
 
  // Import classes from the engine
- import {Camera,Sprite,Scene,ParticleEmitter,Entity,Text} from "https://cdn.jsdelivr.net/gh/AubryBoulet/JSGE@main/JSGE/jsge.js";
+ import {Camera,Sprite,Scene,ParticleEmitter,Entity,Text} from "../../JSGE/jsge.js";
 
  // Get the main canvas 
  const canvas = document.querySelector("#gameCanvas");
@@ -101,9 +101,8 @@
             destroyEmitter.y = this.position.y + this.sprite.height/2;
             destroyEmitter.colorRange = {startColor : this.blockColor, endColor: this.blockColor}
             destroyEmitter.startEmission()
-            // remove the block from the scene and remove the colision detection with the ball
+            // remove the block from the scene (an object that is not drawn any more is not tested by the collisions)
             mainScene.remove(this);
-            ballEntity.removeColisionWithEntity(this);
             // Update the score text value
             score += 10;
             scoreText.value = "${wave(5,2,5,1.5) ${white Score: "+score+"}}"; // Add a wave effet of 5px amplitude, 2 frames update frequency, speed factor of 5, 1.5 seconds duration, color white 
@@ -137,7 +136,8 @@
                     color = "#FFFF00";
             };
             // Generate and save in an array the randomly selected block entity with previously created 'blockStats' methodes and properties
-            entities.push(Entity.create({sprite:block,position:{x:blockWidth*j,y:blocksDeltaY+blockHeight*i}},[blockStats]))
+            // Every block is in the group "block", that the ball collides with
+            entities.push(Entity.create({sprite:block,position:{x:blockWidth*j,y:blocksDeltaY+blockHeight*i},group:"block"},[blockStats]))
             // Set the color property to the previously created blockColor variable, this will be used to set the particle emitter color when the block is hit
             entities[entities.length-1].blockColor = color;
         }
@@ -167,11 +167,13 @@
 
  // Generate blocks, ball and paddle entities
  const blockArray = generateBlocks(4,20);
- const ballEntity = Entity.create({sprite:ball,position:{x:495,y:550},physic:true});
- const paddleEntity = Entity.create({sprite:paddle,position:{x:450,y:560}});
- 
- // Initialize colision detection for the ball entity, this will allow to detect when the ball hit a block or the paddle
- ballEntity.addColisionWithArrayOfEntities(blockArray, (block) => { // The colision detection return the entity that the ball hit, in this case a block entity
+ const paddleEntity = Entity.create({sprite:paddle,position:{x:450,y:560},group:"paddle"});
+ // Collision detection for the ball: collidesWith lists the groups it hits (needs physic), onCollision is called with the
+ // ball and the object it touches, a block or the paddle
+ const ballEntity = Entity.create({sprite:ball,position:{x:495,y:550},physic:true,collidesWith:["block","paddle"],
+    onCollision:(ball, other) => other.group === "block" ? hitBlock(other) : hitPaddle()});
+
+ function hitBlock(block){
     // When the ball hit a block, call the takeDamage method of the block to remove life and trigger the particle emitter
     block.takeDamage(ballDamage);
     // Change the ball direction to simulate a bounce effect
@@ -181,8 +183,8 @@
     } else {
         ballEntity.velocity.y *= -1;
     }
- });
- ballEntity.addColisionWithEntity(paddleEntity, () => {
+ }
+ function hitPaddle(){
     // When the ball hit the paddle, change the ball direction to simulate a bounce effect
     ballEntity.velocity.y *= -1;
     // To make the game more interesting, we will change the ball direction based on where the ball hit the paddle, this will create a simple "angle" effect
@@ -192,7 +194,7 @@
     const maxDistance = paddleEntity.sprite.width/2;
     const angle = (distanceFromCenter / maxDistance) * Math.PI/4; // Max angle is 45 degrees
     ballEntity.velocity.x = Math.sin(angle) * 5; // 5 is the speed of the ball, you can change this value to make the game easier or harder
- });
+ }
 
  // For paddle movement, we will use the mouse position to move the paddle, this is a simple way to control the paddle
  // To get the mose position in the camera you can use the cameraMousePosition methode.

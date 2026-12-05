@@ -1,4 +1,4 @@
-/*** Flappy sample for JSGE V0.1
+/*** Flappy sample for JSGE
  A small "tap to fly" game: keep the bird in the air and fly between the pipes.
  Shows: loading a project file (Project.load), animated sprite sheets, entity collisions,
  object pooling, a scrolling ground, particle emitters, Text effects and a simple game state machine.
@@ -7,8 +7,9 @@
 
  The sprites, the camera and the scene (pipes, bird, ground tiles, feathers emitter) are described
  in flappy.json, with the start scene and the camera it is drawn in. This file only holds the game logic: it gets the loaded objects by their name.
- The camera callbacks are written as handler names in the JSON ("onUpdate": "update"),
- the functions are given to Project.load with the handlers option.
+ The callbacks are written as handler names in the JSON (camera "onUpdate": "update", bird "onCollision": "hit"),
+ the functions are given to Project.load with the handlers option. The pipes are in the group "pipe", that the bird
+ collides with ("collidesWith": ["pipe"]): hit() is called while the bird touches a pipe.
  */
 
 import { Project, Text } from "../../JSGE/jsge.js";
@@ -37,7 +38,7 @@ const BEST_KEY = "jsge-flappy-best";
 // Project.load returns a promise resolved once every sprite image is loaded.
 // The image paths in the JSON are relative to the JSON file.
 const canvas = document.querySelector("#gameCanvas");
-const project = await Project.load("./flappy.json", { canvas, handlers: { update, drawHud } });
+const project = await Project.load("./flappy.json", { canvas, handlers: { update, drawHud, hit } });
 const scene = project.startScene; // "game", drawn in the camera "main" (see flappy.json)
 const cam = scene.camera;
 const pipeSprite = project.sprite("pipe");
@@ -148,9 +149,6 @@ function gameOver() {
     showMessage("${shake(3,2,2,0.6) ${white Game over}}", "${white Score " + score + "   Best " + best + "}");
     restartDelay = 30; // Ignore inputs for half a second, to avoid restarting by accident
 }
-
-// The bird collides with every pipe of the pool (the hitboxes follow the entities positions)
-pipePairs.forEach(pair => bird.addColisionWithArrayOfEntities([pair.top, pair.bottom], hit));
 
 // ============ Update (called once per new frame) =====================
 function updateScrolling() {

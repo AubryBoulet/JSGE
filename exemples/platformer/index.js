@@ -127,18 +127,21 @@ function buildLevel() {
         sprite: heroSprite, currentAnimation: "idle", position: { ...START }, physic: true,
         blockedAt: 1, elevation: 1,                   // Stopped by the terrain, stops the slimes (and stands on them)
         gravity: { y: GRAVITY }, maxFallSpeed: MAX_FALL_SPEED,
-        onLand: (entity, speed) => { if (speed > 6) landing = 6; }
+        onLand: (entity, speed) => { if (speed > 6) landing = 6; },
+        // Touching a slime (blocked against it, or standing on it) counts as a collision
+        collidesWith: ["slime", "coin"],
+        onCollision: (entity, other) => { if (other.group === "slime") touchSlime(other); else pickCoin(other); }
     });
     slimes = []; coins = [];
     objects.forEach(([type, column, row]) => {
         const x = column * TILE, y = row * TILE;
         if (type === "coin") {
-            coins.push(Entity.create({ sprite: coinSprite, currentAnimation: "spin", position: { x: x + 2, y: y + 4 } }));
+            coins.push(Entity.create({ sprite: coinSprite, currentAnimation: "spin", position: { x: x + 2, y: y + 4 }, group: "coin" }));
         } else if (type === "slime") {
             slimes.push(Entity.create({
                 sprite: slimeSprite, currentAnimation: "walk", position: { x: x - 8, y: y - 8 }, physic: true,
                 blockedAt: 1, elevation: 1, gravity: { y: GRAVITY }, maxFallSpeed: MAX_FALL_SPEED,
-                velocity: { x: -SLIME_SPEED, y: 0 }
+                velocity: { x: -SLIME_SPEED, y: 0 }, group: "slime"
             }, [{ dead: 0 }]));
         } else if (type === "spikes") {
             const spikes = GameElement.create({ sprite: spikesSprite, elevation: 0, onCollision: (entity) => { if (entity === player) hurt(); } });
@@ -152,13 +155,6 @@ function buildLevel() {
     coins.forEach((coin) => scene.add(coin, 2));
     slimes.forEach((slime) => scene.add(slime, 3));
     scene.add(player, 4);
-    // Touching a slime (blocked against it, or standing on it) counts as a collision
-    player.addColisionWithArrayOfEntities(slimes, touchSlime);
-    player.addColisionWithArrayOfEntities(coins, (coin) => {
-        coin.destroy();
-        player.removeColisionWithEntity(coin);
-        coinCount++;
-    });
     lives = LIVES; coinCount = 0; coinTotal = coins.length; invincible = 0; knockback = 0; landing = 0;
     followPlayer();
 }
@@ -168,6 +164,11 @@ function followPlayer() {
 }
 
 // ============ Rules ==================================================
+function pickCoin(coin) {
+    coin.destroy();      // A destroyed object is not tested any more
+    coinCount++;
+}
+
 function touchSlime(slime) {
     if (slime.dead) return;
     if (player.hitBox.bottom <= slime.hitBox.top + 1) {   // Landed on it: stomp
