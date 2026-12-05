@@ -22,9 +22,9 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 
 | Feature | Description | Docs |
 |---------|-------------|------|
-| 🎮 **Entities** | Game objects with sprites, animations, velocity, rotation, scale, opacity and their own behaviour (`onUpdate`). They can be cloned. | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🎮 **Entities** | Game objects with sprites, animations, velocity, rotation, scale, opacity and their own behaviour (`onUpdate`). They can be cloned, and anchored to another entity (a hat on a player, a torch in its hand). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
 | 💥 **Collisions** | Objects belong to a `group`, entities list the groups they collide with (`collidesWith`) and receive `onCollision`. Big groups use a spatial grid (thousands of objects at 60 FPS). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
-| 🧱 **Blocking and gravity** | Terrain heights, entities blocked by walls, floors and other entities, gravity on any axis, jumps, landing and planes (bridges). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🧱 **Blocking and gravity** | Terrain heights, entities blocked by walls, floors and other entities, gravity on any axis, jumps, landing and planes (bridges). One-way platforms crossed from below, moving platforms carrying the entities. | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
 | 🗺️ **Tile maps** | Tilesets and maps with several layers, only the visible cells are drawn. | [View](https://jsgedocumentation.netlify.app/pages/tileMap.html) |
 | 🖼️ **Sprites and animations** | Sprite sheets, named animations, hitboxes per frame. | [View](https://jsgedocumentation.netlify.app/pages/sprite.html) |
 | 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, nested cameras for parallax and filters, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
@@ -156,7 +156,7 @@ The [exemples](exemples) folder holds small games and tests, to run through a lo
 
 | Sample | Shows |
 |--------|-------|
-| [platformer](exemples/platformer) | Tile map, gravity and jumps, blocking, groups and collisions, scene bounds, camera following the player |
+| [platformer](exemples/platformer) | Tile map, gravity and jumps, blocking, one-way and moving platforms, groups and collisions, scene bounds, camera following the player |
 | [flappy](exemples/flappy) | A game described in a JSON project (`Project.load`), animated sprites, collisions, particles, texts |
 | [brick break](exemples/brick%20break) | The first game tutorial of the documentation: collisions, particles, mouse |
 | [benchmark](exemples/benchmark) | Performance test: a "survivor" scene with thousands of enemies |
@@ -188,8 +188,8 @@ It holds a page per class with live demos, a first game tutorial and a migration
 | Version | Content | Status |
 | :--- | :--- | :--- |
 | **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
-| **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Current |
-| **0.2.x alpha** | Platforms crossed from below, anchoring (moving platforms carrying entities, an object attached to another) | 🚧 Planned |
+| **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Done |
+| **0.2.x alpha** | One-way platforms crossed from below (`dropThrough()`), anchoring (`attachTo()`: an object attached to another), moving platforms carrying entities | ✅ Current |
 | **Beta** | Input (keyboard, mouse, gamepads), sound | ⏳ Planned |
 | **Later** | Lighting with raycast shadows, particle improvements | ⏳ Future |
 | **1.0** | Stable version with the full feature set | ⏳ Future |

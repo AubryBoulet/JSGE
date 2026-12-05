@@ -2,7 +2,7 @@
  A small side-scrolling platformer: run, jump on the slimes, avoid the spikes and the pits, pick up the coins
  and reach the flag.
  Shows: a TileMap with tile elevations and one-way wooden platforms, gravity / jump / grounded / onLand, entities blocking each other
- (stomping the slimes), scene bounds (falling into a pit), a camera following the player with a dead zone,
+ (stomping the slimes), a moving platform carrying the player, scene bounds (falling into a pit), a camera following the player with a dead zone,
  smoothing and bounds, a parallax background, animated sprite sheets and a HUD drawn in postProcess.
  Controls: Left / Right (or A / D) to run, Space / Up / W to jump (hold for a higher jump), Down (or S) + jump to drop
  through a wooden platform, Enter to start.
@@ -92,7 +92,8 @@ ground(22, 40, 3);
 ground(41, 46, 5);
 ground(51, 70, 3);
 ground(79, 100, 4);
-ground(101, COLUMNS - 1, 3);
+ground(101, 104, 3);
+ground(114, COLUMNS - 1, 3);   // Between them, a pit too wide to jump: a moving platform takes the player across
 map.fill(STONE, { column: 0, row: 0, columns: 1, rows: ROWS - 3 });   // Wall at the start of the level
 block(26, 11, 5, WOOD);
 block(44, 9, 2, STONE);
@@ -109,10 +110,19 @@ block(86, 10, 4, WOOD);
 [64, 65, 66, 67].forEach((column) => objects.push(["coin", column, 6]));
 [72, 74, 76].forEach((column, i) => objects.push(["coin", column, 10 - i]));
 [86, 87, 88, 89].forEach((column) => objects.push(["coin", column, 8]));
+[106, 107, 108, 109, 110, 111].forEach((column) => objects.push(["coin", column, 12]));   // Picked up on the moving platform
 objects.push(["coin", 20, 10]);   // Over the first pit
-[34, 56, 64, 84, 92, 106].forEach((column) => onGround("slime", column));
+[34, 56, 64, 84, 92, 102].forEach((column) => onGround("slime", column));
 [36, 37, 61, 62, 90, 91].forEach((column) => onGround("spikes", column));
-onGround("flag", 112, 3);
+onGround("flag", 116, 3);
+// Moving platform over the last pit: a wooden plank of 3 tiles (one-way from the top, like the wooden tiles), going from
+// one edge of the pit to the other
+const PLANK = { row: ROWS - 3, from: 105 * TILE, to: 114 * TILE - 3 * TILE, speed: 1.5 };
+const plankSprite = Sprite.create({ dimensions: { width: 3 * TILE, height: TILE } });
+for (let i = 0; i < 3; i++) {
+    const { x, y, width, height } = tiles.tileRect(WOOD);
+    plankSprite.ctx.drawImage(tiles.image, x, y, width, height, i * TILE, 0, TILE, TILE);
+}
 const START = { x: 3 * TILE, y: (groundTop[3] - 2) * TILE };
 const LEVEL = { x: 0, y: 0, width: COLUMNS * TILE, height: ROWS * TILE };
 
@@ -154,6 +164,15 @@ function buildLevel() {
                 onCollision: (entity) => { if (entity === player && state === "play") state = "win"; } }), 1);
         }
     });
+    // The player standing on it moves with it (carries, true by default)
+    scene.add(Entity.create({
+        sprite: plankSprite, position: { x: PLANK.from, y: PLANK.row * TILE }, elevation: 1, oneWay: "top",
+        velocity: { x: PLANK.speed, y: 0 },
+        onUpdate: (plank) => {
+            if (plank.position.x >= PLANK.to) plank.velocity.x = -PLANK.speed;
+            else if (plank.position.x <= PLANK.from) plank.velocity.x = PLANK.speed;
+        }
+    }), 1);
     coins.forEach((coin) => scene.add(coin, 2));
     slimes.forEach((slime) => scene.add(slime, 3));
     scene.add(player, 4);
