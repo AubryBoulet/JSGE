@@ -1,5 +1,7 @@
 import {Particle} from "./particle.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, defineObjectMeta, copyMeta } from "./options.js";
+import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
+import { Entity } from "./entity.js";
 class ParticleEmitter {
     #position={x:0,y:0} // Position of the emitter in the world
     #acceleration={x:0,y:0} // Acceleration added to the particles velocity on each frame
@@ -20,6 +22,8 @@ class ParticleEmitter {
     #endCallback = () => {} // Called when the emission is finished and every particle is dead
     #EmitterEnded = true;
     #name = null;
+    #anchor = null; // {to, offset, flip, rotate, destroyWithParent}: follows an Entity (see attachTo), null: free
+    #scenes = new Set(); // Scenes in which this emitter has been placed (see destroy)
     // Options applied through the setters by ParticleEmitter.create()
     static #optionKeys = ['position', 'emissionRate', 'particlesPerEmission', 'emissionDuration', 'dimensions', 'lifetime',
         'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'script', 'name'];
@@ -46,11 +50,14 @@ class ParticleEmitter {
      * @param {object} options.angleRange - Emission angle in degrees {min,max} (default {min:45,max:90})
      * @param {object} options.direction - Added to the velocity of each particle {x,y} (default {x:0,y:-1})
      * @param {string} options.name - Name of the emitter (default null)
+     * @param {object} options.anchor - Follow an entity: {to, offset, flip, rotate, destroyWithParent} (default null, see attachTo)
      * @returns {ParticleEmitter}
      */
     static create(options) {
         options = checkOptions(options, 'ParticleEmitter');
-        return applyOptions(new ParticleEmitter(), options, ParticleEmitter.#optionKeys, 'ParticleEmitter');
+        const emitter = applyOptions(new ParticleEmitter(), options, ParticleEmitter.#optionKeys, 'ParticleEmitter', ['anchor']);
+        if (options.anchor !== undefined) emitter.anchor = options.anchor; // Not exported as is (the parent by its name)
+        return emitter;
     }
 
     /**
@@ -63,8 +70,43 @@ class ParticleEmitter {
             const value = this[key];
             json[key] = (value !== null && typeof value === 'object') ? { ...value } : value;
         }
+        if (this.#anchor) {
+            const anchor = anchorJSON(this.#anchor);
+            if (anchor) json.anchor = anchor;
+            else console.warn(`[JSGE] ParticleEmitter.toJSON: emitter${this.name ? ` "${this.name}"` : ''} is anchored to an entity without name, anchor not exported`);
+        }
         return json;
     }
+    /**
+     * Anchor the emitter to an entity, its parent: it emits from an offset of the parent position, on each frame. The
+     * offset is mirrored when the parent is flipped (flip) and turns with its angle (rotate), but the emitter itself has no
+     * flip nor rotation: change its direction / angleRange yourself when the parent turns (in the onUpdate of the parent).
+     * @param {Entity} parent - The entity to follow
+     * @param {object} options - {offset: {x, y} (default {x: 0, y: 0}), flip (default true), rotate (default true),
+     *   destroyWithParent (default true: destroyed with the parent, else set free)}
+     */
+    attachTo(parent, options = {}) {
+        this.anchor = { ...checkOptions(options, 'ParticleEmitter.attachTo'), to: parent };
+    }
+    /** Set the emitter free from its parent (see attachTo): it stays where it is */
+    detach() {
+        this.anchor = null;
+    }
+    /** Remove the emitter from every scene it was placed in and stop it (its particles are removed) */
+    destroy() {
+        [...this.#scenes].forEach((scene) => scene.remove(this));
+        this.#scenes.clear();
+        this.stopEmission();
+        this.#particles = [];
+    }
+    // Called by Scene.add / Scene.remove (see destroy)
+    _addScene(scene) {
+        this.#scenes.add(scene);
+    }
+    _removeScene(scene) {
+        this.#scenes.delete(scene);
+    }
+
 
     // Public methods
     startEmission(endCallback = () => {}) {
@@ -93,11 +135,18 @@ class ParticleEmitter {
      */
     clone(options) {
         options = checkOptions(options, 'ParticleEmitter');
-        return copyMeta(this, ParticleEmitter.create({ ...this.toJSON(), ...options }));
+        const { anchor, ...json } = this.toJSON(); // The anchor is copied with its parent (not its name)
+        return copyMeta(this, ParticleEmitter.create({ ...json, anchor: this.anchor, ...options }));
     }
 
     // Private methods
     _processDraw(cam) {
+        if (this.#anchor) {
+            this.#anchor.to._updateInFrame(cam); // The parent moves first
+            const point = emitterPoint(this.#anchor);
+            this.#position.x = point.x;
+            this.#position.y = point.y;
+        }
         this.#updateEmission(cam);
         const toRemove = new Set(); // A Set avoids removing the same index twice
         this.#particles.forEach((particle, index) => {
@@ -281,6 +330,16 @@ class ParticleEmitter {
     }
     set name(value) {
         this.#name = checkName(value);
+    }
+    /** The emitter follows an entity: {to, offset, flip, rotate, destroyWithParent} (see attachTo), null: free */
+    set anchor(anchor) {
+        const checked = checkAnchor(anchor, this, Entity);
+        this.#anchor?.to._removeChild(this);
+        this.#anchor = checked;
+        checked?.to._addChild(this);
+    }
+    get anchor() {
+        return this.#anchor ? { ...this.#anchor, offset: { ...this.#anchor.offset } } : null;
     }
 
     // Getters

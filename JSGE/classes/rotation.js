@@ -112,4 +112,4 @@ function drawSprite(camera, obj, dimension, position) {
     if (transformed) ctx.restore();
 }
 
-export { normalizeAngle, checkOrigin, moveBox, drawBounds, drawSprite };
+export { normalizeAngle, checkOrigin, moveBox, drawBounds, drawSprite, frameSize, pivot, rotatePoint };

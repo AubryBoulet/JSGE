@@ -2608,6 +2608,183 @@ await test('one-way platforms', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Anchoring
+await test('anchoring', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const at = (e) => `${e.position.x},${e.position.y}`;
+    const c = makeCanvas(300, 200, 'anchoring');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 300, height: 200 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    // A player of 20 x 30, a hat of 10 x 6 on its head (drawn after it), a sword drawn before it
+    const player = Entity.create({ name: 'player', sprite: rectSprite(20, 30, 'blue'), position: { x: 50, y: 50 } });
+    const hat = Entity.create({ name: 'hat', sprite: rectSprite(10, 6, 'red'), velocity: { x: 5, y: 5 }, physic: true, gravity: { y: 1 } });
+    const sword = Entity.create({ sprite: rectSprite(12, 4, 'white') });
+    scene.add(player, 1); scene.add(hat, 2); scene.add(sword, 0);
+    hat.attachTo(player, { offset: { x: 2, y: -6 } });
+    sword.attachTo(player, { offset: { x: 20, y: 10 } });
+    check('anchor : getter et children', hat.anchor.to === player && hat.anchor.offset.y === -6 && hat.anchor.flip && hat.anchor.rotate &&
+        hat.anchor.destroyWithParent && player.children.length === 2);
+    await run();
+    check('anchor : placé sur le parent, vitesse et gravité ignorées', at(hat) === '52,44', at(hat));
+    player.velocity = { x: 3, y: 0 };
+    await run(2);
+    check('anchor : suit le parent sans retard (dessiné après)', at(player) === '56,50' && at(hat) === '58,44', at(player) + ' ' + at(hat));
+    check('anchor : sans retard même dessiné avant le parent', at(sword) === '76,60', at(sword));
+    player.velocity = { x: 0, y: 0 };
+    // Flip: the offset is mirrored, the child takes the flip
+    player.flippedX = true;
+    await run();
+    check('anchor : flip miroite le décalage', at(hat) === '64,44' && hat.flippedX && at(sword) === '44,60' && sword.flippedX, at(hat) + ' ' + at(sword));
+    const badge = Entity.create({ sprite: rectSprite(4, 4) });
+    scene.add(badge, 2);
+    badge.attachTo(player, { offset: { x: 2, y: 2 }, flip: false });
+    await run();
+    check('anchor : flip false garde le décalage', at(badge) === '58,52' && !badge.flippedX, at(badge));
+    player.flippedX = false;
+    // Rotation: the hat turns with the player around the player origin (center 10, 15)
+    player.rotate(90, { relative: false });
+    await run();
+    const p = player.position;
+    check('anchor : rotate tourne le décalage et prend l\'angle', hat.angle === 90 && Math.abs(hat.position.x - (p.x + 23)) < 1e-9 && Math.abs(hat.position.y - (p.y + 9)) < 1e-9,
+        `${hat.position.x - p.x},${hat.position.y - p.y} ${hat.angle}`);
+    const flat = Entity.create({ sprite: rectSprite(4, 4) });
+    scene.add(flat, 2);
+    flat.attachTo(player, { offset: { x: 0, y: 0 }, rotate: false });
+    await run();
+    check('anchor : rotate false', flat.angle === 0 && at(flat) === at(player), at(flat));
+    player.rotate(0, { relative: false });
+
+    // Emitter: emits from the offset, mirrored with the flip (no flip / rotation of its own)
+    const emitter = ParticleEmitter.create({ name: 'flame', emissionDuration: 0 });
+    scene.add(emitter, 3);
+    emitter.attachTo(player, { offset: { x: 20, y: 15 } });
+    await run();
+    check('emitter : placé sur le parent', emitter.x === p.x + 20 && emitter.y === p.y + 15, `${emitter.x},${emitter.y}`);
+    player.flippedX = true;
+    await run();
+    check('emitter : décalage miroité avec le parent', emitter.x === p.x && emitter.y === p.y + 15, `${emitter.x},${emitter.y}`);
+    player.flippedX = false;
+
+    // Errors
+    check('anchor : refusé sur soi, en boucle, vers autre chose qu\'une entité, clé inconnue', throws(() => player.attachTo(player)) &&
+        throws(() => player.attachTo(hat)) && throws(() => hat.attachTo(emitter)) && throws(() => hat.attachTo(player, { offst: { x: 1, y: 1 } })) &&
+        throws(() => hat.attachTo(player, { flip: 'yes' })) && hat.anchor.to === player);
+
+    // JSON: the parent by its name
+    const json = JSON.parse(JSON.stringify(Project.create({ scenes: [Scene.create({ name: 's' })] })));
+    const pscene = Scene.create({ name: 'anchors' });
+    pscene.add(player, 1); pscene.add(hat, 2); pscene.add(emitter, 3); pscene.add(badge, 2);
+    const pjson = JSON.parse(JSON.stringify(Project.create({ scenes: [pscene] })));
+    const objs = pjson.scenes[0].objects;
+    const hatJSON = objs.find((o) => o.name === 'hat'), flameJSON = objs.find((o) => o.name === 'flame'), badgeJSON = objs.find((o) => o.sprite && !o.name && o.anchor);
+    check('anchor : exporté par nom, défauts omis', JSON.stringify(hatJSON.anchor) === '{"to":"player","offset":{"x":2,"y":-6}}' &&
+        JSON.stringify(flameJSON.anchor) === '{"to":"player","offset":{"x":20,"y":15}}' && badgeJSON?.anchor.flip === false, JSON.stringify([hatJSON.anchor, flameJSON.anchor, badgeJSON?.anchor]));
+    // The sprites are canvases: give them back by name
+    const loaded = await Project.load(pjson);
+    const lscene = loaded.scene('anchors');
+    const lplayer = lscene.get('player'), lhat = lscene.get('hat'), lflame = lscene.get('flame');
+    check('anchor : rechargé sur la nouvelle entité', lhat.anchor?.to === lplayer && lflame.anchor?.to === lplayer && lhat.anchor.offset.x === 2);
+    let error = '';
+    try { await Project.load({ ...pjson, scenes: [{ ...pjson.scenes[0], objects: [{ ...hatJSON, anchor: { to: 'nobody' } }] }] }); } catch (e) { error = e.message; }
+    check('anchor : parent introuvable signalé', error.includes('"nobody" not found'), error);
+    const anonymous = Entity.create({ sprite: rectSprite(4, 4) });
+    const follower = Entity.create({ sprite: rectSprite(4, 4), anchor: { to: anonymous } });
+    let warned = '';
+    const warn = console.warn; console.warn = (m) => { warned += m; };
+    const fjson = follower.toJSON();
+    console.warn = warn;
+    check('anchor : parent sans nom, non exporté avec un avertissement', !('anchor' in fjson) && warned.includes('without name'), warned);
+    // Clone: a child keeps its parent, the copy of a parent has no children
+    const hatCopy = hat.clone();
+    check('clone : l\'enfant reste attaché, le parent copié n\'a pas d\'enfants', hatCopy.anchor?.to === player && player.clone().children.length === 0);
+    hatCopy.detach();
+
+    // Detach: stays, then moves by itself
+    badge.detach();
+    const where = at(badge);
+    badge.velocity = { x: 1, y: 0 };
+    await run();
+    check('detach : libre, reste puis bouge seul', badge.anchor === null && badge.position.x === Number(where.split(',')[0]) + 1, where + ' ' + at(badge));
+    // Destroying the parent destroys its children (destroyWithParent), or sets them free
+    flat.anchor = { ...flat.anchor, to: player, destroyWithParent: false };
+    player.destroy();
+    const items = scene._items.map(({ el }) => el);
+    check('destroy : enfants détruits avec le parent', !items.includes(hat) && !items.includes(sword) && !items.includes(emitter));
+    check('destroy : destroyWithParent false libère l\'enfant', items.includes(flat) && flat.anchor === null);
+    [badge, flat].forEach((e) => e.destroy());
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- Moving platforms
+await test('moving platforms', async () => {
+    // Tiles of 10 px: floor on row 19 (y 190..200), wall on column 25 (x 250..260)
+    const tileset = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    const c = makeCanvas(300, 200, 'moving platforms');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 300, height: 200 }, backgroundColor: '#000' });
+    const map = TileMap.create({ tileset, columns: 30, rows: 20 });
+    map.fill(1, { row: 19, rows: 1 });
+    map.fill(1, { column: 25, columns: 1 });
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+    const box = rectSprite(8, 8, 'blue');
+    // Platform 40 x 10 at y 100; riders drawn before (zOrder 0) and after (zOrder 2) it
+    const platform = Entity.create({ sprite: rectSprite(40, 10), position: { x: 40, y: 100 }, elevation: 1 });
+    const before = Entity.create({ sprite: box, physic: true, blockedAt: 1, gravity: { y: 1 }, position: { x: 42, y: 92 } });
+    const after = Entity.create({ sprite: box, physic: true, blockedAt: 1, gravity: { y: 1 }, position: { x: 60, y: 92 } });
+    scene.add(before, 0); scene.add(platform, 1); scene.add(after, 2);
+    await run(2);
+    check('transport : posés, standingOn', before.standingOn === platform && after.standingOn === platform && before.grounded && after.grounded);
+    // Sideways
+    platform.velocity = { x: 2, y: 0 };
+    await run(5);
+    check('transport : emporté de côté (avant et après la plateforme)', before.position.x === 52 && after.position.x === 70 && before.position.y === 92 && after.position.y === 92,
+        `${at(before)} ${at(after)}`);
+    // Up and down: stays on it, grounded
+    platform.velocity = { x: 0, y: -2 };
+    await run(5);
+    check('transport : monte avec la plateforme', platform.position.y === 90 && before.position.y === 82 && after.position.y === 82 && before.grounded && after.grounded,
+        `${platform.position.y} ${at(before)} ${at(after)}`);
+    platform.velocity = { x: 0, y: 3 };
+    await run(5);
+    check('transport : descend sans tomber à côté', platform.position.y === 105 && before.position.y === 97 && after.position.y === 97 && before.grounded && after.grounded,
+        `${platform.position.y} ${at(before)} ${at(after)}`);
+    // Moved by the game code (not velocity)
+    platform.velocity = { x: 0, y: 0 };
+    platform.position = { x: platform.position.x + 4, y: platform.position.y };
+    await run();
+    check('transport : déplacement fait par le code du jeu', before.position.x === 56 && after.position.x === 74, `${at(before)} ${at(after)}`);
+    // carries false: the platform slides under the riders
+    platform.carries = false;
+    platform.velocity = { x: 1, y: 0 };
+    await run(3);
+    check('carries false : pas emporté', before.position.x === 56 && after.position.x === 74, `${at(before)} ${at(after)}`);
+    platform.carries = true;
+    // A jump leaves the platform
+    after.jump(4);
+    await run();
+    const x = after.position.x;
+    await run(2);
+    check('transport : un saut libère', after.standingOn === null && after.position.x === x, `${x} ${at(after)}`);
+    await run(10);
+    // Against a wall: the rider stops, the platform goes on
+    platform.velocity = { x: 4, y: 0 };
+    await run(40);
+    check('transport : arrêté par un mur', before.position.x <= 242 && after.position.x <= 242 && before.blocked.right !== undefined, `${at(before)} ${at(after)} ${platform.position.x}`);
+    // One-way moving platform
+    const lift = Entity.create({ sprite: rectSprite(40, 10), position: { x: 100, y: 150 }, elevation: 1, oneWay: 'top', velocity: { x: 0, y: -1 } });
+    const rider = Entity.create({ sprite: box, physic: true, blockedAt: 1, gravity: { y: 1 }, position: { x: 110, y: 142 } });
+    scene.add(lift, 1); scene.add(rider, 2);
+    await run(10);
+    check('transport : plateforme à sens unique mobile', rider.standingOn === lift && rider.position.y === lift.position.y - 8, `${at(rider)} ${lift.position.y}`);
+    check('carries : export et clone', platform.toJSON().carries === true && Entity.create({ sprite: box, carries: false }).clone().carries === false &&
+        (() => { try { platform.carries = 1; return false; } catch { return true; } })());
+    [platform, before, after, lift, rider].forEach((e) => e.destroy());
+    cam.deleteCamera(cam);
+    function at(e) { return `${e.position.x},${e.position.y}`; }
+});
+
 // ---------------------------------------------------------------- Frame rate on every screen
 await test('frame rate', async () => {
     const c = makeCanvas(20, 20, 'frame rate');

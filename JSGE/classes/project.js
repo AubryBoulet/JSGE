@@ -550,11 +550,20 @@ class Project {
         const objects = sceneJSON.objects ?? [];
         if (!Array.isArray(objects))
             throw new Error(`Project.load: scenes[${index}].objects must be an array`);
+        const anchors = [];
         objects.forEach((objJSON, i) => {
             const where = `scenes[${index}].objects[${i}]${objJSON?.name ? ` ("${objJSON.name}")` : ''}`;
             try {
-                const { obj, zOrder } = this.#createObject(this.#withTemplate(objJSON), where);
+                const { obj, zOrder, anchor } = this.#createObject(this.#withTemplate(objJSON), where);
                 scene.add(obj, zOrder);
+                if (anchor) anchors.push({ obj, anchor, where });
+            } catch (error) {
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        });
+        anchors.forEach(({ obj, anchor, where }) => {
+            try {
+                this.#setAnchor(obj, anchor, scene);
             } catch (error) {
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
@@ -636,9 +645,25 @@ class Project {
         if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
             throw new Error('assigns must be an object');
         const allAssigns = [...(assigns ? [assigns] : []), ...extraAssigns];
+        // The parent of an anchor is given by its name: set once the objects of the scene exist (see #setAnchor)
+        let anchor = null;
+        if (options.anchor !== undefined && options.anchor !== null) {
+            if (type !== 'Entity' && type !== 'ParticleEmitter') throw new Error(`anchor: a ${type} cannot be anchored`);
+            anchor = options.anchor;
+            if (typeof anchor !== 'object' || Array.isArray(anchor) || typeof anchor.to !== 'string')
+                throw new Error('anchor must be {to: name of an entity, offset, flip, rotate, destroyWithParent}');
+        }
+        delete options.anchor;
         const obj = allAssigns.length ? cls.create({ ...options, ...extra }, allAssigns, { overwrite: true }) : cls.create({ ...options, ...extra });
         if (template !== null) setTemplate(obj, template);
-        return { obj, zOrder };
+        return { obj, zOrder, anchor };
+    }
+    // Anchor an object to the entity named in its JSON: in its scene first, else in the other scenes
+    #setAnchor(obj, anchor, scene) {
+        if (!anchor || obj.anchor) return; // An anchor given to fromTemplate replaces the one of the template
+        const parent = scene?._items.find(({ el }) => el instanceof Entity && el.name === anchor.to)?.el ?? this.#findEntity(anchor.to);
+        if (!parent) throw new Error(`anchor: entity "${anchor.to}" not found`);
+        obj.anchor = { ...anchor, to: parent };
     }
     /**
      * Create an object from a template of the project (see templates), added to no scene: scene.add(obj).
@@ -653,7 +678,9 @@ class Project {
         if (assigns !== undefined && assigns !== null && !Array.isArray(assigns))
             throw new Error('Project.fromTemplate: assigns must be an Array of objects');
         try {
-            return this.#createObject({ ...this.#templateJSON(name), template: name }, `template "${name}"`, options, assigns ?? []).obj;
+            const { obj, anchor } = this.#createObject({ ...this.#templateJSON(name), template: name }, `template "${name}"`, options, assigns ?? []);
+            this.#setAnchor(obj, anchor, null);
+            return obj;
         } catch (error) {
             throw new Error(`Project.fromTemplate: ${error.message}`);
         }

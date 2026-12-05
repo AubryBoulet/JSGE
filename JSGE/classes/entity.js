@@ -3,6 +3,7 @@ import {Camera} from './camera.js'
 import {GameElement} from './element.js'
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
+import { checkAnchor, placeEntity, anchorJSON } from "./anchor.js";
 class Entity {
     #sprite;
     #position;
@@ -42,6 +43,14 @@ class Entity {
     #destroyed = false; // destroy() removed it from its scenes: stops its update and drawing until it is added again
     #scenes = new Set(); // Scenes in which this entity has been placed
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
+    #updatedIn = null; // {cam, frameId} of the last update made by a camera (an anchored child can make it earlier)
+    #anchor = null; // {to, offset, flip, rotate, destroyWithParent}: follows its parent (see attachTo), null: free
+    #children = new Set(); // Entities and particle emitters anchored to this entity
+    #carries = true; // Moves the entities standing on it (moving platform, see carries)
+    #standingOn = null; // Entity this one stands on (grounded on it), carried by it
+    #riders = new Set(); // Entities that stood on this one at their last update
+    #carriedFrom = null; // Position at the end of the last update: the move of the frame carries the riders
+    #lastBlockers = []; // Objects that stopped the last #move
     static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,acceleration={x:0,y:0},velocity={x:0,y:0}}){
@@ -69,6 +78,10 @@ class Entity {
      *   whose blockedAt is <= elevation (default null: blocks no entity)
      * @param {number} options.plane - Level of the game the entity is on (bridge / under it...): entities block each other
      *   only on the same plane, elements and tile map layers with a plane only block the entities of their plane (default 0)
+     * @param {boolean} options.carries - The entities standing on it are moved with it: a moving platform (default true,
+     *   needs elevation, the riders need a gravity, see carries)
+     * @param {object} options.anchor - Follow another entity: {to, offset, flip, rotate, destroyWithParent} (default null,
+     *   see attachTo)
      * @param {string} options.oneWay - With elevation, the entity blocks the other entities only from this side: "top"
      *   (a platform crossed from below), "bottom", "left" or "right" (default null: every side, see GameElement oneWay)
      * @param {object} options.gravity - Pull on one axis, in pixels per frame², e.g. {y: 0.5} downward, {x: -0.5} to the left
@@ -99,7 +112,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name', 'anchor'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -113,7 +126,8 @@ class Entity {
      * position, physics, velocity...), its callbacks (onUpdate, onLand), its name and a deep copy of its state (the
      * properties added with assign(): plain objects and arrays are copied, functions, entities, sprites... are kept).
      * It starts afresh: fall speed 0, nothing blocked, acceleration ramp from zero, current animation from its first
-     * picture. The collisions registered with addColisionWithEntity are not copied.
+     * picture. The collisions registered with addColisionWithEntity are not copied. An anchored entity stays anchored to
+     * the same parent; the children anchored to this entity are not copied (the copy has none).
      * @param {object} options - Options of Entity.create() replacing the copied ones, e.g. {position: {x, y}}
      * @param {Array} assigns - Objects whose properties replace the copied state (no warning), e.g. [{life: 10}]
      * @returns {Entity}
@@ -123,6 +137,7 @@ class Entity {
         const base = {
             sprite: this.sprite, name: this.name, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             physic: this.physic, blockedAt: this.blockedAt, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
+            carries: this.carries, anchor: this.anchor,
             gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
@@ -149,6 +164,7 @@ class Entity {
             elevation: this.elevation,
             plane: this.plane,
             oneWay: this.oneWay,
+            carries: this.carries,
             gravity: this.gravity,
             maxFallSpeed: this.maxFallSpeed,
             acceleration: copy(this.acceleration),
@@ -163,8 +179,15 @@ class Entity {
             opacity: this.opacity,
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
+            anchor: this.#anchorJSON(),
             assigns: exportAssigns(this, 'Entity'),
         });
+    }
+    #anchorJSON(){
+        if(!this.#anchor) return undefined;
+        const json = anchorJSON(this.#anchor);
+        if(!json) console.warn(`[JSGE] Entity.toJSON: entity${this.name ? ` "${this.name}"` : ''} is anchored to an entity without name, anchor not exported`);
+        return json ?? undefined;
     }
     // Called by Scene.add / Scene.remove to keep track of the scenes containing this entity
     _addScene(scene){
@@ -183,6 +206,31 @@ class Entity {
         // Iterate over a copy: scene.remove() modifies #scenes
         [...this.#scenes].forEach((scene)=>scene.remove(this));
         this.#scenes.clear();
+        // The children anchored to it are destroyed with it (destroyWithParent), or set free
+        [...this.#children].forEach((child)=>{
+            if(child.anchor?.to !== this) return;
+            if(child.anchor.destroyWithParent) child.destroy(); else child.detach();
+        });
+    }
+    /**
+     * Anchor the entity to another one, its parent: it follows it at an offset from the parent position, on each update
+     * (before its onUpdate is called, its own moves are replaced: velocity, gravity and blocking are ignored; its
+     * collisions still work). With flip it takes the flips of the parent (the offset is mirrored: a hat stays on the head
+     * of a player looking left), with rotate its angle (the offset turns around the origin of the parent). The parent
+     * is updated first, whatever the zOrder: no frame late.
+     * @param {Entity} parent - The entity to follow
+     * @param {object} options
+     * @param {object} options.offset - From the position of the parent, in pixels {x, y} (default {x: 0, y: 0})
+     * @param {boolean} options.flip - Take the flips of the parent (default true)
+     * @param {boolean} options.rotate - Take the angle of the parent (default true)
+     * @param {boolean} options.destroyWithParent - Destroyed with the parent, else set free (default true)
+     */
+    attachTo(parent, options = {}){
+        this.anchor = {...checkOptions(options, 'Entity.attachTo'), to: parent};
+    }
+    /** Set the entity free from its parent (see attachTo): it stays where it is */
+    detach(){
+        this.anchor = null;
     }
     // Public methodes
     draw(cam,zOrder=0){
@@ -265,6 +313,8 @@ class Entity {
         this.#physics.push({entity:entity,onCollision:onCollision});
     }
     update() {
+        if(!this.#carriedFrom) this.#carriedFrom = {x: this.position.x, y: this.position.y}; // First update: its move counts from here
+        if(this.#anchor) for(const [cam] of this.#cameras) this.#anchor.to._updateInFrame(cam); // The parent moves first
         if(this.#onUpdate){
             this.#onUpdate(this);
             if(this.#destroyed) return; // Destroyed by its own behaviour: no move this frame
@@ -274,10 +324,17 @@ class Entity {
         this.#blockers.clear();
         this.#blockingEntities.clear();
         this.#forgetCameras();
-        this.#move('x', this.#delta('x'));
-        this.#move('y', this.#delta('y'));
-        this.#fall();
+        if(this.#anchor){
+            placeEntity(this, this.#anchor);
+            this.#setStandingOn(null);
+            this.#grounded = false;
+        } else {
+            this.#move('x', this.#delta('x'));
+            this.#move('y', this.#delta('y'));
+            this.#fall();
+        }
         this.#updateDropping();
+        this.#carryRiders();
         if(this.sprite.animate) this.#updateAnimationFrame();
         this.#movedInGrids();
         if(this.physic){
@@ -305,12 +362,22 @@ class Entity {
     }
     
     // Private methodes
+    // Update the entity in a frame of a camera if it was not yet (internal use: a child anchored to it is updated after it)
+    _updateInFrame(cam){
+        if(!this.#autoUpdate || this.#destroyed || !this.#cameras.has(cam)) return;
+        if(this.#updatedIn?.cam === cam && this.#updatedIn.frameId === cam._frameId) return;
+        this.#cameras.set(cam, cam._frameId);
+        this.#updatedIn = {cam, frameId: cam._frameId};
+        this.update();
+    }
     _processDraw(cam){
         if(!(cam instanceof Camera)) throw new Error('Invalid camera object');
         if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
         this.#cameras.set(cam, cam._frameId);
-        if(this.#autoUpdate)
+        if(this.#autoUpdate && !(this.#updatedIn?.cam === cam && this.#updatedIn.frameId === cam._frameId)){
+            this.#updatedIn = {cam, frameId: cam._frameId};
             this.update();
+        }
         if(this.#destroyed) return;
         if(!this.#visible || this.#opacity <= 0) return; // Hidden: updated, not drawn
         let width, height, frame
@@ -366,6 +433,7 @@ class Entity {
     #fall(){
         if(!this.physic || !this.#gravity){
             this.#grounded = false;
+            this.#setStandingOn(null);
             return;
         }
         const {axis, force} = this.#gravity;
@@ -375,6 +443,8 @@ class Entity {
         const blocked = this.#move(axis, Math.sign(force) * speed);
         const wasGrounded = this.#grounded;
         this.#grounded = blocked && speed > 0;
+        // Standing on an entity: carried by it (moving platform)
+        this.#setStandingOn(this.#grounded ? this.#lastBlockers.find((owner)=>owner instanceof Entity) ?? null : null);
         if(blocked) this.#fallSpeed = 0; // Landed, or bumped into a ceiling during a jump
         if(this.#grounded && wasGrounded === false && this.#onLand) this.#onLand(this, speed);
     }
@@ -382,7 +452,8 @@ class Entity {
     // elements and tile map cells of elevation >= blockedAt, in the scenes of the cameras drawing the entity.
     // The whole way is checked (no step): a fast entity does not go through a thin wall.
     // Return true when an obstacle stopped the entity.
-    #move(axis, delta){
+    #move(axis, delta, ignore = null){
+        this.#lastBlockers = [];
         if(!delta) return false;
         if(!this.physic || this.#blockedAt === null){
             this.position[axis] += delta;
@@ -402,6 +473,7 @@ class Entity {
         // Side of the obstacles the entity runs into: a one-way obstacle blocks only from its side
         const facing = axis === 'x' ? (forward ? 'left' : 'right') : (forward ? 'top' : 'bottom');
         const stop = (obstacle, owner, oneWay, cell) => {
+            if(owner === ignore) return;
             if(oneWay && (oneWay !== facing || this.#isDropping(owner, cell))) return;
             if(!(obstacle[crossStart] < box[crossEnd] && obstacle[crossEnd] > box[crossStart])) return; // Not on the way
             // Only the obstacles ahead: an entity already inside an obstacle can move out of it
@@ -415,11 +487,72 @@ class Entity {
         };
         this.#eachObstacle(sweep, stop);
         this.position[axis] += allowed;
+        this.#lastBlockers = blockers;
         if(blocked){
             this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
             blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).add(owner));
         }
         return blocked;
+    }
+    // The entity stands on another one (null: on nothing or on the decor): it is one of its riders
+    #setStandingOn(entity){
+        if(this.#standingOn === entity) return;
+        this.#standingOn?.#riders.delete(this);
+        this.#standingOn = entity;
+        entity?.#riders.add(this);
+    }
+    // Move the riders with this entity (moving platform): its move since the end of its last update
+    #carryRiders(){
+        const from = this.#carriedFrom;
+        this.#carriedFrom = {x: this.position.x, y: this.position.y};
+        if(!from) return;
+        const dx = this.position.x - from.x, dy = this.position.y - from.y;
+        if(!dx && !dy) return;
+        const caught = this.#catchRiders({x: dx, y: dy});
+        [...this.#riders].forEach((rider)=>{
+            if(rider.#standingOn !== this || rider.#destroyed || rider.#anchor) { this.#riders.delete(rider); return; }
+            if(!this.#carries || this.#elevation === null || caught.has(rider)) return;
+            rider.#carry(dx, dy, this);
+        });
+    }
+    // The platform moved against the gravity of entities of its scenes that were not standing on it yet (just placed on
+    // it, or about to land): when its move reaches one, it takes it as a rider and puts it on its side (else it would
+    // be inside the platform and fall through it). Returns the entities caught (already put in place).
+    #catchRiders(move){
+        const caught = new Set();
+        if(!this.#carries || this.#elevation === null) return caught;
+        const EPSILON = 1e-6;
+        const now = Entity.#hitBox(this);
+        this.#scenes.forEach((scene)=>scene._items.forEach(({el})=>{
+            if(!(el instanceof Entity) || el === this || caught.has(el) || el.#standingOn === this) return;
+            if(el.#destroyed || el.#anchor || !el.physic || !el.#gravity || el.#blockedAt === null) return;
+            if(el.#blockedAt > this.#elevation || el.#plane !== this.#plane) return;
+            const {axis, force} = el.#gravity;
+            const d = move[axis];
+            if(!d || Math.sign(d) === Math.sign(force)) return; // Not moving toward it
+            const [start, end, crossStart, crossEnd] = axis === 'x' ? ['left', 'right', 'top', 'bottom'] : ['top', 'bottom', 'left', 'right'];
+            // The side of the platform it would stand on blocks it (oneWay)
+            const side = axis === 'y' ? (force > 0 ? 'top' : 'bottom') : (force > 0 ? 'left' : 'right');
+            if(this.#oneWay && this.#oneWay !== side) return;
+            const box = Entity.#hitBox(el);
+            if(!(box[crossStart] < now[crossEnd] && box[crossEnd] > now[crossStart])) return;
+            const face = force > 0 ? now[start] : now[end]; // Side of the platform under the entity, after the move
+            const feet = force > 0 ? box[end] : box[start];
+            const gap = force > 0 ? (face - d) - feet : feet - (face - d); // Room between them before the move
+            if(gap < -EPSILON || gap > Math.abs(d) + EPSILON) return;
+            caught.add(el);
+            el.#setStandingOn(this);
+            const cross = axis === 'x' ? 'y' : 'x';
+            const put = {[axis]: face - feet, [cross]: move[cross]};
+            el.#carry(put.x, put.y, this);
+        }));
+        return caught;
+    }
+    // Carried by a platform: moved like it, stopped by the walls (the platform itself is not an obstacle for this move)
+    #carry(dx, dy, platform){
+        this.#move('x', dx, platform);
+        this.#move('y', dy, platform);
+        this.#movedInGrids();
     }
     // Call fn(rect, owner, oneWay, cell) for each obstacle blocking this entity (see blockedAt) in the scenes of the cameras
     // drawing it: elements and entities (rect: their hitbox, cell undefined), and the tile map cells overlapping an area
@@ -435,6 +568,8 @@ class Entity {
                     if(obstacle.plane !== null && obstacle.plane !== this.#plane) return;
                     fn(Entity.#hitBox(obstacle), obstacle, obstacle.oneWay, undefined);
                 } else if(obstacle instanceof Entity){
+                    // An anchored child and its parent do not block each other
+                    if(obstacle.#anchor?.to === this || this.#anchor?.to === obstacle) return;
                     if(obstacle === this || obstacle.#elevation === null || obstacle.#elevation < this.#blockedAt || obstacle.#plane !== this.#plane) return;
                     fn(Entity.#hitBox(obstacle), obstacle, obstacle.#oneWay, undefined);
                 } else {
@@ -748,6 +883,42 @@ class Entity {
     }
     get blockedAt(){
         return this.#blockedAt;
+    }
+    /**
+     * The entity follows another one, its parent: {to, offset, flip, rotate, destroyWithParent} (see attachTo), null: free.
+     * Set an object with to (the parent) and the options to change, or null to set it free
+     */
+    get anchor(){
+        return this.#anchor ? {...this.#anchor, offset: {...this.#anchor.offset}} : null;
+    }
+    set anchor(anchor){
+        const checked = checkAnchor(anchor, this, Entity);
+        this.#anchor?.to.#children.delete(this);
+        this.#anchor = checked;
+        checked?.to.#children.add(this);
+        if(checked) this.#setStandingOn(null);
+    }
+    /** Entities and particle emitters anchored to this entity (read only, a new array each time) */
+    get children(){
+        return [...this.#children].filter((child)=>child.anchor?.to === this);
+    }
+    // Internal use: ParticleEmitter anchors
+    _addChild(child){ this.#children.add(child); }
+    _removeChild(child){ this.#children.delete(child); }
+    /**
+     * The entities standing on this one are moved with it, when it blocks them (elevation) and they have a gravity: a
+     * moving platform. false: they stay where they are (a platform that disappears from time to time...)
+     */
+    get carries(){
+        return this.#carries;
+    }
+    set carries(carries){
+        if(typeof carries !== 'boolean') throw new Error('Invalid carries, must be a boolean');
+        this.#carries = carries;
+    }
+    /** Entity this one stands on during its last update (it is carried by it, see carries), null: on nothing or the decor */
+    get standingOn(){
+        return this.#standingOn;
     }
     /**
      * Side the entity blocks the other entities from (see elevation): "top" (a platform they jump through from below
