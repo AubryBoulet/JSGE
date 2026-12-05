@@ -1,4 +1,5 @@
 import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap } from "../jsge.js";
+import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -1854,6 +1855,74 @@ await test('groups', async () => {
     check('Project.load : group, collidesWith, onCollision relus', back.get('hero').collidesWith[0] === 'coin' && back.get('hero').onCollision === handlers.touch &&
         back.get('gold').group === 'coin' && back.get('thorn').group === 'spike' && back.getGroup('coin').length === 1);
     cam.deleteCamera(cam);
+});
+
+await test('spatial grid', async () => {
+    // The grid itself
+    const objs = [0, 1, 2, 3].map((i) => ({ name: 'o' + i, box: { left: i * 100, right: i * 100 + 10, top: 0, bottom: 10 } }));
+    objs.push({ name: 'big', box: { left: -5000, right: 5000, top: -5000, bottom: 5000 } });
+    const grid = new SpatialGrid(objs, (o) => o.box);
+    const names = (list) => list.map((o) => o.name).join();
+    check('grille : taille des cellules (2 x taille moyenne, bornée)', grid.cellSize === 512, grid.cellSize);
+    const small = new SpatialGrid(objs.slice(0, 4), (o) => o.box);
+    check('grille : objets proches seulement, dans l\'ordre du groupe, gros objet toujours rendu', small.cellSize === 20 &&
+        names(small.query({ left: 95, right: 105, top: 0, bottom: 5 })) === 'o1' && names(small.query({ left: 195, right: 305, top: 0, bottom: 5 })) === 'o2,o3' &&
+        names(grid.query({ left: 2000, right: 2010, top: 0, bottom: 5 })) === 'big', names(small.query({ left: 195, right: 305, top: 0, bottom: 5 })));
+    check('grille : objets qui se touchent (bord commun)', names(small.query({ left: 110, right: 120, top: 0, bottom: 10 })) === 'o1');
+    objs[3].box = { left: 0, right: 10, top: 0, bottom: 10 };
+    small.move(objs[3], objs[3].box);
+    check('grille : objet déplacé', names(small.query({ left: 2, right: 4, top: 2, bottom: 4 })) === 'o0,o3' && names(small.query({ left: 300, right: 305, top: 0, bottom: 5 })) === '');
+    check('grille : boîte immense = tout le groupe', small.query({ left: -1e6, right: 1e6, top: -1e6, bottom: 1e6 }).length === 4);
+
+    // Same collisions, in the same order, with the grid and without (every object tested)
+    const c = makeCanvas(320, 200, 'spatial grid');
+    const box8 = rectSprite(8, 8, 'yellow'), box16 = rectSprite(16, 16, 'green');
+    async function play(gridMin) {
+        Camera._gridMin = gridMin;
+        let seed = 7;
+        const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+        const cam = Camera.create({ canvas: c, dimensions: { width: 320, height: 200 }, backgroundColor: '#000' });
+        const scene = Scene.create();
+        const log = [];
+        let frameNo = 0;
+        const place = (e) => { e.position = { x: Math.floor(random() * 300), y: Math.floor(random() * 180) }; };
+        // Enemies: some block (elevation 1), they wander
+        for (let i = 0; i < 150; i++) {
+            const e = Entity.create({ sprite: box16, name: 'e' + i, group: 'enemy', physic: true, elevation: i % 3 ? null : 1,
+                velocity: { x: Math.round(random() * 4 - 2), y: Math.round(random() * 4 - 2) } });
+            place(e);
+            scene.add(e);
+        }
+        // Projectiles: a hit enemy jumps elsewhere (position setter during the frame), the projectile too
+        for (let i = 0; i < 30; i++) {
+            const b = Entity.create({ sprite: box8, name: 'b' + i, group: 'bullet', physic: true, collidesWith: ['enemy', 'wall'],
+                velocity: { x: Math.round(random() * 10 - 5), y: Math.round(random() * 10 - 5) },
+                onCollision: (self, other) => { log.push(`${frameNo}:${self.name}>${other.name}`); if (other.group === 'enemy') place(other); place(self); } });
+            place(b);
+            scene.add(b);
+        }
+        // Moving walls (elements moved by their onUpdate)
+        for (let i = 0; i < 40; i++) {
+            const w = GameElement.create({ sprite: box16, name: 'w' + i, group: 'wall', elevation: 0, onUpdate: (el) => { el.position = { x: (el.position.x + 3) % 320, y: el.position.y }; } });
+            w.position = { x: Math.floor(random() * 300), y: Math.floor(random() * 180) };
+            scene.add(w);
+        }
+        // A player stopped by the blocking enemies: touching them counts
+        const player = Entity.create({ sprite: box16, name: 'player', physic: true, blockedAt: 1, velocity: { x: 2, y: 1 }, collidesWith: ['enemy'],
+            position: { x: 10, y: 10 }, onCollision: (self, other) => log.push(`${frameNo}:player>${other.name}`) });
+        scene.add(player);
+        for (frameNo = 0; frameNo < 25; frameNo++) await frame(cam, () => scene.draw(cam));
+        const near = cam._groupCandidates('enemy', { left: 0, right: 20, top: 0, bottom: 20 }).length;
+        cam.deleteCamera(cam);
+        return { log, near };
+    }
+    const linear = await play(Infinity);
+    const gridded = await play(0);
+    Camera._gridMin = 32;
+    check('grille : mêmes collisions dans le même ordre qu\'en testant tout', linear.log.length > 50 && linear.log.join() === gridded.log.join(),
+        `${linear.log.length} / ${gridded.log.length}, first difference: ${linear.log.find((v, i) => v !== gridded.log[i])}`);
+    check('grille : peu de candidats testés', linear.near === 150 && gridded.near < 30, `${linear.near} / ${gridded.near}`);
+    check('grille : entité bloquée par une autre = collision (grille)', gridded.log.some((l) => l.includes('player>')));
 });
 
 await test('templates', async () => {

@@ -241,6 +241,7 @@ class Entity {
         this.#move('y', this.#delta('y'));
         this.#fall();
         if(this.sprite.animate) this.#updateAnimationFrame();
+        this.#movedInGrids();
         if(this.physic){
             this.#checkEntityCollision();
             this.#checkElementCollision();
@@ -409,14 +410,26 @@ class Entity {
             }
         })
     }
+    // Its place in the spatial grids of the cameras (see Camera._groupCandidates), after it moved
+    #movedInGrids(){
+        if(typeof this.group !== 'string') return;
+        for(const [cam] of this.#cameras) cam._objectMoved(this);
+    }
     // onCollision with the entities and elements of the groups in collidesWith, in the scenes drawn by the cameras
     // drawing this entity: overlapping, or one stopping the other
     #checkGroupCollision(){
         if(!this.#onCollision || !this.#collidesWith.length) return;
         const tested = new Set([this]); // An object can be in the scenes of several cameras
+        // Objects near it (1 pixel around: an entity stopped by another one touches it), see Camera._groupCandidates
+        const near = () => {
+            const box = Entity.#hitBox(this);
+            return { left: box.left - 1, right: box.right + 1, top: box.top - 1, bottom: box.bottom + 1 };
+        };
         for(const [cam] of this.#cameras){
             for(const group of this.#collidesWith){
-                for(const other of cam._groups.get(group) ?? []){
+                let candidates = cam._groupCandidates(group, near());
+                for(let i = 0; i < candidates.length; i++){
+                    const other = candidates[i];
                     if(tested.has(other)) continue;
                     tested.add(other);
                     // Removed during this frame (a coin picked up by another entity...)
@@ -427,6 +440,11 @@ class Entity {
                     if(!touching) continue;
                     this.#onCollision(this, other);
                     if(this.#destroyed) return; // Destroyed by its own collision
+                    // The callback may have moved it (sent back somewhere...) or other objects: the objects near it now,
+                    // after this one in the group (the order of the group stays the order of the tests)
+                    const after = cam._groupOrder(group, other);
+                    candidates = cam._groupCandidates(group, near()).filter((obj) => cam._groupOrder(group, obj) > after);
+                    i = -1;
                 }
             }
         }
@@ -519,6 +537,7 @@ class Entity {
             throw new Error("Invalid dimensions object, position must be {x, y}");
         }
         this.#position=position;
+        this.#movedInGrids();
     }
     set scale(scale){
         this.#scale=scale;

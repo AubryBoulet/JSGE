@@ -7,7 +7,7 @@
  The counts stay constant during a step: a hit enemy goes back to a random place, a projectile that hits or leaves
  the screen is shot again from the player (no object is created or destroyed while measuring).
  Results: table on the screen at the end, and window.benchmark.results (read by automated runs).
- URL options: ?start=100&step=100&ratio=5&seconds=3&max=5000
+ URL options: ?start=100&step=100&ratio=5&seconds=3&max=20000
  */
 
 import { Camera, Sprite, Scene, Entity } from "../../JSGE/jsge.js";
@@ -18,7 +18,7 @@ const STEP = Number(params.get("step") ?? 100);        // Enemies added at each 
 const RATIO = Number(params.get("ratio") ?? 5);        // Enemies per projectile (100 enemies: 20 projectiles)
 const SECONDS = Number(params.get("seconds") ?? 3);    // Measure with collisions (then half of it without)
 const WARMUP = 1;                                      // Seconds before each measure
-const MAX = Number(params.get("max") ?? 5000);         // Safety limit
+const MAX = Number(params.get("max") ?? 20000);         // Safety limit
 const MIN_FPS = 30;
 
 const WIDTH = 960, HEIGHT = 540;

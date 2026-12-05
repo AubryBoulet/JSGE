@@ -2,7 +2,11 @@ import { maskLightEngine } from "./maskLightEngine.js";
 import { GameElement } from "./element.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact } from "./options.js";
 import { drawBounds, moveBox } from "./rotation.js";
+import { SpatialGrid } from "./spatialGrid.js";
 class Camera {
+    // Groups of at least this many objects get a spatial grid for the collisions (smaller ones: every object is
+    // tested, it is faster). Internal: tests may change it
+    static _gridMin = 32;
     #canvas;
     #ctx;
     #cameraCanvas;
@@ -34,6 +38,7 @@ class Camera {
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
     #obstacles = []; // Elements and tile maps of the drawn scenes that can block an entity, rebuilt with #visibleElements
     #groups = new Map(); // Entities and elements of the drawn scenes by group (Entity collidesWith), rebuilt with #visibleElements
+    #grids = new Map();  // Spatial grid of the big groups, built at the first collision test of the frame (see _groupCandidates)
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -434,6 +439,7 @@ class Camera {
         this.#visibleElements = [];
         this.#obstacles = [];
         this.#groups = new Map();
+        this.#grids = new Map();
         const addToGroup = (el)=>{
             const group = el?.group;
             if(typeof group !== 'string') return;
@@ -478,6 +484,33 @@ class Camera {
     /** Entities and elements of the drawn scenes by group, during the current frame (internal use: Entity collidesWith) */
     get _groups(){
         return this.#groups;
+    }
+    /**
+     * Objects of a group that may touch a box (internal use: Entity collidesWith), in the order of the group: the
+     * whole group when it is small, else the objects of the cells of the box in a spatial grid of the group
+     * @param {string} group
+     * @param {object} box - {left, right, top, bottom} in world coordinates
+     */
+    _groupCandidates(group, box){
+        const list = this.#groups.get(group);
+        if(!list) return [];
+        if(list.length < Camera._gridMin) return list;
+        let grid = this.#grids.get(group);
+        if(!grid){
+            grid = new SpatialGrid(list, (obj) => obj.hitBox);
+            this.#grids.set(group, grid);
+        }
+        return grid.query(box);
+    }
+    /** Place of an object in its group during the frame (internal use: the order of the collision tests), -1: not in it */
+    _groupOrder(group, obj){
+        const grid = this.#grids.get(group);
+        return grid ? grid.indexOf(obj) : (this.#groups.get(group)?.indexOf(obj) ?? -1);
+    }
+    /** An object of a group moved during the frame (internal use): its place in the spatial grid of its group */
+    _objectMoved(obj){
+        const grid = this.#grids.get(obj?.group);
+        if(grid?.has(obj)) grid.move(obj, obj.hitBox);
     }
     get _frameId(){
         return this.#frameId;
