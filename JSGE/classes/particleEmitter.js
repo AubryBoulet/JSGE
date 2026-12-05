@@ -1,5 +1,5 @@
 import {Particle} from "./particle.js";
-import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName } from "./options.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, defineObjectMeta, copyMeta } from "./options.js";
 class ParticleEmitter {
     #position={x:0,y:0} // Position of the emitter in the world
     #acceleration={x:0,y:0} // Acceleration added to the particles velocity on each frame
@@ -22,7 +22,7 @@ class ParticleEmitter {
     #name = null;
     // Options applied through the setters by ParticleEmitter.create()
     static #optionKeys = ['position', 'emissionRate', 'particlesPerEmission', 'emissionDuration', 'dimensions', 'lifetime',
-        'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'name'];
+        'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'script', 'name'];
 
     static jsonType = 'ParticleEmitter'; // Type written in the exported scenes
 
@@ -93,7 +93,7 @@ class ParticleEmitter {
      */
     clone(options) {
         options = checkOptions(options, 'ParticleEmitter');
-        return ParticleEmitter.create({ ...this.toJSON(), ...options });
+        return copyMeta(this, ParticleEmitter.create({ ...this.toJSON(), ...options }));
     }
 
     // Private methods
@@ -349,5 +349,7 @@ deprecatedAlias(ParticleEmitter, 'particleLifetime', 'lifetime', {
 deprecatedAlias(ParticleEmitter, 'particleEmitterAngleRange', 'angleRange', {
     get: (v) => ({rangeMin: v.min, rangeMax: v.max}),
 });
+
+defineObjectMeta(ParticleEmitter);
 
 export { ParticleEmitter };

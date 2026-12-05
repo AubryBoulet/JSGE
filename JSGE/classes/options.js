@@ -109,6 +109,45 @@ function exportAssigns(target, className) {
     return Object.keys(assigns).length ? assigns : undefined;
 }
 
+// Template and script of the objects of a scene (Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap)
+const objectMeta = new WeakMap(); // object -> {template, script}
+const metaOf = (obj) => {
+    if (!objectMeta.has(obj)) objectMeta.set(obj, { template: null, script: null });
+    return objectMeta.get(obj);
+};
+
+/**
+ * Give a class of scene objects:
+ * - script: path of the script holding its handlers (e.g. "scripts/slime.js", or null), kept for the visual editor and
+ *   exported (the engine does not load it, like the scene script)
+ * - template: read only, name of the project template it was made from (see Project templates / fromTemplate), or null
+ */
+function defineObjectMeta(cls) {
+    Object.defineProperty(cls.prototype, 'script', {
+        get() { return objectMeta.get(this)?.script ?? null; },
+        set(path) {
+            if (path !== null && path !== undefined && (typeof path !== 'string' || path.trim() === ''))
+                throw new Error(`Invalid ${cls.name} script, must be a path or null`);
+            metaOf(this).script = path ?? null;
+        },
+        configurable: true,
+    });
+    Object.defineProperty(cls.prototype, 'template', {
+        get() { return objectMeta.get(this)?.template ?? null; },
+        configurable: true,
+    });
+}
+/** Set the template an object was made from (internal use: Project) */
+function setTemplate(obj, name) {
+    metaOf(obj).template = name ?? null;
+}
+/** Copy the template an object was made from to its clone (the script is an option of the clone) */
+function copyMeta(source, clone) {
+    const template = objectMeta.get(source)?.template;
+    if (template) metaOf(clone).template = template;
+    return clone;
+}
+
 /**
  * Check a group name (see Entity / GameElement group): a non empty string, or null
  */
@@ -145,7 +184,7 @@ function cloneState(source, clone, assigns) {
     const seen = new Map();
     for (const key of Object.keys(source)) clone[key] = copyState(source[key], seen);
     if (assigns) clone.assign(assigns, { overwrite: true });
-    return clone;
+    return copyMeta(source, clone);
 }
 
 /**
@@ -158,4 +197,5 @@ function compact(object) {
     return object;
 }
 
-export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup };
+export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
+    defineObjectMeta, setTemplate, copyMeta };

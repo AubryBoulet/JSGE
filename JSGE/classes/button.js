@@ -15,7 +15,7 @@ class Button extends Gadget {
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
         'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
-        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'name',
+        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name',
     ];
 
     // Use Button.create()

@@ -1856,6 +1856,83 @@ await test('groups', async () => {
     cam.deleteCamera(cam);
 });
 
+await test('templates', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const handlers = { patrol() {}, click() {} };
+    const json = { format: 'jsge', version: 1,
+        sprites: [{ name: 's', dimensions: { width: 10, height: 10 } }],
+        templates: [
+            { name: 'slime', type: 'Entity', sprite: 's', physic: true, group: 'slime', script: 'scripts/slime.js', onUpdate: 'patrol', zOrder: 2, assigns: { direction: -1, speed: 1 } },
+            { name: 'btn', type: 'Button', value: 'Template text', backgroundColor: 'red', dimensions: { width: 50, height: 20 }, onClick: 'click' },
+            { name: 'boom', type: 'ParticleEmitter', emissionRate: 30 },
+        ],
+        scenes: [{ name: 'level', objects: [
+            { template: 'slime', name: 'slime1', position: { x: 5, y: 6 } },
+            { template: 'slime', name: 'slime2', physic: false, zOrder: 3, assigns: { speed: 2 } },
+            { template: 'btn', name: 'play', value: 'Play' },
+            { template: 'btn', name: 'blank' },
+            { type: 'Entity', name: 'fox', sprite: 's', script: 'scripts/fox.js' },
+        ] }] };
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(structuredClone(json), { handlers }); });
+    const level = loaded.scene('level');
+    const [slime1, slime2, play, blank, fox] = ['slime1', 'slime2', 'play', 'blank', 'fox'].map((n) => level.get(n));
+    check('templates : objet issu du modèle', slime1.physic && slime1.group === 'slime' && slime1.onUpdate === handlers.patrol && slime1.script === 'scripts/slime.js' &&
+        slime1.template === 'slime' && slime1.direction === -1 && slime1.speed === 1 && slime1.position.x === 5 && slime1.sprite === loaded.sprite('s'));
+    check('templates : clés de l\'objet prioritaires, assigns fusionnés', !slime2.physic && slime2.speed === 2 && slime2.direction === -1);
+    check('templates : zOrder du modèle', level._items.find(({ el }) => el === slime1).zOrder === 2 && level._items.find(({ el }) => el === slime2).zOrder === 3);
+    check('templates : texte d\'un bouton jamais hérité', play.value === 'Play' && !blank.value && blank.backgroundColor === 'red' && blank.onClick === handlers.click &&
+        blank.template === 'btn', JSON.stringify([play.value, blank.value]));
+    check('templates : objet sans modèle, avec son script', fox.template === null && fox.script === 'scripts/fox.js');
+    check('templates : liste et copie', JSON.stringify(loaded.templates) === JSON.stringify(json.templates) && loaded.template('slime').assigns.speed === 1 &&
+        loaded.template('nope') === null);
+    // Export: the template and what differs from it
+    let out;
+    await warnings(() => { out = roundTrip(loaded); });
+    // Same JSON whatever the order of the keys
+    const sorted = (value) => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
+        ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value;
+    const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+    const named = (json, name) => json.scenes[0].objects.find((o) => o.name === name);
+    check('templates : export en différences', same(named(out, 'slime1'), { template: 'slime', name: 'slime1', position: { x: 5, y: 6 } }), JSON.stringify(named(out, 'slime1')));
+    check('templates : export, valeur par défaut du moteur écrite', same(named(out, 'slime2'), { template: 'slime', zOrder: 3, name: 'slime2', physic: false, assigns: { speed: 2 } }),
+        JSON.stringify(named(out, 'slime2')));
+    check('templates : export des boutons', named(out, 'play').value === 'Play' && named(out, 'play').template === 'btn' && !('backgroundColor' in named(out, 'play')) &&
+        !('type' in named(out, 'play')) && same(named(out, 'blank'), { template: 'btn', name: 'blank' }), JSON.stringify([named(out, 'play'), named(out, 'blank')]));
+    check('templates : export sans modèle (script écrit)', named(out, 'fox').type === 'Entity' && named(out, 'fox').script === 'scripts/fox.js' && !('template' in named(out, 'fox')));
+    check('templates : section exportée', JSON.stringify(out.templates) === JSON.stringify(json.templates));
+    let again;
+    await warnings(async () => { again = roundTrip(await Project.load(structuredClone(out), { handlers })); });
+    check('templates : export stable', JSON.stringify(again) === JSON.stringify(out));
+    // fromTemplate: a new object, in no scene
+    const slime3 = loaded.fromTemplate('slime', { position: { x: 50, y: 0 }, name: 'slime3' }, [{ speed: 5 }]);
+    check('fromTemplate : options et assigns', slime3.template === 'slime' && slime3.speed === 5 && slime3.direction === -1 && slime3.physic && slime3.position.x === 50 &&
+        slime3.onUpdate === handlers.patrol && !level.get('slime3'));
+    level.add(slime3);
+    await warnings(() => { out = roundTrip(loaded); });
+    check('fromTemplate : exporté en différences', same(named(out, 'slime3'), { template: 'slime', zOrder: 0, name: 'slime3', position: { x: 50, y: 0 }, assigns: { speed: 5 } }),
+        JSON.stringify(named(out, 'slime3')));
+    const fromBtn = loaded.fromTemplate('btn');
+    check('fromTemplate : autres types', loaded.fromTemplate('boom').emissionRate === 30 && !fromBtn.value && fromBtn.backgroundColor === 'red');
+    fromBtn.destroy();
+    check('fromTemplate : modèle inconnu', throws(() => loaded.fromTemplate('nope')).includes('template "nope" not found'));
+    // clone keeps the template, the script can be replaced
+    check('clone : modèle gardé, script remplaçable', slime1.clone().template === 'slime' && slime1.clone().script === 'scripts/slime.js' &&
+        slime1.clone({ script: 'scripts/boss.js' }).script === 'scripts/boss.js' && loaded.fromTemplate('boom').clone().template === 'boom');
+    // Errors
+    const bad = (change) => { const copy = structuredClone(json); change(copy); return rejects(() => Project.load(copy, { handlers })); };
+    check('templates : erreurs', (await bad((j) => { j.templates.push({ name: 'slime', type: 'Entity' }); })).includes('another template is named "slime"') &&
+        (await bad((j) => { j.templates[0].type = 'Nope'; })).includes('unknown type') &&
+        (await bad((j) => { j.templates[2].template = 'slime'; })).includes('cannot use another template') &&
+        (await bad((j) => { j.scenes[0].objects[0].template = 'nope'; })).includes('template "nope" not found') &&
+        (await bad((j) => { j.scenes[0].objects[0].type = 'GameElement'; })).includes('is not the type of the template'),
+        await bad((j) => { j.scenes[0].objects[0].type = 'GameElement'; }));
+    check('templates : JSON seulement', throws(() => Project.create({ templates: [{ name: 'f', type: 'Entity', onUpdate: () => {} }] })).includes('must be JSON'));
+    check('script : validé', throws(() => Entity.create({ sprite: loaded.sprite('s'), script: '' })).includes('Invalid Entity script'));
+});
+
 await test('bounds', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return false; } catch { return true; } };

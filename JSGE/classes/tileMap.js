@@ -1,6 +1,6 @@
 import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta } from "./options.js";
 
 // Number of a cell without tile
 const EMPTY = -1;
@@ -176,7 +176,7 @@ class TileMap {
         if (assigns && !Array.isArray(assigns))
             throw new Error('Error creating tile map, assigns must be an Array of objects');
         const map = new TileMap(options.tileset, options.columns, options.rows);
-        applyOptions(map, options, ['position', 'scale', 'smoothing', 'name'], 'TileMap', ['tileset', 'columns', 'rows', 'layers']);
+        applyOptions(map, options, ['position', 'scale', 'smoothing', 'script', 'name'], 'TileMap', ['tileset', 'columns', 'rows', 'layers']);
         const layers = options.layers ?? [{}];
         if (!Array.isArray(layers)) throw new Error('TileMap.create: layers must be an array of layer options');
         layers.forEach((layer, i) => {
@@ -488,5 +488,7 @@ class TileMap {
     get width() { return this.#columns * this.cellWidth; }
     get height() { return this.#rows * this.cellHeight; }
 }
+
+defineObjectMeta(TileMap);
 
 export { TileMap, TileLayer };

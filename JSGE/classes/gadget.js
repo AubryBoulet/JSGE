@@ -1,6 +1,6 @@
 import { Text } from "./text.js";
 import { Camera } from "./camera.js";
-import { deprecatedAlias, checkName, compact } from "./options.js";
+import { deprecatedAlias, checkName, compact, defineObjectMeta } from "./options.js";
 
 /* ------------------------------------------------------------------
    Normalisation des valeurs de style.
@@ -696,5 +696,6 @@ class Gadget {
 }
 deprecatedAlias(Gadget, 'dimension', 'dimensions');
 deprecatedAlias(Gadget, 'onActived', 'onPress');
+defineObjectMeta(Gadget);
 
 export { Gadget };

@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
@@ -95,7 +95,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -123,7 +123,7 @@ class Entity {
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, onLand: this.onLand, onUpdate: this.onUpdate,
-            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision,
+            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
     }
@@ -797,5 +797,7 @@ class Entity {
         return this.#autoUpdate;
     }
 }
+
+defineObjectMeta(Entity);
 
 export  {Entity};

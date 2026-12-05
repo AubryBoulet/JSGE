@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 
 class GameElement {
@@ -61,7 +61,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -84,7 +84,7 @@ class GameElement {
             sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane,
             visible: this.visible, opacity: this.opacity, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group,
+            onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, script: this.script,
         };
         return cloneState(this, GameElement.create({...base, ...options}), assigns);
     }
@@ -352,5 +352,7 @@ class GameElement {
         return this.#scenes.size > 0;
     }
 }
+
+defineObjectMeta(GameElement);
 
 export  {GameElement};

@@ -8,7 +8,10 @@ import { TextArea } from "./textArea.js";
 import { ParticleEmitter } from "./particleEmitter.js";
 import { TileMap } from "./tileMap.js";
 import { Gadget } from "./gadget.js";
-import { checkOptions, applyOptions } from "./options.js";
+import { checkOptions, applyOptions, setTemplate } from "./options.js";
+
+// Gadgets: their text (value) is never taken from a template
+const GADGET_TYPES = ['Button', 'TextArea'];
 
 // Classes that can be placed in an exported scene, by their jsonType
 const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap };
@@ -204,6 +207,7 @@ class Project {
     #handlers = {};
     #baseUrl;
     #defaults = false;
+    #templates = []; // Templates of objects (JSON), see templates
 
     // Use Project.create() or Project.load()
     constructor() {
@@ -218,13 +222,14 @@ class Project {
      * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
      * @param {Scene} options.startScene - Scene the game starts with, one of the scenes (default: the first scene)
      * @param {object} options.handlers - Callbacks by name {name: function}: a callback found here is exported as its name
+     * @param {object[]} options.templates - Templates of objects, as in a project file (see templates)
      * @param {string} options.baseUrl - URL where the JSON file will be stored, the image paths are written relative to it (default: the page URL)
      * @param {boolean} options.defaults - Also export the options having their default value (default false: only the values that differ are written)
      * @returns {Project}
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'startScene', 'handlers', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
@@ -319,12 +324,16 @@ class Project {
                         removeDefaults(obj, blanks.get(obj.type, el instanceof TileMap ? el.tileset : el.sprite), ['sprite', 'tileset', 'columns', 'rows', 'layers']);
                         if (el instanceof TileMap) removeLayerDefaults(obj);
                     }
-                    return this.#exportObject(obj.type, items[i].el, obj);
+                    const json = this.#exportObject(obj.type, el, obj);
+                    if (el.script && json.script === undefined) json.script = el.script;
+                    if (json.script === null) delete json.script;
+                    return el.template ? this.#templateDiff(json, el, blanks) : json;
                 });
                 return json;
             });
             const json = { format: Project.FORMAT, version: Project.VERSION };
             if (this.#startScene || !blanks) json.startScene = this.#startScene?.name ?? null;
+            if (this.#templates.length || !blanks) json.templates = this.templates;
             return Object.assign(json, { sprites: spritesJSON, cameras: camerasJSON, scenes: scenesJSON });
         } finally {
             blanks?.destroy();
@@ -468,6 +477,13 @@ class Project {
         this.#cameras = camerasJSON.map((_, i) => created.get(i));
         checkUniqueNames(this.#cameras.filter((cam) => cam.name !== null), 'cameras');
 
+        // Templates of objects, used by the scenes objects
+        try {
+            this.templates = list('templates');
+        } catch (error) {
+            throw new Error(`Project.load: ${error.message}`);
+        }
+
         // Scenes (their JSON is kept to reset them, see goTo)
         this.#scenes = scenesJSON.map((sceneJSON, i) => this.#loadScene(sceneJSON, i));
         this.#scenes.forEach((scene, i) => this.#scenesJSON.set(scene, { json: structuredClone(scenesJSON[i]), index: i }));
@@ -536,20 +552,7 @@ class Project {
         objects.forEach((objJSON, i) => {
             const where = `scenes[${index}].objects[${i}]${objJSON?.name ? ` ("${objJSON.name}")` : ''}`;
             try {
-                const { type, zOrder = 0, assigns, ...json } = objJSON ?? {};
-                const cls = SCENE_TYPES[type];
-                if (!cls) throw new Error(`unknown type "${type}" (${Object.keys(SCENE_TYPES).join(', ')})`);
-                const options = this.#importObject(type, json, where);
-                if ('sprite' in options) {
-                    const sprite = this.sprite(options.sprite);
-                    if (!sprite) throw new Error(`sprite "${options.sprite}" not found`);
-                    options.sprite = sprite;
-                }
-                if (type === 'TileMap') this.#importTileMap(options);
-                convertPaths(type, options, (path) => resolvePath(path, this.#baseUrl));
-                if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
-                    throw new Error('assigns must be an object');
-                const obj = assigns ? cls.create(options, [assigns]) : cls.create(options);
+                const { obj, zOrder } = this.#createObject(this.#withTemplate(objJSON), where);
                 scene.add(obj, zOrder);
             } catch (error) {
                 throw new Error(`Project.load: ${where}: ${error.message}`);
@@ -589,6 +592,95 @@ class Project {
         this.#scenesJSON.delete(scene);
         this.#scenesJSON.set(fresh, { json, index });
         return fresh;
+    }
+    // JSON of an object of a scene with its template applied: the template first (without its name, and without the text
+    // of a gadget), then the keys of the object; assigns merged key by key. {template, ...} when it has one
+    #withTemplate(objJSON) {
+        if (objJSON === null || typeof objJSON !== 'object' || Array.isArray(objJSON)) throw new Error('must be an object');
+        if (objJSON.template === undefined || objJSON.template === null) return objJSON;
+        const { template: name, assigns, ...own } = objJSON;
+        const template = this.#templateJSON(name);
+        if (own.type !== undefined && own.type !== template.type)
+            throw new Error(`type "${own.type}" is not the type of the template "${name}" (${template.type})`);
+        const merged = { ...template, ...own, template: name };
+        if (template.assigns !== undefined || assigns !== undefined) {
+            if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
+                throw new Error('assigns must be an object');
+            merged.assigns = { ...(template.assigns ?? {}), ...(assigns ?? {}) };
+        }
+        return merged;
+    }
+    // Copy of a template, ready to be applied: without its name, and without the text of a gadget
+    #templateJSON(name) {
+        const found = this.#templates.find((template) => template.name === name);
+        if (!found) throw new Error(`template "${name}" not found`);
+        const { name: _, ...template } = structuredClone(found);
+        if (GADGET_TYPES.includes(template.type)) delete template.value;
+        return template;
+    }
+    // Object of a scene from its JSON (template already applied): {obj, zOrder}. extra: options replacing the ones of the
+    // JSON (fromTemplate), assigns: objects replacing its assigns
+    #createObject(json, where, extra = {}, extraAssigns = []) {
+        const { type, zOrder = 0, assigns, template = null, ...rest } = json;
+        const cls = SCENE_TYPES[type];
+        if (!cls) throw new Error(`unknown type "${type}" (${Object.keys(SCENE_TYPES).join(', ')})`);
+        const options = this.#importObject(type, rest, where);
+        if ('sprite' in options) {
+            const sprite = this.sprite(options.sprite);
+            if (!sprite) throw new Error(`sprite "${options.sprite}" not found`);
+            options.sprite = sprite;
+        }
+        if (type === 'TileMap') this.#importTileMap(options);
+        convertPaths(type, options, (path) => resolvePath(path, this.#baseUrl));
+        if (assigns !== undefined && (assigns === null || typeof assigns !== 'object' || Array.isArray(assigns)))
+            throw new Error('assigns must be an object');
+        const allAssigns = [...(assigns ? [assigns] : []), ...extraAssigns];
+        const obj = allAssigns.length ? cls.create({ ...options, ...extra }, allAssigns, { overwrite: true }) : cls.create({ ...options, ...extra });
+        if (template !== null) setTemplate(obj, template);
+        return { obj, zOrder };
+    }
+    /**
+     * Create an object from a template of the project (see templates), added to no scene: scene.add(obj).
+     * Its template stays in obj.template (the object is written as the template and its differences by toJSON).
+     * @param {string} name - Name of the template
+     * @param {object} options - Options of the create() of its type replacing the ones of the template, e.g. {position: {x, y}}
+     * @param {Array} assigns - Objects whose properties replace the state (assigns) of the template, e.g. [{life: 10}]
+     * @returns {Entity|GameElement|Button|TextArea|ParticleEmitter|TileMap}
+     */
+    fromTemplate(name, options, assigns) {
+        options = checkOptions(options, 'Project.fromTemplate');
+        if (assigns !== undefined && assigns !== null && !Array.isArray(assigns))
+            throw new Error('Project.fromTemplate: assigns must be an Array of objects');
+        try {
+            return this.#createObject({ ...this.#templateJSON(name), template: name }, `template "${name}"`, options, assigns ?? []).obj;
+        } catch (error) {
+            throw new Error(`Project.fromTemplate: ${error.message}`);
+        }
+    }
+    // An object made from a template, written as the template and what differs from it. Keys the template sets that the
+    // object left out (engine default value) are written with that default value.
+    #templateDiff(obj, el, blanks) {
+        let template;
+        try { template = this.#templateJSON(el.template); } catch { return obj; } // Template removed: written in full
+        const out = { template: el.template };
+        for (const [key, value] of Object.entries(obj)) {
+            if (key === 'type') continue;
+            if (key === 'zOrder') { if (value !== (template.zOrder ?? 0)) out.zOrder = value; continue; }
+            if (key === 'assigns') {
+                const own = Object.entries(value ?? {}).filter(([k, v]) => !deepEqual(v, template.assigns?.[k]));
+                if (own.length) out.assigns = Object.fromEntries(own);
+                continue;
+            }
+            if (!deepEqual(value, template[key])) out[key] = value;
+        }
+        if (blanks) {
+            const blank = blanks.get(template.type, obj.type === 'TileMap' ? el.tileset : el.sprite);
+            for (const key of Object.keys(template)) {
+                if (['type', 'zOrder', 'assigns'].includes(key) || key in obj) continue;
+                if (blank[key] !== undefined) out[key] = blank[key];
+            }
+        }
+        return out;
     }
     // Copy of the options with the callbacks names replaced by the handlers
     // Tilesets of a tile map read in a JSON file: sprite names -> sprites
@@ -671,6 +763,38 @@ class Project {
     /** Current scene of the game, set by goTo() (null until the first goTo) */
     get currentScene() { return this.#currentScene; }
     get handlers() { return { ...this.#handlers }; }
+    /**
+     * Templates of objects (a copy): [{name, type, ...options of the create() of the type, assigns}], as in a project
+     * file: sprites and handlers given by their names. An object of a scene written {template: "slime", ...} starts from
+     * the template, its own keys replacing the ones of the template (assigns merged key by key, the text of a Button or
+     * TextArea is never taken from the template). The link is used when the project is loaded and exported: the objects
+     * then live on their own. See fromTemplate.
+     */
+    get templates() { return structuredClone(this.#templates); }
+    set templates(templates) {
+        if (!Array.isArray(templates)) throw new Error('Invalid templates, must be an array');
+        const names = new Set();
+        const list = templates.map((template, i) => {
+            const where = `templates[${i}]`;
+            if (template === null || typeof template !== 'object' || Array.isArray(template)) throw new Error(`${where} must be an object`);
+            if (typeof template.name !== 'string' || template.name.trim() === '') throw new Error(`${where} needs a name`);
+            if (names.has(template.name)) throw new Error(`${where}: another template is named "${template.name}"`);
+            names.add(template.name);
+            if (!SCENE_TYPES[template.type]) throw new Error(`${where} ("${template.name}"): unknown type "${template.type}" (${Object.keys(SCENE_TYPES).join(', ')})`);
+            if ('template' in template) throw new Error(`${where} ("${template.name}"): a template cannot use another template`);
+            try {
+                return structuredClone(template);
+            } catch {
+                throw new Error(`${where} ("${template.name}"): must be JSON (sprites and handlers given by their names)`);
+            }
+        });
+        this.#templates = list;
+    }
+    /** Copy of the template of this name, or null */
+    template(name) {
+        const found = this.#templates.find((template) => template.name === name);
+        return found ? structuredClone(found) : null;
+    }
     get baseUrl() { return this.#baseUrl; }
     get defaults() { return this.#defaults; }
 }
