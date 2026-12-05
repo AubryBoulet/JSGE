@@ -162,7 +162,8 @@ class GameElement {
         if(this.#onUpdate){
             this.#onUpdate(this);
             if(this.#destroyed) return;
-            if(typeof this.group === 'string') cam._objectMoved(this); // Moved by its behaviour: its place in the spatial grid
+            if(typeof this.group === 'string') cam._objectMoved(this); // Moved by its behaviour: its place in the spatial grids
+            cam._obstacleMoved(this);
         }
         if(!this.#visible || this.#opacity <= 0) return;
         const dimension = this._frame;

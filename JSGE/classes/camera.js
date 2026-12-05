@@ -3,6 +3,9 @@ import { GameElement } from "./element.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact } from "./options.js";
 import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
+// Box of a tile map in the grid of the obstacles: kept apart, always returned
+const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+
 class Camera {
     // Groups of at least this many objects get a spatial grid for the collisions (smaller ones: every object is
     // tested, it is faster). Internal: tests may change it
@@ -39,6 +42,8 @@ class Camera {
     #obstacles = []; // Elements and tile maps of the drawn scenes that can block an entity, rebuilt with #visibleElements
     #groups = new Map(); // Entities and elements of the drawn scenes by group (Entity collidesWith), rebuilt with #visibleElements
     #grids = new Map();  // Spatial grid of the big groups, built at the first collision test of the frame (see _groupCandidates)
+    #obstacleGrid = null; // Spatial grid of the obstacles when they are many, built at the first blocking test of the frame
+    #fallers = [];       // Entities with a gravity of the drawn scenes (riders a moving platform can catch)
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -440,6 +445,8 @@ class Camera {
         this.#obstacles = [];
         this.#groups = new Map();
         this.#grids = new Map();
+        this.#obstacleGrid = null;
+        this.#fallers = [];
         const addToGroup = (el)=>{
             const group = el?.group;
             if(typeof group !== 'string') return;
@@ -456,15 +463,18 @@ class Camera {
                     if(el.elevation > 0) this.#obstacles.push(el); // Elevation <= 0: decor (a blockedAt is > 0)
                 } else if(typeof el?._obstaclesIn === 'function'){ // TileMap
                     this.#obstacles.push(el);
-                } else if(el?.constructor?.jsonType === 'Entity' && el.elevation !== null && el.elevation > 0){
-                    this.#obstacles.push(el); // Entity blocking the others
+                } else if(el?.constructor?.jsonType === 'Entity'){
+                    if(el.elevation !== null && el.elevation > 0) this.#obstacles.push(el); // Entity blocking the others
+                    if(el.gravity) this.#fallers.push(el);
                 }
             });
         });
         // Entities drawn directly (entity.draw(camera))
         this.#drawList.forEach(({el})=>{
             addToGroup(el);
-            if(el?.constructor?.jsonType === 'Entity' && el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
+            if(el?.constructor?.jsonType !== 'Entity') return;
+            if(el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
+            if(el.gravity) this.#fallers.push(el);
         });
         this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
     }
@@ -480,6 +490,26 @@ class Camera {
      */
     get _obstacles(){
         return this.#obstacles;
+    }
+    /**
+     * Obstacles that may block an entity moving through an area (internal use: Entity blocking), in the order of
+     * _obstacles: all of them when they are few, else the ones of the cells of the area in a spatial grid (the tile
+     * maps are always returned: they find their own cells)
+     * @param {object} area - {left, right, top, bottom} in world coordinates
+     */
+    _obstacleCandidates(area){
+        const list = this.#obstacles;
+        if(list.length < Camera._gridMin) return list;
+        if(!this.#obstacleGrid) this.#obstacleGrid = new SpatialGrid(list, (obj) => typeof obj._obstaclesIn === 'function' ? UNBOUNDED : obj.hitBox);
+        return this.#obstacleGrid.query(area);
+    }
+    /** An obstacle (entity or element) moved during the frame (internal use): its place in the grid of the obstacles */
+    _obstacleMoved(obj){
+        if(this.#obstacleGrid?.has(obj)) this.#obstacleGrid.move(obj, obj.hitBox);
+    }
+    /** Entities with a gravity of the drawn scenes during the current frame (internal use: moving platforms) */
+    get _fallers(){
+        return this.#fallers;
     }
     /** Entities and elements of the drawn scenes by group, during the current frame (internal use: Entity collidesWith) */
     get _groups(){
@@ -838,4 +868,4 @@ class Camera {
     }
 }
 deprecatedAlias(Camera, 'onMouseMouve', 'onMouseMove');
-export  {Camera};
+export  {Camera};

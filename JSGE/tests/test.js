@@ -1925,6 +1925,70 @@ await test('spatial grid', async () => {
     check('grille : entité bloquée par une autre = collision (grille)', gridded.log.some((l) => l.includes('player>')));
 });
 
+await test('obstacle grid', async () => {
+    // Same moves, blocks and riders with the grid of the obstacles and without it (every obstacle tested)
+    const c = makeCanvas(400, 240, 'obstacle grid');
+    const box8 = rectSprite(8, 8, 'orange'), box12 = rectSprite(12, 12, 'red'), plank = rectSprite(40, 6, 'brown');
+    const tileset = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    async function play(gridMin) {
+        Camera._gridMin = gridMin;
+        let seed = 11;
+        const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+        const cam = Camera.create({ canvas: c, dimensions: { width: 400, height: 240 }, backgroundColor: '#000' });
+        const scene = Scene.create();
+        const map = TileMap.create({ tileset, columns: 40, rows: 24 });
+        map.fill(1, { row: 23, rows: 1 });
+        map.fill(1, { column: 0, columns: 1 }); map.fill(1, { column: 39, columns: 1 });
+        scene.add(map);
+        const log = [];
+        let frameNo = 0;
+        // Crowd blocking each other, wandering; some jump elsewhere during the frame (position setter)
+        const crowd = [];
+        for (let i = 0; i < 120; i++) {
+            const e = Entity.create({ sprite: box12, name: 'e' + i, physic: true, blockedAt: 1, elevation: 1,
+                velocity: { x: Math.round(random() * 6 - 3), y: Math.round(random() * 6 - 3) },
+                onUpdate: (self) => { if (frameNo % 7 === i % 7 && i % 5 === 0) self.position = { x: 20 + Math.floor(random() * 340), y: 20 + Math.floor(random() * 180) }; } });
+            e.position = { x: 20 + Math.floor(random() * 340), y: 20 + Math.floor(random() * 180) };
+            crowd.push(e);
+            scene.add(e, 1);
+        }
+        // Walls (some one-way), moved by their behaviour
+        for (let i = 0; i < 30; i++) {
+            const w = GameElement.create({ sprite: box12, name: 'w' + i, elevation: 1, oneWay: i % 3 === 0 ? 'top' : null,
+                onUpdate: (el) => { if (i % 2) el.position = { x: 20 + (el.position.x + 1) % 340, y: el.position.y }; } });
+            w.position = { x: 20 + Math.floor(random() * 340), y: 20 + Math.floor(random() * 180) };
+            scene.add(w, 0);
+        }
+        // Moving platforms carrying fallers
+        const fallers = [];
+        for (let i = 0; i < 6; i++) {
+            const p = Entity.create({ sprite: plank, name: 'p' + i, elevation: 2, oneWay: i % 2 ? 'top' : null, carries: true,
+                position: { x: 30 + i * 55, y: 150 }, velocity: { x: i % 2 ? 1 : -1, y: i % 3 ? -0.5 : 0.5 } });
+            scene.add(p, 2);
+            const f = Entity.create({ sprite: box8, name: 'f' + i, physic: true, blockedAt: 2, gravity: { y: 0.4 }, position: { x: 40 + i * 55, y: 130 } });
+            fallers.push(f);
+            scene.add(f, 3);
+        }
+        for (frameNo = 0; frameNo < 40; frameNo++) {
+            await frame(cam, () => scene.draw(cam));
+            const state = [...crowd, ...fallers].map((e) => `${e.name}:${e.position.x.toFixed(3)},${e.position.y.toFixed(3)},${Object.keys(e.blocked).filter((k) => e.blocked[k]).join('')},${e.standingOn?.name ?? ''}`);
+            log.push(state.join(' '));
+        }
+        const candidates = cam._obstacleCandidates({ left: 100, right: 110, top: 100, bottom: 110 }).length;
+        const riders = fallers.filter((f) => f.standingOn).length;
+        cam.deleteCamera(cam);
+        return { log, candidates, riders };
+    }
+    const linear = await play(Infinity);
+    const gridded = await play(0);
+    Camera._gridMin = 32;
+    const diff = linear.log.findIndex((v, i) => v !== gridded.log[i]);
+    check('grille des obstacles : mêmes positions, blocages et plateformes qu\'en testant tout', diff === -1,
+        diff === -1 ? '' : `frame ${diff}: ${linear.log[diff].split(' ').find((v, i) => v !== gridded.log[diff].split(' ')[i])} / ${gridded.log[diff].split(' ').find((v, i) => v !== linear.log[diff].split(' ')[i])}`);
+    check('grille des obstacles : peu de candidats, la carte toujours', linear.candidates === 157 && gridded.candidates < 25 && gridded.candidates >= 1, `${linear.candidates} / ${gridded.candidates}`);
+    check('grille des obstacles : scène qui bloque vraiment (transport, blocages)', linear.riders > 0 && /,(left|right|top|bottom)/.test(linear.log[39]), linear.riders);
+});
+
 await test('templates', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

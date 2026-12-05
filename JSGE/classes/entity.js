@@ -523,7 +523,11 @@ class Entity {
         if(!this.#carries || this.#elevation === null) return caught;
         const EPSILON = 1e-6;
         const now = Entity.#hitBox(this);
-        this.#scenes.forEach((scene)=>scene._items.forEach(({el})=>{
+        // The entities with a gravity of the scenes drawn by its cameras (only they can stand on it)
+        const seen = new Set();
+        this.#cameras.forEach((frameId, cam)=>cam._fallers.forEach((el)=>{
+            if(seen.has(el)) return;
+            seen.add(el);
             if(!(el instanceof Entity) || el === this || caught.has(el) || el.#standingOn === this) return;
             if(el.#destroyed || el.#anchor || !el.physic || !el.#gravity || el.#blockedAt === null) return;
             if(el.#blockedAt > this.#elevation || el.#plane !== this.#plane) return;
@@ -560,7 +564,7 @@ class Entity {
     #eachObstacle(area, fn){
         const seen = new Set(); // An object can be in the scenes of several cameras
         this.#cameras.forEach((frameId, cam)=>{
-            cam._obstacles.forEach((obstacle)=>{
+            cam._obstacleCandidates(area).forEach((obstacle)=>{
                 if(seen.has(obstacle)) return;
                 seen.add(obstacle);
                 if(obstacle instanceof GameElement){
@@ -593,10 +597,14 @@ class Entity {
             }
         })
     }
-    // Its place in the spatial grids of the cameras (see Camera._groupCandidates), after it moved
+    // Its place in the spatial grids of the cameras (see Camera._groupCandidates, _obstacleCandidates), after it moved
     #movedInGrids(){
-        if(typeof this.group !== 'string') return;
-        for(const [cam] of this.#cameras) cam._objectMoved(this);
+        const grouped = typeof this.group === 'string', obstacle = this.#elevation !== null;
+        if(!grouped && !obstacle) return;
+        for(const [cam] of this.#cameras){
+            if(grouped) cam._objectMoved(this);
+            if(obstacle) cam._obstacleMoved(this);
+        }
     }
     // onCollision with the entities and elements of the groups in collidesWith, in the scenes drawn by the cameras
     // drawing this entity: overlapping, or one stopping the other
@@ -1048,4 +1056,4 @@ class Entity {
 
 defineObjectMeta(Entity);
 
-export  {Entity};
+export  {Entity};

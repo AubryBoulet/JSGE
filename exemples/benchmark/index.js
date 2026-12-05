@@ -6,8 +6,10 @@
  collisions off (collidesWith emptied), to see what the collisions cost.
  The counts stay constant during a step: a hit enemy goes back to a random place, a projectile that hits or leaves
  the screen is shot again from the player (no object is created or destroyed while measuring).
+ With ?blocking=1 the enemies block each other and are blocked by the player (elevation / blockedAt): the second
+ measure of each step then turns the blocking off instead of the collisions, to see what the blocking costs.
  Results: table on the screen at the end, and window.benchmark.results (read by automated runs).
- URL options: ?start=100&step=100&ratio=5&seconds=3&max=20000
+ URL options: ?start=100&step=100&ratio=5&seconds=3&max=20000&blocking=1
  */
 
 import { Camera, Sprite, Scene, Entity } from "../../JSGE/jsge.js";
@@ -20,6 +22,7 @@ const SECONDS = Number(params.get("seconds") ?? 3);    // Measure with collision
 const WARMUP = 1;                                      // Seconds before each measure
 const MAX = Number(params.get("max") ?? 20000);         // Safety limit
 const MIN_FPS = 30;
+const BLOCKING = params.get("blocking") === "1";       // Enemies blocking each other (see above)
 
 const WIDTH = 960, HEIGHT = 540;
 const CENTER = { x: WIDTH / 2, y: HEIGHT / 2 };
@@ -73,7 +76,7 @@ const scene = Scene.create({ camera: cam });
 
 let hits = 0, touches = 0;
 const player = Entity.create({ sprite: playerSprite, position: { x: CENTER.x - 16, y: CENTER.y - 16 }, physic: true,
-    group: "player", collidesWith: ["enemy"], onCollision: (p, enemy) => { touches++; respawn(enemy); } });
+    elevation: BLOCKING ? 1 : null, group: "player", collidesWith: ["enemy"], onCollision: (p, enemy) => { touches++; respawn(enemy); } });
 scene.add(player, 2);
 
 const enemies = [], bullets = [];
@@ -94,6 +97,7 @@ function chase(enemy) {
 function addEnemy() {
     const kind = KINDS[enemies.length % KINDS.length];
     const enemy = Entity.create({ sprite: kindSprites[KINDS.indexOf(kind)], physic: true, group: "enemy", onUpdate: chase,
+        ...(BLOCKING ? { elevation: 1, blockedAt: 1 } : {}),
         ...(kind.frames > 1 ? { currentAnimation: "walk" } : {}) });
     enemy.kind = kind;
     respawn(enemy);
@@ -125,6 +129,12 @@ function setCollisions(on) {
     player.collidesWith = on ? ["enemy"] : [];
     bullets.forEach((b) => { b.collidesWith = on ? ["enemy"] : []; });
 }
+// Blocking mode: the enemies stop blocking (and being blocked), the collisions stay
+function setBlocking(on) {
+    enemies.forEach((e) => { e.blockedAt = on ? 1 : null; e.elevation = on ? 1 : null; });
+}
+const toggle = BLOCKING ? setBlocking : setCollisions;
+const OFF = BLOCKING ? "without blocking" : "without collisions";
 
 // ============ Measure ================================================
 // Frame time: the time of the frames where the camera really ran (updates + collisions + drawing)
@@ -165,17 +175,17 @@ async function run() {
     for (let count = START; count <= MAX; count += STEP) {
         while (enemies.length < count) addEnemy();
         while (bullets.length < Math.round(count / RATIO)) addBullet();
-        status = `${count} enemies, ${bullets.length} projectiles: with collisions…`;
+        status = `${count} enemies, ${bullets.length} projectiles: with collisions${BLOCKING ? " and blocking" : ""}…`;
         window.benchmark.status = status;
-        setCollisions(true);
+        toggle(true);
         const withCollisions = await measure(SECONDS);
-        status = `${count} enemies, ${bullets.length} projectiles: without collisions…`;
-        setCollisions(false);
+        status = `${count} enemies, ${bullets.length} projectiles: ${OFF}…`;
+        toggle(false);
         const without = await measure(SECONDS / 2);
-        setCollisions(true);
+        toggle(true);
         results.push({ enemies: count, projectiles: bullets.length, with: withCollisions, without });
         console.log(`[benchmark] ${count} enemies, ${bullets.length} projectiles: ${withCollisions.fps.toFixed(1)} FPS, ` +
-            `${withCollisions.avgMs.toFixed(2)} ms/frame (p95 ${withCollisions.p95Ms.toFixed(2)}), without collisions ` +
+            `${withCollisions.avgMs.toFixed(2)} ms/frame (p95 ${withCollisions.p95Ms.toFixed(2)}), ${OFF} ` +
             `${without.fps.toFixed(1)} FPS, ${without.avgMs.toFixed(2)} ms/frame`);
         if (withCollisions.fps < MIN_FPS) break;
     }
@@ -202,7 +212,7 @@ function showTable() {
         `<td>${r.with.avgMs.toFixed(2)}</td><td>${r.with.p95Ms.toFixed(2)}</td><td>${r.without.fps.toFixed(1)}</td>` +
         `<td>${r.without.avgMs.toFixed(2)}</td><td>${Math.round(100 * (1 - r.without.avgMs / r.with.avgMs))} %</td></tr>`).join("");
     document.querySelector("#results").innerHTML = `<table><tr><th>Enemies</th><th>Projectiles</th><th>FPS</th>` +
-        `<th>ms / frame</th><th>p95 ms</th><th>FPS without collisions</th><th>ms without</th><th>Collisions share</th></tr>${rows}</table>`;
+        `<th>ms / frame</th><th>p95 ms</th><th>FPS ${OFF}</th><th>ms without</th><th>${BLOCKING ? "Blocking" : "Collisions"} share</th></tr>${rows}</table>`;
 }
 
 mainLoop();
