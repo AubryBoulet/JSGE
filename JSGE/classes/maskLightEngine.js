@@ -13,6 +13,7 @@ class maskLightEngine {
     #RenderCanvas = document.createElement('canvas');
     _renderCanvasUpToDate = false;
     #lastScroll = {x:0,y:0};
+    #sceneLights = []; // Lights of the scenes drawn during the current frame (see Light)
     constructor(mask) {
         this.#mask = {...this.#mask, ...mask}; // Keep default values (ex: color) for missing properties
         this.#maskCanvas.width = mask.width;
@@ -40,7 +41,10 @@ class maskLightEngine {
     }
 
     // Private methods
-    _drawLightEmitters(cam) {
+    // sceneLights: the Light objects of the scenes drawn in this frame (they may move on every frame: drawn again)
+    _drawLightEmitters(cam, sceneLights = []) {
+        if(sceneLights.length || this.#sceneLights.length) this._renderCanvasUpToDate = false;
+        this.#sceneLights = sceneLights;
         // The mask stays fixed on screen, emitters are in world coordinates and follow the camera scrolling
         const scrollX = Math.round(cam.scroll.x), scrollY = Math.round(cam.scroll.y);
         if(scrollX !== this.#lastScroll.x || scrollY !== this.#lastScroll.y){
@@ -69,11 +73,16 @@ class maskLightEngine {
         const renderCtx = this.#RenderCanvas.getContext('2d');
         renderCtx.clearRect(0, 0, this.#RenderCanvas.width, this.#RenderCanvas.height);
         renderCtx.drawImage(this.#maskCanvas, 0, 0);
+        const visibleLights = this.#sceneLights.filter((light) => {
+            const box = light._box;
+            return cam._isInView(box.x, box.y, box.width, box.height);
+        });
         renderCtx.globalCompositeOperation = 'destination-out';
         for (const emitter of visibleEmitters)  { // Make a 'hole' in the mask
             renderCtx.drawImage(emitter._cachCanvas,0,0,emitter.radius*2,emitter.radius*2,
                 emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
         }
+        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'cut');
         renderCtx.globalCompositeOperation = 'source-over';
         for (const emitter of visibleEmitters){ // Apply the light color filter
             if(emitter.color){
@@ -81,6 +90,7 @@ class maskLightEngine {
                     emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
             }
         }
+        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'tint');
         renderCtx.globalCompositeOperation = 'source-over';
         this._renderCanvasUpToDate = true;
     }

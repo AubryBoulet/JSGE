@@ -50,6 +50,8 @@ class Camera {
     #parentCamera = null;
     #childCameras = [];
     #lightEngine= false;
+    #lightOption = null; // {color, zOrder}: the night made by the light option (see light), null: none
+    #frameLights = []; // Light objects drawn during the current frame (given to the light engine)
     #onMouseMove;
     #onUpdate;
     #postProcess;
@@ -99,6 +101,7 @@ class Camera {
      * @param {object} options.backgroundImageVelocity - Scrolling of the background image in pixels per frame {x,y} (default none)
      * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
      * @param {boolean} options.smoothing - Smooth the images drawn scaled or rotated, false to keep sharp pixels (pixel art)
+     * @param {object} options.light - The night: {color, zOrder} (default null: no night), the Light objects of the scenes are cut in it (see light)
      *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
      * @param {Function} options.onUpdate - Called on every new frame, before drawing
      * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
@@ -127,7 +130,7 @@ class Camera {
             camera.smoothing = parent.smoothing;
         }
         return applyOptions(camera, options,
-            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'light', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
             ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
     }
     /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
@@ -154,6 +157,7 @@ class Camera {
             backgroundImageVelocity: velocity ? {x: velocity.x, y: velocity.y} : undefined,
             targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
             smoothing: this.#smoothing,
+            light: this.light ?? undefined,
             follow: this.#follow ? {
                 entity: this.#follow.entity.name,
                 deadZone: {...this.#follow.deadZone},
@@ -316,7 +320,7 @@ class Camera {
             if(this.#scenes.length){
                 this.#scenes.forEach((scene)=>{
                     scene.forEach((item) =>{
-                        if(this.#lightEngine){
+                        if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
                                 drawAfterLight.push(item.el)
                             } else{
@@ -332,7 +336,7 @@ class Camera {
             if(this.#drawList.length){
                 this.#drawList.sort((a,b)=>a.zOrder-b.zOrder);
                 this.#drawList.forEach((item) => {
-                        if(this.#lightEngine){
+                        if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
                                 drawAfterLight.push(item.el)
                             } else{
@@ -352,7 +356,7 @@ class Camera {
             }
             // Process light engine drawing
             if(this.#lightEngine){ // Draw light emitters if the light engine is initialized
-                this.#lightEngine._drawLightEmitters(this);
+                this.#lightEngine._drawLightEmitters(this, this.#frameLights);
             }
             // Process drawing of element with a zOrder > to the light mask zOrder
             if(drawAfterLight.length){
@@ -378,11 +382,42 @@ class Camera {
             }
         }
         this.#scenes.length = 0;
+        this.#frameLights = [];
         this.#drawnScenes.length = 0;
         this.#drawList.length = 0
         return newFrame;
     }
+    /** A Light of a scene drawn in this frame (internal use: Light._processDraw) */
+    _addLight(light) {
+        if(this.#lightEngine) this.#frameLights.push(light);
+    }
+    /**
+     * The night of the camera: a mask of this color over the scene, the lights (Light objects of the scenes) cut in it.
+     * {color: CSS color (default "rgba(0, 0, 0, 0.85)"), zOrder: the objects above it are drawn over the night (default 999)},
+     * null: no night (the lights are not drawn).
+     */
+    set light(value) {
+        if(value === null){
+            this.#lightOption = null;
+            this.#lightEngine = false;
+            return;
+        }
+        if(typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid light, must be {color, zOrder} or null');
+        const { color = 'rgba(0, 0, 0, 0.85)', zOrder = 999, ...unknown } = value;
+        if(Object.keys(unknown).length) throw new Error(`Invalid light, unknown key "${Object.keys(unknown)[0]}" (color, zOrder)`);
+        if(typeof color !== 'string' || color.trim() === '') throw new Error('Invalid light color, must be a CSS color');
+        if(typeof zOrder !== 'number' || !Number.isFinite(zOrder)) throw new Error('Invalid light zOrder, must be a number');
+        if(!this.#lightEngine) this.initMaskLightEngine();
+        this.#lightOption = { color, zOrder };
+        this.#lightEngine.mask = { x: 0, y: 0, width: this.dimensions.width, height: this.dimensions.height, color };
+        this.#lightEngine.zOrder = zOrder;
+    }
+    get light() {
+        return this.#lightOption ? { ...this.#lightOption } : null;
+    }
+    /** Old way to make the night (see the light option): a new light engine, black, returned to add LightEmitters to it */
     initMaskLightEngine() {
+        this.#lightOption = null;
         const mask = {x:0,y:0,width:this.dimensions.width,height:this.dimensions.height};
         this.#lightEngine = new maskLightEngine(mask);
         return this.#lightEngine;
@@ -645,6 +680,7 @@ class Camera {
         }
         this.cameraCanvas.width = dimensions.width;
         this.cameraCanvas.height = dimensions.height;
+        if(this.#lightOption) this.light = this.#lightOption; // The night covers the new size
     }
     set canvas(canvas){
         if(canvas instanceof HTMLCanvasElement) {

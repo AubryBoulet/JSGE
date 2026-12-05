@@ -33,7 +33,7 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 | 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, pause and resume, end callback, volumes and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
 | 🎮 **Input** | Keyboard, mouse buttons, touches and wheel read once per frame (held, just pressed, just released), actions bound to several keys, keys released when the window loses the focus. | [View](https://jsgedocumentation.netlify.app/pages/input.html) |
 | 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color and lifetime. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
-| 💡 **Lights** | **Basic** mask-based lighting, without shadow casting. | [View](https://jsgedocumentation.netlify.app/pages/maskLightEngine.html) |
+| 💡 **Lights** | Night on a camera and lights as scene objects: circles and cones, tint, gradient, soft edge, following an entity, saved in projects. Mask-based, without shadow casting yet. | [View](https://jsgedocumentation.netlify.app/pages/light.html) |
 | 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |
 | 🔄 **Transitions** | A large library of easing functions. | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
 
@@ -177,7 +177,7 @@ It holds a page per class with live demos, a first game tutorial and a migration
 - **Start each frame with `camera.clear()`** and end it with `camera.flipBuffer()`: nothing is shown without it.
 - **Put the game code in `onUpdate`** (of an entity, a scene or the camera): it runs once per frame of the game, at `targetFPS`, whatever the refresh rate of the screen.
 - **Scroll with the camera**: `camera.follow(entity)` follows a player, `camera.scrollX()` / `scrollY()` move the view.
-- **Limit the light emitters**: the light engine uses several canvases.
+- **Limit the lights**: the night is drawn again on each frame when the scenes have lights, each light in view adds a small drawing.
 
 ❌ **Avoid**
 

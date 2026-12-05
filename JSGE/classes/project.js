@@ -2,6 +2,7 @@ import { Camera } from "./camera.js";
 import { Sprite } from "./sprites.js";
 import { Sound } from "./sound.js";
 import { Input } from "./input.js";
+import { Light } from "./light.js";
 import { Scene } from "./scene.js";
 import { Entity } from "./entity.js";
 import { GameElement } from "./element.js";
@@ -16,7 +17,7 @@ import { checkOptions, applyOptions, setTemplate } from "./options.js";
 const GADGET_TYPES = ['Button', 'TextArea'];
 
 // Classes that can be placed in an exported scene, by their jsonType
-const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap };
+const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap, Light };
 
 // Callback options of each type: exported as handler names
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
@@ -29,6 +30,7 @@ const CALLBACKS = {
     Entity: ['onLand', 'onUpdate', 'onCollision'],
     ParticleEmitter: [],
     TileMap: [],
+    Light: ['onUpdate'],
 };
 
 // Options holding an image path: relative to the JSON file
@@ -685,7 +687,7 @@ class Project {
         // The parent of an anchor is given by its name: set once the objects of the scene exist (see #setAnchor)
         let anchor = null;
         if (options.anchor !== undefined && options.anchor !== null) {
-            if (type !== 'Entity' && type !== 'ParticleEmitter') throw new Error(`anchor: a ${type} cannot be anchored`);
+            if (!['Entity', 'ParticleEmitter', 'Light'].includes(type)) throw new Error(`anchor: a ${type} cannot be anchored`);
             anchor = options.anchor;
             if (typeof anchor !== 'object' || Array.isArray(anchor) || typeof anchor.to !== 'string')
                 throw new Error('anchor must be {to: name of an entity, offset, flip, rotate, destroyWithParent}');
@@ -708,7 +710,7 @@ class Project {
      * @param {string} name - Name of the template
      * @param {object} options - Options of the create() of its type replacing the ones of the template, e.g. {position: {x, y}}
      * @param {Array} assigns - Objects whose properties replace the state (assigns) of the template, e.g. [{life: 10}]
-     * @returns {Entity|GameElement|Button|TextArea|ParticleEmitter|TileMap}
+     * @returns {Entity|GameElement|Button|TextArea|ParticleEmitter|TileMap|Light}
      */
     fromTemplate(name, options, assigns) {
         options = checkOptions(options, 'Project.fromTemplate');

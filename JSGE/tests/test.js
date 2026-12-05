@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light } from "../jsge.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
@@ -98,6 +98,128 @@ await test('mask offset', async () => {
     const e = light.addLightEmitter(50, 50, 10);
     e.radius = 30;
     check('LightEmitter.radius setter (point 3)', e._cachCanvas.width === 120 && e._cachCanvas.height === 60);
+});
+
+// ---------------------------------------------------------------- Light objects in the scenes, night of the camera
+await test('light objects', async () => {
+    const c = makeCanvas(400, 200, 'lumières : objets Light, nuit de la caméra');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 400, height: 200 }, backgroundColor: '#fff', light: { color: 'rgb(0, 0, 0)', zOrder: 5 } });
+    const scene = Scene.create({ camera: cam });
+    const lamp = Light.create({ name: 'lamp', position: { x: 100, y: 100 }, radius: 40 });
+    scene.add(lamp, 50); // Above the night: given to the light engine anyway
+    const draw = () => frame(cam, () => scene.draw());
+    await draw();
+    check('lumière : trou dans la nuit, nuit ailleurs', eq(px(c, 100, 100), WHITE) && eq(px(c, 130, 100), WHITE) && eq(px(c, 150, 100), BLACK) && eq(px(c, 300, 100), BLACK),
+        JSON.stringify([px(c, 100, 100), px(c, 150, 100)]));
+    check('lumière : option de la caméra', JSON.stringify(cam.light) === '{"color":"rgb(0, 0, 0)","zOrder":5}' &&
+        JSON.stringify(cam.toJSON().light) === '{"color":"rgb(0, 0, 0)","zOrder":5}' && Camera.create({ canvas: c, light: {} }).light.color === 'rgba(0, 0, 0, 0.85)');
+    // Moved: drawn at its new place on the next frame
+    lamp.position.x = 300;
+    await draw();
+    check('lumière : déplacée', eq(px(c, 300, 100), WHITE) && eq(px(c, 100, 100), BLACK));
+    // Cone: 90 degrees toward the right, then toward the left
+    lamp.angleRange = 90; lamp.radius = 60;
+    await draw();
+    const right = eq(px(c, 340, 100), WHITE) && eq(px(c, 260, 100), BLACK) && eq(px(c, 300, 140), BLACK);
+    lamp.direction = 180;
+    await draw();
+    check('lumière : cône (direction 0 puis 180)', right && eq(px(c, 260, 100), WHITE) && eq(px(c, 340, 100), BLACK));
+    // Tint and softness
+    lamp.angleRange = 360; lamp.color = 'rgba(255, 0, 0, 0.5)';
+    await draw();
+    const tinted = px(c, 300, 100);
+    lamp.color = null; lamp.softness = 0.5;
+    await draw();
+    const soft = px(c, 300 + 54, 100), center = px(c, 300, 100);
+    check('lumière : teinte, bord adouci', tinted[0] === 255 && Math.abs(tinted[1] - 128) <= 3 && eq(center, WHITE) && soft[0] > 20 && soft[0] < 90,
+        JSON.stringify([tinted, soft]));
+    lamp.gradient = [[0, 'rgba(0, 0, 255, 0.5)'], [1, 'rgba(0, 0, 255, 0)']]; lamp.softness = 0;
+    await draw();
+    const blue = px(c, 300, 100);
+    check('lumière : dégradé', blue[2] === 255 && Math.abs(blue[0] - 128) <= 3, JSON.stringify(blue));
+    lamp.gradient = null;
+    // Off, behaviour, destroyed
+    lamp.visible = false;
+    await draw();
+    const off = eq(px(c, 300, 100), BLACK);
+    lamp.visible = true;
+    let calls = 0;
+    lamp.onUpdate = (light) => { calls++; light.radius = 20; };
+    await draw();
+    check('lumière : éteinte (visible), onUpdate', off && calls === 1 && eq(px(c, 300, 100), WHITE) && eq(px(c, 330, 100), BLACK));
+    lamp.onUpdate = null;
+    lamp.destroy();
+    await draw();
+    check('lumière : détruite', scene.get('lamp') === null && eq(px(c, 300, 100), BLACK));
+
+    // Anchored to an entity: follows it, the cone turns with its flip
+    const hero = Entity.create({ name: 'hero', sprite: rectSprite(20, 20, 'red'), position: { x: 100, y: 90 } });
+    const torch = Light.create({ radius: 50, angleRange: 60, direction: 0, anchor: { to: hero, offset: { x: 20, y: 10 } } });
+    scene.add(hero, 1); scene.add(torch, 2);
+    await draw();
+    const ahead = eq(px(c, 160, 100), WHITE) && torch.position.x === 120;
+    hero.flippedX = true;
+    await draw();
+    check('lumière ancrée : suit l\'entité, cône retourné avec elle', ahead && torch.worldDirection === 180 && torch.position.x === 100 &&
+        eq(px(c, 60, 100), WHITE) && eq(px(c, 160, 100), BLACK), JSON.stringify([torch.position, torch.worldDirection]));
+    hero.destroy();
+    check('lumière ancrée : détruite avec l\'entité', scene._items.length === 0);
+
+    // Camera without night: the lights are not drawn; night removed; resized camera
+    const c2 = makeCanvas(100, 50, 'lumières : sans nuit');
+    const day = Camera.create({ canvas: c2, dimensions: { width: 100, height: 50 }, backgroundColor: '#fff' });
+    const daylight = Scene.create({ camera: day });
+    daylight.add(Light.create({ position: { x: 50, y: 25 }, radius: 10, color: 'rgba(255, 0, 0, 1)' }));
+    await frame(day, () => daylight.draw());
+    const plain = eq(px(c2, 50, 25), WHITE) && day.light === null && !('light' in day.toJSON());
+    day.light = { color: 'rgb(0, 0, 0)' };
+    day.dimensions = { width: 100, height: 50 };
+    await frame(day, () => daylight.draw());
+    const nightPixels = [px(c2, 2, 2), px(c2, 98, 48), px(c2, 50, 25)];
+    const night = eq(nightPixels[0], BLACK) && eq(nightPixels[1], BLACK) && eq(nightPixels[2], RED);
+    day.light = null;
+    await frame(day, () => daylight.draw());
+    check('lumière : caméra sans nuit, nuit ajoutée puis retirée', plain && night && eq(px(c2, 2, 2), WHITE), JSON.stringify([plain, nightPixels, px(c2, 2, 2)]));
+    day.deleteCamera(day);
+
+    // Errors
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    check('lumière : valeurs invalides refusées', throws(() => Light.create({ radius: 0 })).includes('radius') && throws(() => Light.create({ angleRange: 400 })).includes('angleRange') &&
+        throws(() => Light.create({ softness: 2 })).includes('softness') && throws(() => Light.create({ gradient: [[0, 'red']] })).includes('gradient') &&
+        throws(() => Light.create({ color: 3 })).includes('color') && throws(() => Light.create({ position: { x: 1 } })).includes('position') &&
+        throws(() => { cam.light = { color: 'red', size: 3 }; }).includes('size'));
+
+    // JSON: only what differs, anchor by name, state, template; loaded back the same
+    const json = Light.create({ position: { x: 5, y: 6 }, radius: 30, angleRange: 90, direction: 45, softness: 0.3, color: 'rgba(255, 200, 0, 0.3)' }, [{ flicker: 2 }]).toJSON();
+    check('lumière : export', JSON.stringify(json) === '{"name":null,"position":{"x":5,"y":6},"radius":30,"color":"rgba(255, 200, 0, 0.3)","gradient":null,"angleRange":90,"direction":45,"softness":0.3,"visible":true,"assigns":{"flicker":2}}',
+        JSON.stringify(json));
+    const copy = Light.create({ radius: 30, anchor: { to: hero } }, [{ flicker: { n: 1 } }]);
+    const twin = copy.clone({ position: { x: 1, y: 2 } });
+    check('lumière : clone (ancre, état copié)', twin.radius === 30 && twin.anchor.to === hero && twin.flicker.n === 1 && twin.flicker !== copy.flicker && twin.position.x === 1);
+    const c3 = makeCanvas(60, 40, 'lumières : projet');
+    const pcam = Camera.create({ canvas: c3, name: 'main', dimensions: { width: 60, height: 40 }, light: { color: 'rgb(0, 0, 0)' } });
+    const pscene = Scene.create({ name: 'level', camera: pcam });
+    const player = Entity.create({ name: 'player', sprite: rectSprite(10, 10, 'blue'), position: { x: 10, y: 10 } });
+    pscene.add(player);
+    pscene.add(Light.create({ name: 'aura', radius: 15, softness: 0.5, anchor: { to: player, offset: { x: 5, y: 5 } } }, [{ base: 15 }]), 3);
+    const projectJSON = Project.create({ scenes: [pscene], templates: [{ name: 'torch', type: 'Light', radius: 25, color: 'rgba(255, 150, 0, 0.3)' }] }).toJSON();
+    const lightJSON = projectJSON.scenes[0].objects[1];
+    check('lumière : projet exporté', JSON.stringify(projectJSON.cameras[0].light) === '{"color":"rgb(0, 0, 0)","zOrder":999}' &&
+        JSON.stringify(lightJSON) === '{"type":"Light","zOrder":3,"name":"aura","radius":15,"softness":0.5,"assigns":{"base":15},"anchor":{"to":"player","offset":{"x":5,"y":5}}}',
+        JSON.stringify(lightJSON));
+    pcam.deleteCamera(pcam);
+    projectJSON.scenes[0].objects.push({ type: 'Light', template: 'torch', name: 'wall', position: { x: 40, y: 20 } });
+    const loaded = await Project.load(projectJSON, { canvas: c3 });
+    const aura = loaded.scene('level').get('aura'), wall = loaded.scene('level').get('wall');
+    const again = loaded.toJSON();
+    check('lumière : projet chargé (ancre, état, template)', aura instanceof Light && aura.anchor.to === loaded.scene('level').get('player') && aura.base === 15 &&
+        wall.radius === 25 && wall.template === 'torch' && loaded.camera('main').light.zOrder === 999 &&
+        JSON.stringify(again.scenes[0].objects.find((obj) => obj.name === 'wall')) === '{"template":"torch","name":"wall","position":{"x":40,"y":20}}',
+        JSON.stringify(again.scenes[0].objects));
+    const fromTemplate = loaded.fromTemplate('torch', { position: { x: 1, y: 1 } });
+    check('lumière : fromTemplate', fromTemplate instanceof Light && fromTemplate.color === 'rgba(255, 150, 0, 0.3)');
+    loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
+    cam.deleteCamera(cam);
 });
 
 // ---------------------------------------------------------------- clear() at camera position
