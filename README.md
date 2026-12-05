@@ -29,7 +29,8 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 | 🖼️ **Sprites and animations** | Sprite sheets, named animations, hitboxes per frame. | [View](https://jsgedocumentation.netlify.app/pages/sprite.html) |
 | 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, nested cameras for parallax and filters, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
 | 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
-| 📦 **Projects** | A whole game (sprites, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
+| 📦 **Projects** | A whole game (sprites, sounds, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
+| 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, pause and resume, end callback, volumes and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
 | 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color and lifetime. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
 | 💡 **Lights** | **Basic** mask-based lighting, without shadow casting. | [View](https://jsgedocumentation.netlify.app/pages/maskLightEngine.html) |
 | 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |

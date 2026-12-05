@@ -1,5 +1,6 @@
 import { Camera } from "./camera.js";
 import { Sprite } from "./sprites.js";
+import { Sound } from "./sound.js";
 import { Scene } from "./scene.js";
 import { Entity } from "./entity.js";
 import { GameElement } from "./element.js";
@@ -30,7 +31,7 @@ const CALLBACKS = {
 };
 
 // Options holding an image path: relative to the JSON file
-const PATH_KEYS = { Sprite: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
+const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
 // Styles of the gadgets that can hold an image path too
 const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle'], TextArea: ['hoverStyle', 'activeStyle'] };
 
@@ -200,6 +201,7 @@ class Project {
     static FORMAT = 'jsge';
     static VERSION = 1;
     #sprites = [];
+    #sounds = [];
     #cameras = [];
     #scenes = [];
     #startScene = null;
@@ -219,6 +221,7 @@ class Project {
      * Create a project from existing objects, to export them (see toJSON)
      * @param {object} options
      * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
+     * @param {Sound[]} options.sounds - Sounds to export (see Sound.load)
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
      * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
      * @param {Scene} options.startScene - Scene the game starts with, one of the scenes (default: the first scene)
@@ -230,17 +233,17 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'sounds', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
-     * Load a project from a JSON file (or an already parsed object) and create its sprites, cameras and scenes
+     * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, cameras and scenes
      * @param {string|object} source - URL of the JSON file, or the parsed JSON object
      * @param {object} options
      * @param {HTMLCanvasElement|object} options.canvas - Canvas of the cameras, or {cameraName: canvas} (child cameras use their parent canvas)
      * @param {object} options.handlers - Callbacks by name {name: function}, used for the callbacks written as names in the file
-     * @param {string} options.baseUrl - URL the image paths are relative to (default: the JSON file URL, or the page URL for an object)
-     * @returns {Promise<Project>} Resolved once every sprite image is loaded
+     * @param {string} options.baseUrl - URL the image and sound paths are relative to (default: the JSON file URL, or the page URL for an object)
+     * @returns {Promise<Project>} Resolved once every sprite image and every sound is loaded
      */
     static async load(source, options) {
         options = checkOptions(options, 'Project');
@@ -268,8 +271,8 @@ class Project {
     }
 
     /**
-     * Export the project: {format, version, startScene, sprites, cameras, scenes}, ready for JSON.stringify.
-     * Unnamed sprites, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
+     * Export the project: {format, version, startScene, sprites, sounds, cameras, scenes}, ready for JSON.stringify
+     * (sounds only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
      * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
      * @returns {object}
@@ -278,6 +281,7 @@ class Project {
         const sprites = this.#collectSprites();
         const cameras = this.#collectCameras();
         nameObjects(sprites, 'sprite');
+        nameObjects(this.#sounds, 'sound');
         nameObjects(cameras.filter((cam) => cameras.some((child) => child._parentCamera === cam) ||
             this.#scenes.some((scene) => scene.camera === cam)), 'camera', cameras);
         if (this.#startScene) {
@@ -286,6 +290,7 @@ class Project {
             nameObjects([this.#startScene], 'scene', this.#scenes);
         }
         checkUniqueNames(sprites, 'sprites');
+        checkUniqueNames(this.#sounds, 'sounds');
         checkUniqueNames(cameras.filter((cam) => cam.name !== null), 'cameras');
         checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
 
@@ -335,7 +340,13 @@ class Project {
             const json = { format: Project.FORMAT, version: Project.VERSION };
             if (this.#startScene || !blanks) json.startScene = this.#startScene?.name ?? null;
             if (this.#templates.length || !blanks) json.templates = this.templates;
-            return Object.assign(json, { sprites: spritesJSON, cameras: camerasJSON, scenes: scenesJSON });
+            Object.assign(json, { sprites: spritesJSON });
+            if (this.#sounds.length || !blanks) json.sounds = this.#sounds.map((sound) => {
+                const soundJSON = this.#exportPaths('Sound', sound.toJSON());
+                if (blanks && soundJSON.volume === 1) delete soundJSON.volume;
+                return soundJSON;
+            });
+            return Object.assign(json, { cameras: camerasJSON, scenes: scenesJSON });
         } finally {
             blanks?.destroy();
         }
@@ -344,6 +355,10 @@ class Project {
     /** Get a sprite by name */
     sprite(name) {
         return this.#sprites.find((sprite) => sprite.name === name) ?? null;
+    }
+    /** Get a sound by name */
+    sound(name) {
+        return this.#sounds.find((sound) => sound.name === name) ?? null;
     }
     /** Get a camera by name */
     camera(name) {
@@ -445,9 +460,20 @@ class Project {
             if (!Array.isArray(json[key])) throw new Error(`Project.load: ${key} must be an array`);
             return json[key];
         };
-        const spritesJSON = list('sprites'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
+        const spritesJSON = list('sprites'), soundsJSON = list('sounds'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
 
-        // Sprites: every image is loaded in parallel
+        // Sprites and sounds: every file is loaded in parallel
+        const sounds = Promise.all(soundsJSON.map((soundJSON, i) => {
+            const where = `sounds[${i}]${soundJSON?.name ? ` ("${soundJSON.name}")` : ''}`;
+            try {
+                if (soundJSON === null || typeof soundJSON !== 'object') throw new Error('must be an object {name, src, volume}');
+                return Sound.load({ ...soundJSON, src: resolvePath(soundJSON.src, this.#baseUrl) })
+                    .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
+            } catch (error) {
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        }));
+        sounds.catch(() => {}); // Rejected while the sprites load: reported by the await below
         this.#sprites = await Promise.all(spritesJSON.map((spriteJSON, i) => {
             const where = `sprites[${i}]${spriteJSON?.name ? ` ("${spriteJSON.name}")` : ''}`;
             try {
@@ -460,6 +486,8 @@ class Project {
             }
         }));
         checkUniqueNames(this.#sprites.filter((sprite) => sprite.name !== null), 'sprites');
+        this.#sounds = await sounds;
+        checkUniqueNames(this.#sounds.filter((sound) => sound.name !== null), 'sounds');
 
         // Cameras: a parent must be created before its children
         const pending = camerasJSON.map((camJSON, i) => ({ camJSON, i }));
@@ -750,6 +778,11 @@ class Project {
             throw new Error('Invalid sprites, must be an array of Sprite');
         this.#sprites = [...sprites];
     }
+    set sounds(sounds) {
+        if (!Array.isArray(sounds) || !sounds.every((sound) => sound instanceof Sound))
+            throw new Error('Invalid sounds, must be an array of Sound');
+        this.#sounds = [...sounds];
+    }
     set cameras(cameras) {
         if (!Array.isArray(cameras) || !cameras.every((cam) => cam instanceof Camera))
             throw new Error('Invalid cameras, must be an array of Camera');
@@ -784,6 +817,7 @@ class Project {
 
     // Getters
     get sprites() { return [...this.#sprites]; }
+    get sounds() { return [...this.#sounds]; }
     get cameras() { return [...this.#cameras]; }
     get scenes() { return [...this.#scenes]; }
     /** Scene the game starts with (default: the first scene, null if there is none) */

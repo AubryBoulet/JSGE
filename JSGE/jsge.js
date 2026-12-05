@@ -11,8 +11,9 @@ import { Text } from "./classes/text.js";
 import { ParticleEmitter } from "./classes/particleEmitter.js";
 import { Project } from "./classes/project.js";
 import { TileMap } from "./classes/tileMap.js";
+import { Sound } from "./classes/sound.js";
 
-export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap };
+export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound };
 
-const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap };
+const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound };
 export default JSGE;

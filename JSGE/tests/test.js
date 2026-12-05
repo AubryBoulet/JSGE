@@ -1,7 +1,8 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound } from "../jsge.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
+window.__results = results; // Filled as the tests run (the runner shows the last one when the suite does not end)
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const zone = document.getElementById('zone');
 
@@ -1987,6 +1988,146 @@ await test('obstacle grid', async () => {
         diff === -1 ? '' : `frame ${diff}: ${linear.log[diff].split(' ').find((v, i) => v !== gridded.log[diff].split(' ')[i])} / ${gridded.log[diff].split(' ').find((v, i) => v !== linear.log[diff].split(' ')[i])}`);
     check('grille des obstacles : peu de candidats, la carte toujours', linear.candidates === 157 && gridded.candidates < 25 && gridded.candidates >= 1, `${linear.candidates} / ${gridded.candidates}`);
     check('grille des obstacles : scène qui bloque vraiment (transport, blocages)', linear.riders > 0 && /,(left|right|top|bottom)/.test(linear.log[39]), linear.riders);
+});
+
+await test('sound', async () => {
+    // A WAV file in a data URL: a sine of the given length
+    const wav = (seconds, frequency = 440) => {
+        const rate = 8000, count = Math.round(seconds * rate);
+        const view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+        view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        for (let i = 0; i < count; i++) view.setInt16(44 + i * 2, Math.round(Math.sin(i / rate * frequency * 2 * Math.PI) * 8000), true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const throws = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const short = wav(0.15), long = wav(0.5, 220);
+    const beep = await Sound.load({ src: short, name: 'beep', volume: 0.5 });
+    check('son : chargé, durée, nom, volume', Math.abs(beep.duration - 0.15) < 0.01 && beep.name === 'beep' && beep.volume === 0.5 && beep.src === short && !beep.playing,
+        `${beep.duration} ${beep.volume}`);
+    check('son : options invalides refusées', (await throws(() => Sound.load({}))).includes('src') &&
+        (await throws(() => Sound.load({ src: 'fixtures/missing.mp3' }))).includes('Failed to load sound') &&
+        (await throws(() => Sound.load({ src: short, volume: -1 }))).includes('volume') &&
+        (await throws(() => beep.play({ loop: 'yes' }))).includes('loop') && (await throws(() => beep.play({ onEnd: 3 }))).includes('onEnd'));
+    check('son : audio débloqué (navigateur de test)', Sound.unlocked, Sound._context.state);
+
+    // Played to the end: onEnd(sound, false)
+    let ends = [];
+    const first = beep.play({ onEnd: (sound, stopped) => ends.push(['first', sound.name, stopped]) });
+    const second = beep.play({ volume: 0.3, onEnd: (sound, stopped) => ends.push(['second', sound.name, stopped]) });
+    check('son : deux lectures en même temps', first.playing && second.playing && beep.playbacks.length === 2 && beep.playing && second.volume === 0.3 && !first.loop);
+    await sleep(400);
+    // Two playbacks started together: the browser does not tell which ends first
+    check('son : fin de lecture, onEnd(sound, false) pour chacune', JSON.stringify(ends.map(String).sort()) === '["first,beep,false","second,beep,false"]' && first.ended && !beep.playing && beep.playbacks.length === 0,
+        JSON.stringify(ends));
+
+    // Loop: goes on past its length, ends with stop()
+    ends = [];
+    const music = await Sound.load({ src: long });
+    const track = music.play({ loop: true, onEnd: (sound, stopped) => ends.push(stopped) });
+    await sleep(700);
+    check('son : boucle au-delà de sa durée', track.playing && track.loop && ends.length === 0);
+    track.stop();
+    track.stop(); // Twice: once only
+    check('son : stop() -> onEnd(sound, true), une fois', JSON.stringify(ends) === '[true]' && track.ended && !music.playing, JSON.stringify(ends));
+    // sound.stop() and Sound.stopAll()
+    ends = [];
+    music.play({ loop: true, onEnd: () => ends.push('a') });
+    music.play({ onEnd: () => ends.push('b') });
+    beep.play({ loop: true, onEnd: () => ends.push('c') });
+    music.stop();
+    check('son : sound.stop() arrête toutes ses lectures', ends.join() === 'a,b' && beep.playing, ends.join());
+    Sound.stopAll();
+    check('son : Sound.stopAll()', ends.join() === 'a,b,c' && !beep.playing);
+
+    // Volume of all the sounds, mute
+    Sound.volume = 0.4;
+    Sound.muted = true;
+    check('son : volume global et muet', Sound.volume === 0.4 && Sound.muted && (await throws(() => { Sound.volume = 'max'; })).includes('Sound.volume') &&
+        (await throws(() => { Sound.muted = 1; })).includes('muted'));
+    Sound.muted = false;
+    Sound.volume = 1;
+
+    // Audio locked (before the first interaction of the user): the playbacks wait, the first key starts them
+    await Sound._context.suspend();
+    check('son : bloqué', !Sound.unlocked);
+    ends = [];
+    const waitingLoop = music.play({ loop: true, onEnd: (s, stopped) => ends.push('loop ' + stopped) });
+    const expired = beep.play({ onEnd: (s, stopped) => ends.push('expired ' + stopped) });
+    const cancelled = beep.play({ onEnd: (s, stopped) => ends.push('cancelled ' + stopped) });
+    check('son : en attente tant que bloqué', waitingLoop.waiting && !waitingLoop.playing && expired.waiting);
+    cancelled.stop();
+    await sleep(300); // Longer than beep: by the unlock, it would be over
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    for (let i = 0; i < 50 && !waitingLoop.playing; i++) await sleep(20);
+    check('son : débloqué par une touche, la boucle démarre, le son court déjà fini est terminé', Sound.unlocked && waitingLoop.playing && expired.ended &&
+        ends.join() === 'cancelled true,expired false', ends.join());
+    waitingLoop.stop();
+
+    // Pause / resume: the position is kept, onEnd is not called by the pause
+    ends = [];
+    const paused = music.play({ loop: true, onEnd: (sound, stopped) => ends.push(stopped) });
+    await sleep(200);
+    paused.pause();
+    const at = paused.position;
+    await sleep(300);
+    check('son : pause, position gardée, pas de onEnd', paused.paused && !paused.playing && !music.playing && at > 0.1 && at < 0.4 && paused.position === at && ends.length === 0,
+        `${at} ${paused.position}`);
+    paused.resume();
+    check('son : reprise à la même position', paused.playing && !paused.paused && Math.abs(paused.position - at) < 0.05, `${at} ${paused.position}`);
+    paused.pause();
+    paused.stop();
+    check('son : stop() pendant une pause -> onEnd(sound, true)', paused.ended && JSON.stringify(ends) === '[true]', JSON.stringify(ends));
+    // A short sound paused past its natural end ends after the resume
+    ends = [];
+    const shortOne = beep.play({ onEnd: (sound, stopped) => ends.push(stopped) });
+    await sleep(50);
+    shortOne.pause();
+    await sleep(300);
+    check('son : son court en pause ne finit pas', shortOne.paused && ends.length === 0);
+    shortOne.resume();
+    await sleep(300);
+    check('son : son court repris, fini', shortOne.ended && JSON.stringify(ends) === '[false]', JSON.stringify(ends));
+    // pauseAll / resumeAll: what the game paused itself stays paused
+    const kept = music.play({ loop: true }), other = beep.play({ loop: true });
+    kept.pause();
+    Sound.pauseAll();
+    check('son : pauseAll', kept.paused && other.paused && !beep.playing);
+    Sound.resumeAll();
+    check('son : resumeAll reprend ce que pauseAll a mis en pause', other.playing && kept.paused);
+    {
+        beep.pause();
+        const pausedBySound = other.paused;
+        beep.resume();
+        check('son : sound.pause() / resume()', pausedBySound && other.playing);
+    }
+    Sound.stopAll();
+    // Paused while waiting for the unlock: stays paused at the unlock, resume starts it
+    await Sound._context.suspend();
+    const early = music.play({ loop: true });
+    early.pause();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+    for (let i = 0; i < 50 && !Sound.unlocked; i++) await sleep(20);
+    await sleep(50);
+    check('son : en pause avant le déblocage, reste en pause', Sound.unlocked && early.paused && !early.waiting && !early.playing);
+    early.resume();
+    check('son : puis reprend', early.playing && early.position < 0.1, early.position);
+    early.stop();
+
+    // Project: the sounds are exported (relative paths, defaults left out) and loaded
+    const project = Project.create({ sounds: [beep, music] });
+    const json = project.toJSON();
+    check('son : export du projet (volume par défaut omis, nom donné)', json.sounds.length === 2 && json.sounds[0].name === 'beep' && json.sounds[0].volume === 0.5 &&
+        json.sounds[1].name === 'sound1' && !('volume' in json.sounds[1]) && json.sounds[1].src === long, JSON.stringify(json.sounds.map(({ name, volume }) => ({ name, volume }))));
+    check('son : pas de clé sounds sans son', !('sounds' in Project.create({}).toJSON()) && Array.isArray(Project.create({ defaults: true }).toJSON().sounds));
+    const loaded = await Project.load({ format: 'jsge', version: 1, sounds: [{ name: 'jump', src: short, volume: 0.7 }], scenes: [] });
+    check('son : chargé par Project.load, project.sound(name)', loaded.sound('jump')?.volume === 0.7 && Math.abs(loaded.sound('jump').duration - 0.15) < 0.01 && loaded.sound('none') === null);
+    const failure = await throws(() => Project.load({ format: 'jsge', version: 1, sounds: [{ name: 'gone', src: 'missing.ogg' }] }));
+    check('son : fichier manquant signalé', failure.includes('sounds[0] ("gone")') && failure.includes('Failed to load sound'), failure);
 });
 
 await test('templates', async () => {
