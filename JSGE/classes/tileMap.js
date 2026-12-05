@@ -397,7 +397,7 @@ class TileMap {
 
     // ---- Drawing (called by the camera)
     _processDraw(cam) {
-        if (!(cam instanceof Camera)) throw new Error('Invalid camera object in ', cam);
+        if (!(cam instanceof Camera)) throw new Error('Invalid camera object');
         const cellWidth = this.cellWidth, cellHeight = this.cellHeight;
         if (!(cellWidth > 0) || !(cellHeight > 0)) return;
         // Cells in view only

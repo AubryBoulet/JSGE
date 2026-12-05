@@ -217,7 +217,7 @@ class Entity {
     
     // Private methodes
     _processDraw(cam){
-        if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
+        if(!(cam instanceof Camera)) throw new Error('Invalid camera object');
         this.#cameras.set(cam, cam._frameId);
         if(this.#autoUpdate)
             this.update();

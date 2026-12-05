@@ -123,9 +123,10 @@ class GameElement {
     }
 
     _processDraw(cam){
-        if(!(cam instanceof Camera)) throw new Error('Invalide camera object in ',cam);
+        if(!(cam instanceof Camera)) throw new Error('Invalid camera object');
+        // The sprite was made animated after it was given to the element
         if(this.sprite.animate){
-            throw new Error('GameElement cannot be animated');
+            throw new Error('GameElement cannot be animated: use an Entity for an animated sprite');
         }
         if(!this.#visible || this.#opacity <= 0) return;
         const dimension = this._frame;
@@ -155,6 +156,8 @@ class GameElement {
 
     // Setters
     set sprite(sprite) {
+        // A GameElement is a fixed decor: an animated sprite belongs to an Entity
+        if(sprite?.animate) throw new Error('Invalid sprite, a GameElement cannot be animated: use an Entity for an animated sprite');
         if(this.#tile !== null && !sprite?.tiles)
             throw new Error('Invalid sprite, the element draws a tile: the sprite must be cut into tiles (or set tile to null first)');
         this.#sprite = sprite;

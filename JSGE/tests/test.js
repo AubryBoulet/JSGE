@@ -1061,6 +1061,11 @@ await test('scene camera / startScene', async () => {
     check('Scene.draw() : sans caméra -> erreur', throws(() => Scene.create().draw()).includes('no camera'));
     check('Scene : caméra invalide', throws(() => Scene.create({ camera: {} })).includes('Invalid camera'));
     check('Scene : script invalide', throws(() => Scene.create({ script: 3 })).includes('Invalid script'));
+    // GameElement: a fixed decor, an animated sprite is refused when it is given (not only when drawn)
+    const animatedSprite = Sprite.create({ dimensions: { width: 10, height: 10 }, animate: true });
+    check('GameElement : sprite animé refusé à la création', throws(() => GameElement.create({ sprite: animatedSprite })).includes('use an Entity'));
+    const fixed = GameElement.create({ sprite: Sprite.create({ dimensions: { width: 10, height: 10 } }) });
+    check('GameElement : sprite animé refusé par le setter', throws(() => { fixed.sprite = animatedSprite; }).includes('use an Entity') && !fixed.sprite.animate);
     check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'objects']) && Scene.create().toJSON().camera === null);
 
     // Project export: the scene camera is added and named, the start scene is named
