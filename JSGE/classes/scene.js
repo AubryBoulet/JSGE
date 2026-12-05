@@ -58,6 +58,15 @@ class Scene {
         return item ? item.el : null;
     }
     /**
+     * Every object of the scene of a group (see Entity / GameElement group), in drawing order
+     * @param {string} group
+     * @returns {Array}
+     */
+    getGroup(group){
+        if(typeof group !== 'string') return [];
+        return this.#elements.filter((item)=>item.el?.group === group).map((item)=>item.el);
+    }
+    /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
      * {name, camera, script, bounds, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
      * The callbacks (onEnter...) are not exported here, they are handled by Project.

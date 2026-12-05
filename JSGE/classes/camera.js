@@ -33,6 +33,7 @@ class Camera {
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
     #obstacles = []; // Elements and tile maps of the drawn scenes that can block an entity, rebuilt with #visibleElements
+    #groups = new Map(); // Entities and elements of the drawn scenes by group (Entity collidesWith), rebuilt with #visibleElements
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -432,10 +433,18 @@ class Camera {
         this.#applyFollow();
         this.#visibleElements = [];
         this.#obstacles = [];
+        this.#groups = new Map();
+        const addToGroup = (el)=>{
+            const group = el?.group;
+            if(typeof group !== 'string') return;
+            if(!this.#groups.has(group)) this.#groups.set(group, []);
+            this.#groups.get(group).push(el);
+        };
         this.#frameId++;
         this.#scenes.forEach((scene)=>{
             scene.forEach((item)=>{
                 const el = item.el;
+                addToGroup(el);
                 if(el instanceof GameElement){
                     if(this.#isElementInView(el)) this.#visibleElements.push(el);
                     if(el.elevation > 0) this.#obstacles.push(el); // Elevation <= 0: decor (a blockedAt is > 0)
@@ -448,6 +457,7 @@ class Camera {
         });
         // Entities drawn directly (entity.draw(camera))
         this.#drawList.forEach(({el})=>{
+            addToGroup(el);
             if(el?.constructor?.jsonType === 'Entity' && el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
         });
         this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
@@ -464,6 +474,10 @@ class Camera {
      */
     get _obstacles(){
         return this.#obstacles;
+    }
+    /** Entities and elements of the drawn scenes by group, during the current frame (internal use: Entity collidesWith) */
+    get _groups(){
+        return this.#groups;
     }
     get _frameId(){
         return this.#frameId;

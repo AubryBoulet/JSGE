@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 
 class GameElement {
@@ -19,6 +19,7 @@ class GameElement {
     #opacity = 1;
     #scenes = new Set(); // Scenes in which this element has been placed
     #onUpdate = null;
+    #group = null; // Kind of object ("spike", "coin"...): the entities list the groups they collide with
     #destroyed = false; // destroy() removed it from its scenes: not drawn until it is added again
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
@@ -48,6 +49,7 @@ class GameElement {
      * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
      * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
      * @param {Function} options.onCollision - Called when an entity with physic collides with the element: onCollision(entity, element) (default null)
+     * @param {string} options.group - Kind of object, e.g. "spike": entities whose collidesWith lists it collide with it (default null)
      * @param {Function} options.onUpdate - Behaviour of the element, called on each frame of the scene: onUpdate(element) (default null, see onUpdate)
      * @param {string} options.name - Name of the element (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods (optional)
@@ -59,7 +61,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -82,7 +84,7 @@ class GameElement {
             sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane,
             visible: this.visible, opacity: this.opacity, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            onCollision: this.onCollision, onUpdate: this.onUpdate,
+            onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group,
         };
         return cloneState(this, GameElement.create({...base, ...options}), assigns);
     }
@@ -107,6 +109,7 @@ class GameElement {
             flippedY: this.flippedY,
             angle: this.angle,
             origin: this.origin,
+            group: this.group,
             assigns: exportAssigns(this, 'GameElement'),
         });
     }
@@ -261,6 +264,16 @@ class GameElement {
     }
     set name(name){
         this.#name = checkName(name);
+    }
+    /**
+     * Kind of object, e.g. "spike" (string or null): the entities whose collidesWith lists the group collide with it
+     * (see Entity collidesWith). Also used by scene.getGroup(). Copied by clone().
+     */
+    get group(){
+        return this.#group;
+    }
+    set group(group){
+        this.#group = checkGroup(group, 'GameElement');
     }
     /**
      * Callback called at each update of an entity (with physic enabled) colliding with this element,

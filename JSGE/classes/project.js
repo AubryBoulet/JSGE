@@ -21,7 +21,7 @@ const CALLBACKS = {
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
     GameElement: ['onCollision', 'onUpdate'],
-    Entity: ['onLand', 'onUpdate'],
+    Entity: ['onLand', 'onUpdate', 'onCollision'],
     ParticleEmitter: [],
     TileMap: [],
 };

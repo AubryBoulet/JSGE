@@ -1774,6 +1774,88 @@ await test('clone', async () => {
     cam.deleteCamera(cam);
 });
 
+await test('groups', async () => {
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const c = makeCanvas(200, 100, 'groups');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const box = rectSprite(10, 10, 'blue');
+    const scene = Scene.create();
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam)); };
+
+    // The player collides with the coins, the slimes and the spikes, not the bats
+    const touched = [];
+    const player = Entity.create({ sprite: box, name: 'player', physic: true, blockedAt: 1, position: { x: 50, y: 10 }, collidesWith: ['coin', 'slime', 'spike', 'coin'],
+        onCollision: (self, other) => { touched.push(other.name); if (other.group === 'coin') other.destroy(); } });
+    const coin = Entity.create({ sprite: box, name: 'coin1', group: 'coin', position: { x: 55, y: 10 } });
+    const bat = Entity.create({ sprite: box, name: 'bat', group: 'bat', position: { x: 52, y: 12 } });
+    const spike = GameElement.create({ sprite: box, name: 'spike', group: 'spike', elevation: 0, position: { x: 45, y: 15 } });
+    // A slime stopping the player (elevation 1 >= blockedAt 1): touching without overlapping
+    const slime = Entity.create({ sprite: box, name: 'slime', group: 'slime', elevation: 1, position: { x: 80, y: 10 } });
+    [player, coin, bat, spike, slime].forEach((obj) => scene.add(obj));
+    check('groupes : collidesWith sans doublon', JSON.stringify(player.collidesWith) === '["coin","slime","spike"]');
+    await run();
+    check('groupes : pièce et pic touchés, chauve-souris ignorée', touched.includes('coin1') && touched.includes('spike') && !touched.includes('bat'), JSON.stringify(touched));
+    check('groupes : pièce détruite dans onCollision', !scene.get('coin1') && touched.filter((n) => n === 'coin1').length === 1);
+    touched.length = 0;
+    player.velocity = { x: 4, y: 0 };
+    await run(10);
+    check('groupes : entité qui bloque = collision', player.blocked.right && touched.includes('slime'), JSON.stringify([player.position.x, touched.slice(-3)]));
+    player.velocity = { x: 0, y: 0 };
+    // A clone added during the game is found at once (next frame), without any list
+    const coin2 = coin.clone({ name: 'coin2', position: { x: player.position.x, y: 10 } });
+    scene.add(coin2);
+    touched.length = 0;
+    await run();
+    check('groupes : clone ajouté en jeu touché', touched.includes('coin2') && !scene.get('coin2'), JSON.stringify(touched));
+    // Without physic: no collision
+    player.physic = false;
+    const coin3 = coin.clone({ name: 'coin3', position: { x: player.position.x, y: 10 } });
+    scene.add(coin3);
+    touched.length = 0;
+    await run();
+    check('groupes : sans physic, pas de collision', touched.length === 0 && !!scene.get('coin3'));
+    player.physic = true;
+    // A group can be changed during the game
+    bat.group = 'coin';
+    bat.position = { x: player.position.x, y: 12 };
+    touched.length = 0;
+    await run();
+    check('groupes : groupe changé en jeu', touched.includes('bat'), JSON.stringify(touched));
+    // getGroup
+    const more = GameElement.create({ sprite: box, name: 'spike2', group: 'spike', position: { x: 150, y: 80 } });
+    scene.add(more);
+    check('Scene.getGroup', JSON.stringify(scene.getGroup('spike').map((o) => o.name)) === '["spike","spike2"]' && scene.getGroup('nope').length === 0 && scene.getGroup(3).length === 0);
+    check('groupes : validés', throws(() => { coin.group = ''; }) && throws(() => { coin.group = 3; }) && throws(() => { player.collidesWith = 'coin'; }) &&
+        throws(() => { player.collidesWith = ['']; }) && throws(() => { player.onCollision = 1; }) && throws(() => GameElement.create({ sprite: box, group: {} })));
+    player.collidesWith = null;
+    check('groupes : collidesWith null = aucun', player.collidesWith.length === 0);
+    // clone copies the group, collidesWith and onCollision
+    const hunter = Entity.create({ sprite: box, group: 'enemy', collidesWith: ['player'], onCollision: () => {} });
+    const twin = hunter.clone();
+    check('groupes : copiés par clone', twin.group === 'enemy' && twin.collidesWith[0] === 'player' && twin.onCollision === hunter.onCollision &&
+        spike.clone().group === 'spike');
+
+    // JSON
+    const handlers = { touch() {} };
+    const level = Scene.create({ name: 'groups' });
+    level.add(Entity.create({ sprite: box, name: 'hero', physic: true, collidesWith: ['coin'], onCollision: handlers.touch }));
+    level.add(Entity.create({ sprite: box, name: 'gold', group: 'coin' }));
+    level.add(GameElement.create({ sprite: box, name: 'thorn', group: 'spike' }));
+    level.add(Entity.create({ sprite: box, name: 'plain' }));
+    let json;
+    await warnings(() => { json = roundTrip(Project.create({ scenes: [level], handlers })); });
+    const [hero, gold, thorn, plain] = json.scenes[0].objects;
+    check('Project.toJSON : group, collidesWith, onCollision', JSON.stringify(hero.collidesWith) === '["coin"]' && hero.onCollision === 'touch' && gold.group === 'coin' &&
+        thorn.group === 'spike' && !('group' in plain) && !('collidesWith' in plain) && !('onCollision' in plain), JSON.stringify(json.scenes[0].objects));
+    let loaded;
+    await warnings(async () => { loaded = await Project.load(json, { handlers }); });
+    const back = loaded.scene('groups');
+    check('Project.load : group, collidesWith, onCollision relus', back.get('hero').collidesWith[0] === 'coin' && back.get('hero').onCollision === handlers.touch &&
+        back.get('gold').group === 'coin' && back.get('thorn').group === 'spike' && back.getGroup('coin').length === 1);
+    cam.deleteCamera(cam);
+});
+
 await test('bounds', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return false; } catch { return true; } };

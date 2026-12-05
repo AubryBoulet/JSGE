@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
@@ -34,6 +34,9 @@ class Entity {
     #grounded = null; // Stopped on the gravity side during the last update, null before the first update
     #onLand = null;
     #onUpdate = null;
+    #group = null; // Kind of object ("slime", "coin"...): the entities list the groups they collide with
+    #collidesWith = []; // Groups of the entities and elements this one collides with (onCollision)
+    #onCollision = null;
     #destroyed = false; // destroy() removed it from its scenes: stops its update and drawing until it is added again
     #scenes = new Set(); // Scenes in which this entity has been placed
     #cameras = new Map(); // Cameras drawing this entity -> camera frameId of the last draw (elements collisions are limited to these cameras)
@@ -68,6 +71,10 @@ class Entity {
      *   (default null: no gravity, needs physic, see gravity)
      * @param {number} options.maxFallSpeed - Highest fall speed in pixels per frame (default null: no limit)
      * @param {Function} options.onLand - Called when the entity lands on an obstacle: onLand(entity, speed) (default null)
+     * @param {string} options.group - Kind of object, e.g. "slime" (default null, see group)
+     * @param {string[]} options.collidesWith - Groups of the entities and elements it collides with, e.g. ["slime", "coin"]
+     *   (default [], needs physic, see collidesWith)
+     * @param {Function} options.onCollision - Called while the entity touches an object of these groups: onCollision(entity, other) (default null)
      * @param {Function} options.onUpdate - Behaviour of the entity, called at the start of each update (before it moves):
      *   onUpdate(entity) (default null, see onUpdate)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
@@ -88,7 +95,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -116,6 +123,7 @@ class Entity {
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, onLand: this.onLand, onUpdate: this.onUpdate,
+            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
     }
@@ -148,6 +156,8 @@ class Entity {
             autoUpdate: this.autoUpdate,
             visible: this.visible,
             opacity: this.opacity,
+            group: this.group,
+            collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
             assigns: exportAssigns(this, 'Entity'),
         });
     }
@@ -194,21 +204,28 @@ class Entity {
     resetAcceleration(){
         this.#currentAcceleration = 0;
     }
+    /** @deprecated Use the groups: other.group, entity.collidesWith and entity.onCollision */
     addColisionWithEntity(entity,onCollision){
+        deprecate('Entity.addColisionWithEntity(), use group, collidesWith and onCollision');
+        this.#addColision(entity, onCollision);
+    }
+    /** @deprecated Use the groups: other.group, entity.collidesWith and entity.onCollision */
+    addColisionWithArrayOfEntities(entities,onCollision){
+        deprecate('Entity.addColisionWithArrayOfEntities(), use group, collidesWith and onCollision');
+        if(!Array.isArray(entities)) throw new Error('Invalid entities, must be an array of Entity !');
+        if(typeof onCollision !== "function" ) throw new Error('Invalid collision, must be a function !');
+        entities.forEach((entity) => this.#addColision(entity, onCollision));
+    }
+    /** @deprecated Use the groups: other.group, entity.collidesWith and entity.onCollision */
+    removeColisionWithEntity(entity){
+        deprecate('Entity.removeColisionWithEntity(), use group, collidesWith and onCollision');
+        if(!(entity instanceof Entity)) throw new Error('Invalid entity !');
+        this.#physics = this.#physics.filter((elem) => elem.entity !== entity);
+    }
+    #addColision(entity, onCollision){
         if(!(entity instanceof Entity)) throw new Error('Invalid entity !');
         if(typeof onCollision !== "function" ) throw new Error('Invalid collision, must be a function !');
         this.#physics.push({entity:entity,onCollision:onCollision});
-    }
-    addColisionWithArrayOfEntities(entities,onCollision){
-        if(!Array.isArray(entities)) throw new Error('Invalid entities, must be an array of Entity !');
-        if(typeof onCollision !== "function" ) throw new Error('Invalid collision, must be a function !');
-        entities.forEach((entity) => {
-            this.addColisionWithEntity(entity,onCollision);
-        });
-    }
-    removeColisionWithEntity(entity){
-        if(!(entity instanceof Entity)) throw new Error('Invalid entity !');
-        this.#physics = this.#physics.filter((elem) => elem.entity !== entity);
     }
     update() {
         if(this.#onUpdate){
@@ -227,6 +244,7 @@ class Entity {
         if(this.physic){
             this.#checkEntityCollision();
             this.#checkElementCollision();
+            this.#checkGroupCollision();
         }
     }
     assign(assigns, { overwrite = false } = {}) {
@@ -378,7 +396,7 @@ class Entity {
         return blocked;
     }
     #checkEntityCollision(){
-        this.physics.forEach(elem => {
+        this.#physics.forEach(elem => {
             const el = elem.entity
             const onCollision = elem.onCollision
             if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
@@ -390,6 +408,28 @@ class Entity {
                 }
             }
         })
+    }
+    // onCollision with the entities and elements of the groups in collidesWith, in the scenes drawn by the cameras
+    // drawing this entity: overlapping, or one stopping the other
+    #checkGroupCollision(){
+        if(!this.#onCollision || !this.#collidesWith.length) return;
+        const tested = new Set([this]); // An object can be in the scenes of several cameras
+        for(const [cam] of this.#cameras){
+            for(const group of this.#collidesWith){
+                for(const other of cam._groups.get(group) ?? []){
+                    if(tested.has(other)) continue;
+                    tested.add(other);
+                    // Removed during this frame (a coin picked up by another entity...)
+                    if(other instanceof Entity ? other.#destroyed : !other._inScene) continue;
+                    const touching = Entity.#isColliding(this, other) || (other instanceof Entity
+                        ? this.#blockingEntities.has(other) || other.#blockingEntities.has(this)
+                        : this.#blockers.has(other));
+                    if(!touching) continue;
+                    this.#onCollision(this, other);
+                    if(this.#destroyed) return; // Destroyed by its own collision
+                }
+            }
+        }
     }
     // Check the collision with the elements (having an onCollision callback) visible by the cameras drawing this entity
     // Forget the cameras that stopped drawing this entity (current or previous frame only) or were deleted
@@ -487,6 +527,7 @@ class Entity {
         this.#physic = physic;
     }
     set physics(physics){
+        deprecate('Entity.physics, use group, collidesWith and onCollision');
         this.#physics = physics;
     }
     set acceleration(acceleration) {
@@ -558,8 +599,42 @@ class Entity {
     get physic(){
         return this.#physic;
     }
+    /** @deprecated The list of addColisionWithEntity(): use the groups */
     get physics(){
+        deprecate('Entity.physics, use group, collidesWith and onCollision');
         return this.#physics;
+    }
+    /**
+     * Kind of object, e.g. "slime" or "coin" (string or null): an entity whose collidesWith lists the group collides with
+     * it (see collidesWith). Also used by scene.getGroup(). Copied by clone().
+     */
+    get group(){
+        return this.#group;
+    }
+    set group(group){
+        this.#group = checkGroup(group, 'Entity');
+    }
+    /**
+     * Groups of the entities and elements this entity collides with (array of strings, needs physic): onCollision(entity, other)
+     * is called on each update while it overlaps one of them, or while one stops the other. The objects are looked for in
+     * the scenes drawn by the cameras drawing this entity.
+     */
+    get collidesWith(){
+        return [...this.#collidesWith];
+    }
+    set collidesWith(groups){
+        if(groups === null || groups === undefined){ this.#collidesWith = []; return; }
+        if(!Array.isArray(groups)) throw new Error('Invalid collidesWith, must be an array of group names');
+        this.#collidesWith = [...new Set(groups.map((group)=>checkGroup(group, 'Entity')))];
+    }
+    /** Called while the entity touches an object of the groups of collidesWith: callback(entity, other). null to remove it */
+    get onCollision(){
+        return this.#onCollision;
+    }
+    set onCollision(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onCollision callback, must be a function or null');
+        this.#onCollision = callback || null;
     }
     /**
      * With physic, the entity cannot enter the elements and tile map cells whose elevation is >= blockedAt

@@ -110,6 +110,15 @@ function exportAssigns(target, className) {
 }
 
 /**
+ * Check a group name (see Entity / GameElement group): a non empty string, or null
+ */
+function checkGroup(group, className) {
+    if (group === undefined || group === null) return null;
+    if (typeof group !== 'string' || group.trim() === '') throw new Error(`Invalid ${className} group, must be a non empty string or null`);
+    return group;
+}
+
+/**
  * Copy of a value for a clone: plain objects and arrays are copied (deeply), anything else is kept as it is
  * (functions, entities, sprites, other class instances: a reference to the player stays the same player)
  * @param {*} value
@@ -149,4 +158,4 @@ function compact(object) {
     return object;
 }
 
-export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState };
+export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup };
