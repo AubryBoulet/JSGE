@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JSGE - Performance benchmark</title>
+    <style>
+        html, body { margin: 0; background: #10161f; color: #eee; font: 14px monospace; }
+        body { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; }
+        canvas { max-width: 100vw; }
+        table { border-collapse: collapse; }
+        th, td { border: 1px solid #456; padding: 3px 8px; text-align: right; }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+    <div id="results">The benchmark runs: keep this tab visible (a hidden tab is slowed down by the browser).</div>
+</body>
+<script src="index.js" type="module"></script>
+</html>
