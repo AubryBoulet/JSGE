@@ -1,10 +1,11 @@
 /*** Fox platformer sample for JSGE
  A small side-scrolling platformer: run, jump on the slimes, avoid the spikes and the pits, pick up the coins
  and reach the flag.
- Shows: a TileMap with tile elevations, gravity / jump / grounded / onLand, entities blocking each other
+ Shows: a TileMap with tile elevations and one-way wooden platforms, gravity / jump / grounded / onLand, entities blocking each other
  (stomping the slimes), scene bounds (falling into a pit), a camera following the player with a dead zone,
  smoothing and bounds, a parallax background, animated sprite sheets and a HUD drawn in postProcess.
- Controls: Left / Right (or A / D) to run, Space / Up / W to jump (hold for a higher jump), Enter to start.
+ Controls: Left / Right (or A / D) to run, Space / Up / W to jump (hold for a higher jump), Down (or S) + jump to drop
+ through a wooden platform, Enter to start.
  All the graphics in ./assets were generated locally with ComfyUI.
  */
 
@@ -28,7 +29,8 @@ const INVINCIBLE_FRAMES = 90;
 const KNOCKBACK_FRAMES = 14;
 const PARALLAX = 0.25;           // Background speed compared to the world
 
-// Tiles of assets/tiles.png (32 x 32): every terrain tile blocks the entities (elevation 1)
+// Tiles of assets/tiles.png (32 x 32): every terrain tile blocks the entities (elevation 1), the wooden platforms only
+// from the top (oneWay): the fox jumps through them from below
 const GRASS = 0, DIRT = 1, STONE = 2, WOOD = 3;
 
 // ============ Assets =================================================
@@ -44,7 +46,7 @@ const heroAnimations = {
 };
 const SLIME_BOX = { startWidth: 8, endWidth: 40, startHeight: 10, endHeight: 40 };
 const [tiles, heroSprite, slimeSprite, coinSprite, spikesSprite, flagSprite, heartIcon, coinIcon] = await Promise.all([
-    Sprite.load({ src: "assets/tiles.png", tiles: { width: TILE, height: TILE, elevations: { [GRASS]: 1, [DIRT]: 1, [STONE]: 1, [WOOD]: 1 } } }),
+    Sprite.load({ src: "assets/tiles.png", tiles: { width: TILE, height: TILE, elevations: { [GRASS]: 1, [DIRT]: 1, [STONE]: 1, [WOOD]: 1 }, oneWay: { [WOOD]: "top" } } }),
     Sprite.load({ src: "assets/hero.png", animations: heroAnimations }),
     Sprite.load({ src: "assets/slime.png", animations: { column: 3, list: [
         { name: "walk", start: 0, end: 1, frameRate: 12, hitBox: SLIME_BOX },
@@ -241,7 +243,10 @@ function updatePlayer() {
         if (direction !== 0) player.flippedX = direction < 0;
     }
     if (player.position.x < 0) player.position.x = 0;
-    if (wasPressed("Space", "ArrowUp", "KeyW") && player.grounded) player.jump(JUMP_FORCE);
+    if (wasPressed("Space", "ArrowUp", "KeyW") && player.grounded) {
+        // Down + jump on a wooden platform: drop through it (on a solid ground: a normal jump)
+        if (!(isHeld("ArrowDown", "KeyS") && player.dropThrough())) player.jump(JUMP_FORCE);
+    }
     // Released early: a lower jump
     if (!isHeld("Space", "ArrowUp", "KeyW") && player.fallSpeed < -JUMP_CUT) player.fallSpeed = -JUMP_CUT;
 

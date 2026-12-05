@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 class Entity {
     #sprite;
@@ -26,6 +26,8 @@ class Entity {
     #blockingEntities = new Set(); // Entities that stopped this one during its last update (count as a collision)
     #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
     #plane = 0; // Entities block each other only on the same plane
+    #oneWay = null; // Side the entity blocks the other entities from (see elevation), null: every side
+    #dropping = []; // One-way obstacles ignored after dropThrough() until the entity leaves them: {owner, cell, rect}
     #visible = true; // false: updated but not drawn
     #opacity = 1;
     #gravity = null; // {axis, force}: pull added each update to #fallSpeed, null: no gravity
@@ -67,6 +69,8 @@ class Entity {
      *   whose blockedAt is <= elevation (default null: blocks no entity)
      * @param {number} options.plane - Level of the game the entity is on (bridge / under it...): entities block each other
      *   only on the same plane, elements and tile map layers with a plane only block the entities of their plane (default 0)
+     * @param {string} options.oneWay - With elevation, the entity blocks the other entities only from this side: "top"
+     *   (a platform crossed from below), "bottom", "left" or "right" (default null: every side, see GameElement oneWay)
      * @param {object} options.gravity - Pull on one axis, in pixels per frame², e.g. {y: 0.5} downward, {x: -0.5} to the left
      *   (default null: no gravity, needs physic, see gravity)
      * @param {number} options.maxFallSpeed - Highest fall speed in pixels per frame (default null: no limit)
@@ -95,7 +99,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -118,7 +122,7 @@ class Entity {
         options = checkOptions(options, 'Entity');
         const base = {
             sprite: this.sprite, name: this.name, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
-            physic: this.physic, blockedAt: this.blockedAt, elevation: this.elevation, plane: this.plane,
+            physic: this.physic, blockedAt: this.blockedAt, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
             gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
@@ -144,6 +148,7 @@ class Entity {
             blockedAt: this.blockedAt,
             elevation: this.elevation,
             plane: this.plane,
+            oneWay: this.oneWay,
             gravity: this.gravity,
             maxFallSpeed: this.maxFallSpeed,
             acceleration: copy(this.acceleration),
@@ -194,6 +199,38 @@ class Entity {
         this.#fallSpeed = -force;
     }
     /**
+     * Go down through the one-way obstacles the entity stands on (oneWay "top" platforms, or any side it touches): they
+     * stop blocking it until it no longer touches them, then block it again (the next platform below still stops it).
+     * Needs physic and blockedAt. Example: if(keys.down && keys.jump && player.grounded) player.dropThrough();
+     * @returns {boolean} true when the entity touches such an obstacle
+     */
+    dropThrough(){
+        if(!this.physic || this.#blockedAt === null) return false;
+        const box = Entity.#hitBox(this);
+        const touching = (rect) => rect.left <= box.right && rect.right >= box.left && rect.top <= box.bottom && rect.bottom >= box.top;
+        let found = false;
+        // (one pixel around the hitbox: the tile map cells just touching it)
+        const area = {left: box.left - 1, right: box.right + 1, top: box.top - 1, bottom: box.bottom + 1};
+        this.#eachObstacle(area, (rect, owner, oneWay, cell) => {
+            if(!oneWay || !touching(rect) || this.#isDropping(owner, cell)) return;
+            this.#dropping.push({owner, cell, rect: cell === undefined ? null : rect});
+            found = true;
+        });
+        return found;
+    }
+    #isDropping(owner, cell){
+        return this.#dropping.some((drop) => drop.owner === owner && drop.cell === cell);
+    }
+    // Forget the obstacles of dropThrough() the entity no longer touches
+    #updateDropping(){
+        if(!this.#dropping.length) return;
+        const box = Entity.#hitBox(this);
+        this.#dropping = this.#dropping.filter(({owner, rect}) => {
+            const r = rect ?? Entity.#hitBox(owner);
+            return r.left <= box.right && r.right >= box.left && r.top <= box.bottom && r.bottom >= box.top;
+        });
+    }
+    /**
      * Play the current animation again from its first picture
      */
     restartAnimation(){
@@ -240,6 +277,7 @@ class Entity {
         this.#move('x', this.#delta('x'));
         this.#move('y', this.#delta('y'));
         this.#fall();
+        this.#updateDropping();
         if(this.sprite.animate) this.#updateAnimationFrame();
         this.#movedInGrids();
         if(this.physic){
@@ -361,7 +399,10 @@ class Entity {
         if(forward) sweep[end] += delta; else sweep[start] += delta;
         let allowed = delta, blocked = false;
         const blockers = [];
-        const stop = (obstacle, owner) => {
+        // Side of the obstacles the entity runs into: a one-way obstacle blocks only from its side
+        const facing = axis === 'x' ? (forward ? 'left' : 'right') : (forward ? 'top' : 'bottom');
+        const stop = (obstacle, owner, oneWay, cell) => {
+            if(oneWay && (oneWay !== facing || this.#isDropping(owner, cell))) return;
             if(!(obstacle[crossStart] < box[crossEnd] && obstacle[crossEnd] > box[crossStart])) return; // Not on the way
             // Only the obstacles ahead: an entity already inside an obstacle can move out of it
             const distance = forward ? obstacle[start] - front : obstacle[end] - front;
@@ -370,8 +411,20 @@ class Entity {
             if(clamped !== allowed) blockers.length = 0;
             allowed = clamped;
             blocked = true;
-            if(owner) blockers.push(owner);
+            if(owner instanceof Entity || owner instanceof GameElement) blockers.push(owner);
         };
+        this.#eachObstacle(sweep, stop);
+        this.position[axis] += allowed;
+        if(blocked){
+            this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
+            blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).add(owner));
+        }
+        return blocked;
+    }
+    // Call fn(rect, owner, oneWay, cell) for each obstacle blocking this entity (see blockedAt) in the scenes of the cameras
+    // drawing it: elements and entities (rect: their hitbox, cell undefined), and the tile map cells overlapping an area
+    // (owner: the map, cell: the index of the cell)
+    #eachObstacle(area, fn){
         const seen = new Set(); // An object can be in the scenes of several cameras
         this.#cameras.forEach((frameId, cam)=>{
             cam._obstacles.forEach((obstacle)=>{
@@ -380,21 +433,16 @@ class Entity {
                 if(obstacle instanceof GameElement){
                     if(obstacle.elevation < this.#blockedAt || !obstacle._inScene) return;
                     if(obstacle.plane !== null && obstacle.plane !== this.#plane) return;
-                    stop(Entity.#hitBox(obstacle), obstacle);
+                    fn(Entity.#hitBox(obstacle), obstacle, obstacle.oneWay, undefined);
                 } else if(obstacle instanceof Entity){
                     if(obstacle === this || obstacle.#elevation === null || obstacle.#elevation < this.#blockedAt || obstacle.#plane !== this.#plane) return;
-                    stop(Entity.#hitBox(obstacle), obstacle);
+                    fn(Entity.#hitBox(obstacle), obstacle, obstacle.#oneWay, undefined);
                 } else {
-                    obstacle._obstaclesIn(sweep.left, sweep.top, sweep.right, sweep.bottom, this.#blockedAt, this.#plane).forEach((cell)=>stop(cell, null));
+                    obstacle._obstaclesIn(area.left, area.top, area.right, area.bottom, this.#blockedAt, this.#plane)
+                        .forEach((cell)=>fn(cell, obstacle, cell.oneWay, cell.cell));
                 }
             });
         });
-        this.position[axis] += allowed;
-        if(blocked){
-            this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
-            blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).add(owner));
-        }
-        return blocked;
     }
     #checkEntityCollision(){
         this.#physics.forEach(elem => {
@@ -700,6 +748,16 @@ class Entity {
     }
     get blockedAt(){
         return this.#blockedAt;
+    }
+    /**
+     * Side the entity blocks the other entities from (see elevation): "top" (a platform they jump through from below
+     * and land on), "bottom", "left", "right", or null: every side
+     */
+    get oneWay(){
+        return this.#oneWay;
+    }
+    set oneWay(oneWay){
+        this.#oneWay = checkOneWay(oneWay, 'oneWay');
     }
     set blockedAt(blockedAt){
         if(blockedAt !== null && (typeof blockedAt !== 'number' || !Number.isFinite(blockedAt) || blockedAt <= 0))

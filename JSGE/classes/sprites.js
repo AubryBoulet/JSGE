@@ -1,5 +1,5 @@
 import {Animation} from "./animation.js";
-import { applyOptions, checkOptions, deprecate, checkName } from "./options.js";
+import { applyOptions, checkOptions, deprecate, checkName, checkOneWay } from "./options.js";
 class Sprite {
     #image;
     #imageLoaded = false;
@@ -215,7 +215,9 @@ class Sprite {
     /**
      * Cut the image into tiles of the same size (tileset): {width, height, margin, spacing} in image pixels,
      * margin being the space around the grid and spacing the space between two tiles (both default 0),
-     * elevations the height of the tiles {tile number: elevation} (default {}: every tile at 0, see Entity blockedAt).
+     * elevations the height of the tiles {tile number: elevation} (default {}: every tile at 0, see Entity blockedAt),
+     * oneWay the tiles that block from one side only {tile number: "top" | "bottom" | "left" | "right"} (default {}: every
+     * tile blocks from every side; "top": a platform the entities jump through from below and land on, see Entity dropThrough).
      * null: the sprite is not a tileset. An animated sprite cannot be cut into tiles.
      */
     set tiles(tiles) {
@@ -237,7 +239,15 @@ class Sprite {
             if(typeof elevation !== 'number' || !Number.isFinite(elevation))
                 throw new Error(`Invalid tiles, elevations: the elevation of the tile ${tile} must be a finite number`);
         });
-        this.#tiles = {width, height, margin, spacing, elevations: {...elevations}};
+        const oneWay = tiles.oneWay ?? {};
+        if(typeof oneWay !== 'object' || Array.isArray(oneWay))
+            throw new Error('Invalid tiles, oneWay must be an object {tile number: "top" | "bottom" | "left" | "right"}');
+        Object.entries(oneWay).forEach(([tile, side]) => {
+            if(!/^(0|[1-9][0-9]*)$/.test(tile))
+                throw new Error(`Invalid tiles, oneWay: "${tile}" is not a tile number`);
+            checkOneWay(side, `tiles, oneWay of the tile ${tile}`);
+        });
+        this.#tiles = {width, height, margin, spacing, elevations: {...elevations}, oneWay: {...oneWay}};
     }
     /**
      * Elevation of a tile (see tiles elevations): 0 when it is not listed
@@ -245,6 +255,13 @@ class Sprite {
      */
     tileElevation(tile) {
         return this.#tiles?.elevations[tile] ?? 0;
+    }
+    /**
+     * Side a tile blocks from (see tiles oneWay): "top", "bottom", "left", "right", or null when it blocks from every side
+     * @param {number} tile - Number of the tile
+     */
+    tileOneWay(tile) {
+        return this.#tiles?.oneWay[tile] ?? null;
     }
     set animations(animations) {
         this.#animations = animations;
@@ -269,9 +286,9 @@ class Sprite {
     get animate() {
         return this.#animate;
     }
-    /** Tileset grid {width, height, margin, spacing, elevations}, null when the sprite is not cut into tiles */
+    /** Tileset grid {width, height, margin, spacing, elevations, oneWay}, null when the sprite is not cut into tiles */
     get tiles() {
-        return this.#tiles ? {...this.#tiles, elevations: {...this.#tiles.elevations}} : null;
+        return this.#tiles ? {...this.#tiles, elevations: {...this.#tiles.elevations}, oneWay: {...this.#tiles.oneWay}} : null;
     }
     /** Number of tile columns of the image (0 when not a tileset or not loaded yet) */
     get tileColumns() {

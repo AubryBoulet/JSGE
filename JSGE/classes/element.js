@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 
 class GameElement {
@@ -15,6 +15,7 @@ class GameElement {
     #tile = null; // Number of the tile of the sprite drawn, null for the whole sprite
     #elevation = 1;
     #plane = null; // Plane of the entities the element blocks, null: every plane
+    #oneWay = null; // Side the element blocks from ("top": a platform crossed from below), null: every side
     #visible = true; // false: not drawn, still blocks and collides (invisible wall, trigger zone)
     #opacity = 1;
     #scenes = new Set(); // Scenes in which this element has been placed
@@ -40,6 +41,8 @@ class GameElement {
      *   (default 1, 0 for a decor nothing bumps into)
      * @param {number} options.plane - The element blocks only the entities of this plane (see Entity plane),
      *   null: every plane (default null)
+     * @param {string} options.oneWay - The element blocks only the entities coming from this side: "top" (a platform
+     *   crossed from below and stood on), "bottom", "left" or "right" (default null: every side, see oneWay)
      * @param {boolean} options.visible - Draw the element (default true). Hidden, it still blocks and collides
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
@@ -61,7 +64,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -81,7 +84,7 @@ class GameElement {
     clone(options, assigns){
         options = checkOptions(options, 'GameElement');
         const base = {
-            sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane,
+            sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
             visible: this.visible, opacity: this.opacity, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, script: this.script,
@@ -101,6 +104,7 @@ class GameElement {
             tile: this.tile,
             elevation: this.elevation,
             plane: this.plane,
+            oneWay: this.oneWay,
             visible: this.visible,
             opacity: this.opacity,
             position: {x: this.position.x, y: this.position.y},
@@ -227,6 +231,17 @@ class GameElement {
     }
     get plane() {
         return this.#plane;
+    }
+    /**
+     * Side the element blocks from: "top" (the entities jump through it from below and land on it, see Entity
+     * dropThrough to go down through it), "bottom", "left", "right", or null: every side. The side is the side in the
+     * world (a flipped or rotated element keeps it). Only the blocking depends on it, not onCollision.
+     */
+    set oneWay(oneWay) {
+        this.#oneWay = checkOneWay(oneWay, 'oneWay');
+    }
+    get oneWay() {
+        return this.#oneWay;
     }
     /** Draw the element (default true). Hidden, it still blocks the entities and calls onCollision */
     set visible(visible) {

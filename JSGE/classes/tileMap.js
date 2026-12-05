@@ -360,8 +360,21 @@ class TileMap {
         });
         return elevation;
     }
+    // Sides the blocking tiles of a cell block from (null: every side), for an entity of a plane blocked at blockedAt
+    #cellSides(index, blockedAt, plane) {
+        const sides = new Set();
+        this.#layers.forEach((layer) => {
+            if (!layer.blocking) return;
+            if (plane !== undefined && layer.plane !== null && layer.plane !== plane) return;
+            const tile = layer._cells[index];
+            if (tile < 0 || layer.drawnTileset.tileElevation(tile) < blockedAt) return;
+            sides.add(layer.drawnTileset.tileOneWay(tile));
+        });
+        return sides;
+    }
     // Cells blocking an entity of a plane (elevation >= blockedAt) overlapping a rectangle of the world, as rectangles
-    // {left, right, top, bottom} (internal use: Entity)
+    // {left, right, top, bottom, oneWay, cell} (internal use: Entity). A cell whose blocking tiles all block from one
+    // side (Sprite tiles oneWay) gives a rectangle per side, oneWay being that side; else one rectangle, oneWay null.
     _obstaclesIn(left, top, right, bottom, blockedAt, plane) {
         const cellWidth = this.cellWidth, cellHeight = this.cellHeight, obstacles = [];
         if (!this.#layers.some((layer) => layer.blocking)) return obstacles;
@@ -370,9 +383,13 @@ class TileMap {
         const firstRow = Math.max(0, Math.floor((top - y) / cellHeight)), lastRow = Math.min(this.#rows - 1, Math.ceil((bottom - y) / cellHeight) - 1);
         for (let row = firstRow; row <= lastRow; row++) {
             for (let column = first; column <= last; column++) {
-                if (this.#cellElevation(row * this.#columns + column, plane) < blockedAt) continue;
+                const cell = row * this.#columns + column;
+                const sides = this.#cellSides(cell, blockedAt, plane);
+                if (!sides.size) continue;
                 const cellLeft = x + column * cellWidth, cellTop = y + row * cellHeight;
-                obstacles.push({ left: cellLeft, right: cellLeft + cellWidth, top: cellTop, bottom: cellTop + cellHeight });
+                const rect = { left: cellLeft, right: cellLeft + cellWidth, top: cellTop, bottom: cellTop + cellHeight, cell };
+                if (sides.has(null)) obstacles.push({ ...rect, oneWay: null });
+                else sides.forEach((oneWay) => obstacles.push({ ...rect, oneWay }));
             }
         }
         return obstacles;

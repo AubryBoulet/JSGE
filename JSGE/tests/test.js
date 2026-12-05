@@ -1229,8 +1229,8 @@ await test('tiles', async () => {
     check('Sprite tiles : incompatible avec animate', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, animate: true, tiles: { width: 2, height: 2 } })) &&
         throws(() => { const s = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } }); s.animate = true; }));
     const plain = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } });
-    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0, elevations: {} }) && plain.tileCount === 4 &&
-        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2, elevations: {} }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
+    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0, elevations: {}, oneWay: {} }) && plain.tileCount === 4 &&
+        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2, elevations: {}, oneWay: {} }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
     plain.tiles = null;
     check('Sprite tiles : null retire la grille', plain.tiles === null && plain.tileCount === 0);
 
@@ -2487,6 +2487,124 @@ await test('gadget background image', async () => {
     try { Button.create({ backgroundSlice: -1 }); } catch (e) { error = e.message; }
     check('backgroundSlice invalide refusé', error.includes('Invalid backgroundSlice'), error);
     [stretched, sliced, area, back, btn, loaded].forEach((g) => g.destroy());
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- One-way platforms
+await test('one-way platforms', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Tiles of 10 px: 1 solid, 2 one-way from the top. Floor on row 9 (y 90..100), one-way platforms on rows 7 (y 70..80)
+    // and 5 (y 50..60), columns 2..8 (x 20..90)
+    const tileset = Sprite.create({ name: 'oneway', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 1 }, oneWay: { 2: 'top' } } });
+    check('tiles oneWay : lu par tuile', tileset.tileOneWay(2) === 'top' && tileset.tileOneWay(1) === null && tileset.tiles.oneWay[2] === 'top');
+    check('tiles oneWay : valeurs invalides refusées', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2, oneWay: { 0: 'up' } } })) &&
+        throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2, oneWay: { a: 'top' } } })));
+    const c = makeCanvas(200, 100, 'one-way platforms');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const map = TileMap.create({ tileset, columns: 20, rows: 10 });
+    map.fill(1, { row: 9, rows: 1 });
+    map.fill(2, { column: 2, columns: 7, row: 7, rows: 1 });
+    map.fill(2, { column: 2, columns: 7, row: 5, rows: 1 });
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entities, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); [entities].flat().forEach((e) => e.draw(cam)); }); };
+    const box = rectSprite(8, 8, 'blue');
+    const lands = [];
+    const player = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 30, y: 82 }, gravity: { y: 1 }, maxFallSpeed: 4, onLand: (e, speed) => lands.push(speed) });
+    await run(player, 2);
+    check('oneWay : posé sur le sol plein', player.position.y === 82 && player.grounded);
+
+    // Jump through both platforms from below (up to y 27), land on the upper one
+    player.jump(11);
+    await run(player, 11);
+    check('oneWay : traversé en montant', player.position.y === 27, String(player.position.y));
+    await run(player, 15);
+    check('oneWay : atterrit dessus', player.position.y === 42 && player.grounded && player.blocked.bottom && lands.length === 1, `${player.position.y} ${lands}`);
+
+    // Drop through the upper platform: stops on the next one, not on the floor
+    check('dropThrough : sur une plateforme', player.dropThrough() === true);
+    await run(player, 20);
+    check('dropThrough : s\'arrête sur la plateforme suivante', player.position.y === 62 && player.grounded, String(player.position.y));
+    player.dropThrough();
+    await run(player, 20);
+    check('dropThrough : puis le sol', player.position.y === 82 && player.grounded, String(player.position.y));
+    check('dropThrough : rien sur un sol plein', player.dropThrough() === false);
+    await run(player, 2);
+    check('dropThrough : le sol plein tient', player.position.y === 82 && player.grounded);
+    // The platforms block again once left
+    player.jump(11);
+    await run(player, 30);
+    check('dropThrough : les plateformes bloquent de nouveau', player.position.y === 42 && player.grounded, String(player.position.y));
+
+    // Across: walking through the platform band is not blocked
+    const walker = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 0, y: 52 }, velocity: { x: 3, y: 0 } });
+    await run(walker, 40);
+    check('oneWay : traversé de côté', walker.position.x === 120 && !walker.blocked.right, String(walker.position.x));
+
+    // A fast fall does not go through it
+    const fast = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 50, y: 0 }, gravity: { y: 1 } });
+    fast.fallSpeed = 80;
+    await run(fast);
+    check('oneWay : chute rapide arrêtée', fast.position.y === 42 && fast.grounded, String(fast.position.y));
+
+    // A solid tile of another layer in the same cell blocks from every side
+    map.addLayer({ name: 'solid' });
+    map.setTile(8, 5, 1, 'solid');
+    const bump = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 81, y: 82 }, gravity: { y: 1 } });
+    await run(bump);
+    bump.jump(11);
+    await run(bump, 3);
+    check('oneWay : une tuile pleine dans la cellule bloque', bump.position.y === 60 && bump.blocked.top, String(bump.position.y));
+
+    // Elements: a "top" platform (x 120..160, y 60..70), a "left" wall (x 100..110, y 20..50), a "bottom" ceiling (x 165..195, y 30..40)
+    const plank = GameElement.create({ sprite: rectSprite(40, 10), position: { x: 120, y: 60 }, oneWay: 'top' });
+    const wall = GameElement.create({ sprite: rectSprite(10, 30), position: { x: 100, y: 20 }, oneWay: 'left' });
+    const ceiling = GameElement.create({ sprite: rectSprite(30, 10), position: { x: 165, y: 30 }, oneWay: 'bottom' });
+    [plank, wall, ceiling].forEach((el) => scene.add(el));
+    const hopper = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 130, y: 82 }, gravity: { y: 1 } });
+    await run(hopper);
+    hopper.jump(11);
+    await run(hopper, 30);
+    check('GameElement oneWay top : traversé puis posé', hopper.position.y === 52 && hopper.grounded, String(hopper.position.y));
+    const right = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 80, y: 30 }, velocity: { x: 3, y: 0 } });
+    const left = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 115, y: 30 }, velocity: { x: -3, y: 0 } });
+    await run([right, left], 10);
+    check('GameElement oneWay left : bloque en venant de la gauche', right.position.x === 92 && right.blocked.right, String(right.position.x));
+    check('GameElement oneWay left : traversé en venant de la droite', left.position.x === 85 && !left.blocked.left, String(left.position.x));
+    const riser = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 170, y: 70 }, gravity: { y: -1 } });
+    const faller = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 180, y: 0 }, gravity: { y: 1 } });
+    await run([riser, faller], 20);
+    check('GameElement oneWay bottom : gravité vers le haut, posé dessous', riser.position.y === 40 && riser.grounded, String(riser.position.y));
+    check('GameElement oneWay bottom : traversé par le dessus', faller.position.y === 82 && faller.grounded, String(faller.position.y));
+    // dropThrough on an element
+    hopper.dropThrough();
+    await run(hopper, 20);
+    check('dropThrough : sur un GameElement', hopper.position.y === 82, String(hopper.position.y));
+
+    // Entity platform (elevation + oneWay), x 120..160, y 35..45: the jump (top of the hitbox up to y 27) goes through it
+    const lift = Entity.create({ sprite: rectSprite(40, 10), position: { x: 120, y: 35 }, elevation: 1, oneWay: 'top' });
+    scene.add(lift);
+    hopper.jump(11);
+    await run(hopper, 40);
+    check('Entity oneWay : traversée puis posé', hopper.position.y === 27 && hopper.grounded, String(hopper.position.y));
+    hopper.dropThrough();
+    await run(hopper, 20);
+    check('dropThrough : sur une Entity', hopper.position.y === 52 && hopper.grounded, String(hopper.position.y));
+
+    // Options, export, clone
+    check('oneWay : valeur invalide refusée', throws(() => GameElement.create({ sprite: rectSprite(4, 4), oneWay: 'up' })) &&
+        throws(() => { lift.oneWay = true; }));
+    check('oneWay : toJSON et clone', plank.toJSON().oneWay === 'top' && lift.toJSON().oneWay === 'top' && plank.clone().oneWay === 'top' &&
+        lift.clone().oneWay === 'top' && GameElement.create({ sprite: rectSprite(4, 4) }).oneWay === null);
+    const pscene = Scene.create({ name: 'ow' });
+    pscene.add(map); pscene.add(plank);
+    const pjson = JSON.parse(JSON.stringify(Project.create({ scenes: [pscene] })));
+    const sprite = pjson.sprites.find((s) => s.name === 'oneway');
+    const element = pjson.scenes[0].objects.find((o) => o.type === 'GameElement');
+    check('Project : oneWay des tuiles et de l\'élément exportés', sprite.tiles.oneWay[2] === 'top' && element.oneWay === 'top', JSON.stringify(sprite.tiles));
+    const plainJSON = JSON.parse(JSON.stringify(Project.create({ sprites: [Sprite.create({ name: 'p', dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } })] })));
+    check('Project : oneWay vide non exporté', !('oneWay' in plainJSON.sprites[0].tiles), JSON.stringify(plainJSON.sprites[0].tiles));
+    [player, walker, fast, bump, hopper, right, left, riser, faller].forEach((e) => e.destroy());
     cam.deleteCamera(cam);
 });
 

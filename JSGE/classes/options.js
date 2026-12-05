@@ -158,6 +158,19 @@ function checkGroup(group, className) {
 }
 
 /**
+ * Sides an obstacle can block from (see oneWay of Entity, GameElement and Sprite tiles)
+ */
+const ONE_WAY_SIDES = ['top', 'bottom', 'left', 'right'];
+/**
+ * Check a oneWay side: "top", "bottom", "left", "right", or null (blocks from every side)
+ */
+function checkOneWay(oneWay, what) {
+    if (oneWay === undefined || oneWay === null) return null;
+    if (!ONE_WAY_SIDES.includes(oneWay)) throw new Error(`Invalid ${what}, must be "top", "bottom", "left", "right" or null`);
+    return oneWay;
+}
+
+/**
  * Copy of a value for a clone: plain objects and arrays are copied (deeply), anything else is kept as it is
  * (functions, entities, sprites, other class instances: a reference to the player stays the same player)
  * @param {*} value
@@ -198,4 +211,4 @@ function compact(object) {
 }
 
 export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
-    defineObjectMeta, setTemplate, copyMeta };
+    defineObjectMeta, setTemplate, copyMeta, checkOneWay };
