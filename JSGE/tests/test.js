@@ -2251,6 +2251,149 @@ await test('input', async () => {
     Input.bindings = {};
 });
 
+await test('gamepad', async () => {
+    const c = makeCanvas(40, 20, 'gamepad');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 40, height: 20 } });
+    // Simulated gamepads: navigator.getGamepads returns snapshots built from these states
+    const effects = [];
+    const makePad = (index, id, mapping = 'standard', vibration = true) => ({
+        index, id, mapping, connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0],
+        vibrationActuator: vibration ? { playEffect: (type, params) => { effects.push([index, type, params]); return Promise.resolve('complete'); },
+            reset: () => { effects.push([index, 'reset']); return Promise.resolve('complete'); } } : undefined,
+    });
+    let slots = [null, null, null, null];
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => slots.map((pad) => pad && { ...pad, buttons: pad.buttons.map((b) => ({ ...b })), axes: [...pad.axes] }) });
+    const press = (pad, i, value = 1) => { pad.buttons[i] = { pressed: value >= 0.1, value }; };
+    const events = [];
+    try {
+        Input.onGamepadConnected = (info) => events.push(['+', info, Input.isDown('PadSouth')]);
+        Input.onGamepadDisconnected = (info) => events.push(['-', info]);
+        await sleep(1100); // The cameras of the previous tests are no longer the clock of the inputs
+        await frame(cam);
+
+        // ---- Connection: reported at the start of the frame, standard or not
+        const xbox = makePad(0, 'Xbox Controller (STANDARD GAMEPAD)');
+        press(xbox, 0);
+        slots[0] = xbox;
+        await frame(cam);
+        check('manette : connexion signalée (reconnue), bouton lu dès la frame', events.length === 1 && events[0][0] === '+' &&
+            JSON.stringify(events[0][1]) === '{"index":0,"id":"Xbox Controller (STANDARD GAMEPAD)","standard":true,"vibration":true}' && events[0][2] === true &&
+            JSON.stringify(Input.gamepads) === JSON.stringify([events[0][1]]), JSON.stringify(events));
+        check('manette : bouton appuyé une frame, tenu', Input.isDown('PadSouth') && Input.wasPressed('PadSouth') && Input.down.includes('PadSouth'));
+        await frame(cam);
+        const held = Input.isDown('PadSouth') && !Input.wasPressed('PadSouth');
+        press(xbox, 0, 0);
+        await frame(cam);
+        check('manette : bouton relâché', held && !Input.isDown('PadSouth') && Input.wasReleased('PadSouth'));
+
+        // ---- Buttons by position, action mixing keyboard and gamepad
+        Input.bind('jump', ['Space', 'PadSouth']);
+        press(xbox, 12); press(xbox, 9);
+        await frame(cam);
+        check('manette : croix et start nommés', Input.isDown('PadUp') && Input.isDown('PadStart') && !Input.isDown('PadDown') && !Input.isDown('jump'));
+        press(xbox, 12, 0); press(xbox, 9, 0); press(xbox, 0);
+        await frame(cam);
+        check('manette : action liée au clavier et à la manette', Input.isDown('jump') && Input.wasPressed('jump') && Input.value('jump') === 1);
+        press(xbox, 0, 0);
+
+        // ---- Triggers: analog value, down from padThreshold
+        press(xbox, 7, 0.3);
+        await frame(cam);
+        const light = !Input.isDown('PadR2') && Input.value('PadR2') === 0.3;
+        press(xbox, 7, 0.8);
+        await frame(cam);
+        check('manette : gâchette analogique, appuyée au-delà du seuil', light && Input.isDown('PadR2') && Input.value('PadR2') === 0.8);
+        press(xbox, 7, 0);
+
+        // ---- Sticks: dead zone, directions as buttons, axis()
+        xbox.axes = [0.1, -0.05, 0, 0];
+        await frame(cam);
+        const rest = Input.stick().x === 0 && Input.stick().y === 0 && !Input.isDown('PadLStickRight');
+        xbox.axes = [1, 0, 0, 0.66];
+        await frame(cam);
+        const s = Input.stick('left'), r = Input.stick('right');
+        check('manette : stick (zone morte, valeurs remises de 0 à 1)', rest && s.x === 1 && s.y === 0 && Math.abs(r.y - 0.6) < 1e-9 && r.x === 0, JSON.stringify([s, r]));
+        Input.bind('left', ['ArrowLeft', 'PadLStickLeft']); Input.bind('right', ['ArrowRight', 'PadLStickRight']);
+        check('manette : directions du stick comme boutons, axis()', Input.isDown('PadLStickRight') && Input.wasPressed('right') && !Input.isDown('PadLStickLeft') &&
+            Input.isDown('PadRStickDown') && Input.axis('left', 'right') === 1 && Math.abs(Input.value('PadRStickDown') - 0.6) < 1e-9);
+        xbox.axes = [0, 0, 0, 0];
+        await frame(cam);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft' }));
+        check('manette : axis() avec le clavier', Input.axis('left', 'right') === -1 && Input.value('ArrowLeft') === 1 && Input.value('ArrowLeft', 0) === 0);
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft' }));
+        Input.deadzone = 0.5;
+        xbox.axes = [0.7, 0, 0, 0];
+        await frame(cam);
+        check('manette : zone morte réglable', Math.abs(Input.stick().x - 0.4) < 1e-9 && !Input.isDown('PadLStickRight') && (Input.padThreshold = 0.3, true));
+        await frame(cam);
+        check('manette : seuil réglable', Input.isDown('PadLStickRight'));
+        Input.deadzone = 0.15; Input.padThreshold = 0.5; xbox.axes = [0, 0, 0, 0];
+
+        // ---- Second gamepad not recognized: reported as such, codes merged, per pad values
+        const other = makePad(1, 'Generic USB Joystick', '', false);
+        slots[1] = other;
+        press(other, 1);
+        await frame(cam);
+        check('manette : seconde manette non reconnue signalée', events.length === 2 && events[1][1].standard === false && events[1][1].vibration === false &&
+            Input.gamepads.length === 2, JSON.stringify(events[1]));
+        press(xbox, 1);
+        await frame(cam);
+        const merged = Input.isDown('PadEast');
+        press(other, 1, 0);
+        await frame(cam);
+        check('manette : codes communs à toutes les manettes, valeurs par manette', merged && Input.isDown('PadEast') && !Input.wasReleased('PadEast') &&
+            Input.value('PadEast', 0) === 1 && Input.value('PadEast', 1) === 0 && Input.value('PadEast', 3) === 0);
+        press(xbox, 1, 0);
+
+        // ---- Vibration
+        const count = Input.vibrate({ duration: 300, strong: 0.5, weak: 0.2 });
+        const one = Input.vibrate({}, 0);
+        Input.stopVibration();
+        check('manette : vibration (manettes qui la gèrent)', count === 1 && one === 1 && JSON.stringify(effects) === JSON.stringify([
+            [0, 'dual-rumble', { startDelay: 0, duration: 300, strongMagnitude: 0.5, weakMagnitude: 0.2 }],
+            [0, 'dual-rumble', { startDelay: 0, duration: 200, strongMagnitude: 1, weakMagnitude: 1 }], [0, 'reset']]), JSON.stringify(effects));
+
+        // ---- Focus lost: held buttons released, not pressed again until released
+        press(xbox, 2);
+        await frame(cam);
+        window.dispatchEvent(new Event('blur'));
+        await frame(cam);
+        const released = !Input.isDown('PadWest') && Input.wasReleased('PadWest');
+        await frame(cam);
+        const stillIgnored = !Input.isDown('PadWest');
+        press(xbox, 2, 0);
+        await frame(cam);
+        press(xbox, 2);
+        await frame(cam);
+        check('manette : focus perdu, bouton tenu ignoré jusqu\'au relâchement', released && stillIgnored && Input.isDown('PadWest') && Input.wasPressed('PadWest'));
+
+        // ---- Disconnection: reported, its buttons released
+        slots[0] = null;
+        await frame(cam);
+        check('manette : déconnexion signalée, boutons relâchés', events.length === 3 && events[2][0] === '-' && events[2][1].index === 0 &&
+            !Input.isDown('PadWest') && Input.wasReleased('PadWest') && Input.gamepads.length === 1 && Input.vibrate() === 0);
+        // Another gamepad on the same index: disconnection then connection
+        slots[1] = makePad(1, 'Other pad');
+        await frame(cam);
+        check('manette : autre manette au même index', events.length === 5 && events[3][0] === '-' && events[4][0] === '+' && events[4][1].id === 'Other pad',
+            JSON.stringify(events.slice(3)));
+
+        check('manette : valeurs invalides refusées', throws(() => { Input.onGamepadConnected = 3; }).includes('function') &&
+            throws(() => { Input.deadzone = 1; }).includes('deadzone') && throws(() => { Input.padThreshold = 0; }).includes('padThreshold') &&
+            throws(() => Input.stick('middle')).includes('stick') && throws(() => Input.value('PadSouth', -1)).includes('index') &&
+            throws(() => Input.vibrate({ strong: 2 })).includes('strong') && throws(() => Input.vibrate({ duration: -1 })).includes('duration'));
+    } finally {
+        delete navigator.getGamepads; // The own property hid the one of Navigator.prototype
+        slots = [null, null, null, null];
+        await frame(cam);
+        Input.onGamepadConnected = null;
+        Input.onGamepadDisconnected = null;
+        Input.bindings = {};
+        cam.deleteCamera(cam);
+    }
+});
+
 await test('sound', async () => {
     // A WAV file in a data URL: a sine of the given length
     const wav = (seconds, frequency = 440) => {

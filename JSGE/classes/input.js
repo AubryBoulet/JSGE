@@ -1,9 +1,13 @@
-// Inputs: keyboard keys, mouse buttons (and touches), mouse wheel, read once per game frame.
+// Inputs: keyboard keys, mouse buttons (and touches), mouse wheel, gamepads, read once per game frame.
 // The events only collect what happens: at the start of each game frame (Input._frame, called by the camera) the keys
 // pressed and released since the previous frame become the ones of this frame. A press shorter than a frame is not
 // missed, and it is seen during one frame only.
 // Keys are KeyboardEvent.code values ("KeyA", "Space", "ArrowUp"...): the physical key, whatever the keyboard layout.
 // Actions are names bound to several keys / buttons (Input.bind): an action is down when one of its keys is.
+// Gamepads have no button events: they are polled at the start of each game frame (navigator.getGamepads). Their
+// buttons are named by position ("PadSouth" is the bottom face button: A on Xbox, Cross on PlayStation, B on Nintendo),
+// the sticks also act as buttons ("PadLStickLeft"...). Each gamepad keeps its own state (index of the browser), the
+// codes without index merge all of them: per player reading can be added on top of the per pad state.
 
 // Names of the mouse buttons (MouseEvent.button) and their bit in MouseEvent.buttons
 const MOUSE_BUTTONS = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'MouseBack', 'MouseForward'];
@@ -14,6 +18,39 @@ const DEFAULT_PREVENTED = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowR
 const WHEEL_LINE = 16;
 // A camera that has not started a frame for this long (ms) is no longer the clock of the inputs
 const CLOCK_TIMEOUT = 1000;
+// Buttons of the standard gamepad layout, by index (https://w3c.github.io/gamepad/#remapping)
+const PAD_BUTTONS = ['PadSouth', 'PadEast', 'PadWest', 'PadNorth', 'PadL1', 'PadR1', 'PadL2', 'PadR2', 'PadSelect', 'PadStart',
+    'PadL3', 'PadR3', 'PadUp', 'PadDown', 'PadLeft', 'PadRight', 'PadHome'];
+const PAD_TRIGGERS = [6, 7]; // Analog buttons: down from Input.padThreshold
+// Sticks: axes [x, y] (y > 0: down) and their directions as buttons
+const PAD_STICKS = {
+    left: { axes: [0, 1], codes: ['PadLStickLeft', 'PadLStickRight', 'PadLStickUp', 'PadLStickDown'] },
+    right: { axes: [2, 3], codes: ['PadRStickLeft', 'PadRStickRight', 'PadRStickUp', 'PadRStickDown'] },
+};
+const PAD_CODES = [...PAD_BUTTONS, ...PAD_STICKS.left.codes, ...PAD_STICKS.right.codes];
+
+function checkRatio(value, where) {
+    if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw new Error(`${where} must be a number between 0 and 1`);
+    return value;
+}
+function checkCallback(value, where) {
+    if (value !== null && typeof value !== 'function') throw new Error(`${where} must be a function or null`);
+    return value;
+}
+// Radial dead zone: a stick inside it is at rest, outside the length goes again from 0 to 1
+function deadzoned(x, y, deadzone) {
+    const length = Math.hypot(x, y);
+    if (length <= deadzone || length === 0) return { x: 0, y: 0 };
+    const scale = Math.min(1, (length - deadzone) / (1 - deadzone)) / length;
+    return { x: x * scale, y: y * scale };
+}
+function browserPads() {
+    try {
+        return typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : [];
+    } catch {
+        return []; // Not allowed (insecure context, permissions policy)
+    }
+}
 
 function checkCodes(codes, where) {
     if (typeof codes === 'string') codes = [codes];
@@ -27,7 +64,7 @@ function isEditable(target) {
 }
 
 /**
- * Keyboard, mouse buttons and wheel, read once per game frame. Static class: Input.isDown("ArrowLeft"),
+ * Keyboard, mouse buttons and wheel, gamepads, read once per game frame. Static class: Input.isDown("ArrowLeft"),
  * Input.wasPressed("jump")... The mouse position is given by the cameras (camera.worldMousePosition).
  */
 class Input {
@@ -44,6 +81,12 @@ class Input {
     static #prevented = new Set(DEFAULT_PREVENTED);
     static #clock = null;                // Camera whose frames are the frames of the inputs
     static #clockTime = 0;
+    static #pads = new Map();            // Gamepad index -> its state (see #readPad)
+    static #padIgnored = new Set();      // Pad codes held when the focus was lost: not pressed again until released
+    static #deadzone = 0.15;
+    static #padThreshold = 0.5;
+    static #onGamepadConnected = null;
+    static #onGamepadDisconnected = null;
 
     constructor() {
         throw new Error('Input is a static class: use Input.isDown(), Input.wasPressed()...');
@@ -52,7 +95,9 @@ class Input {
     /**
      * A key, a button or an action is held (one of them)
      * @param {...string} names - Key codes ("KeyA", "Space", "ArrowUp"), mouse buttons ("MouseLeft", "MouseMiddle",
-     * "MouseRight", "MouseBack", "MouseForward") or action names (see bind)
+     * "MouseRight", "MouseBack", "MouseForward"), gamepad buttons ("PadSouth", "PadEast", "PadWest", "PadNorth", "PadL1",
+     * "PadR1", "PadL2", "PadR2", "PadSelect", "PadStart", "PadL3", "PadR3", "PadUp", "PadDown", "PadLeft", "PadRight",
+     * "PadHome", "PadLStickLeft" / Right / Up / Down, "PadRStickLeft"...: any gamepad) or action names (see bind)
      * @returns {boolean}
      */
     static isDown(...names) {
@@ -124,12 +169,183 @@ class Input {
             Input.#clock = camera;
         }
         Input.#clockTime = now;
+        const changes = Input.#pollPads();
         Input.#pressed = Input.#collectedPressed;
         Input.#released = Input.#collectedReleased;
         Input.#collectedPressed = new Set();
         Input.#collectedReleased = new Set();
         Input.#wheel = Input.#collectedWheel;
         Input.#collectedWheel = { x: 0, y: 0 };
+        // After the swap: the callbacks can read the inputs of this frame
+        changes.forEach(([connected, info]) => {
+            const callback = connected ? Input.#onGamepadConnected : Input.#onGamepadDisconnected;
+            if (callback) callback(info);
+        });
+    }
+
+    // ---- Gamepads
+    // Read the gamepads of the browser, update their state and the merged pad codes. Returns the connections and
+    // disconnections [[connected, info]] (the callbacks are called once the frame inputs are ready).
+    static #pollPads() {
+        const changes = [];
+        const seen = new Set();
+        for (const gamepad of browserPads()) {
+            if (!gamepad || !gamepad.connected) continue;
+            seen.add(gamepad.index);
+            let pad = Input.#pads.get(gamepad.index);
+            if (pad && pad.id !== gamepad.id) { // Another gamepad took the index
+                Input.#pads.delete(gamepad.index);
+                changes.push([false, Input.#padInfo(pad)]);
+                pad = null;
+            }
+            if (!pad) {
+                pad = { index: gamepad.index, id: gamepad.id, standard: gamepad.mapping === 'standard', vibration: false,
+                    values: new Map(), sticks: {}, down: new Set(), pressed: new Set(), released: new Set() };
+                Input.#pads.set(gamepad.index, pad);
+                changes.push([true, null, pad]);
+            }
+            Input.#readPad(pad, gamepad);
+        }
+        for (const [index, pad] of Input.#pads) {
+            if (seen.has(index)) continue;
+            Input.#pads.delete(index);
+            changes.push([false, Input.#padInfo(pad)]);
+        }
+        // Merged codes: down when one gamepad holds them
+        for (const code of PAD_CODES) {
+            let held = false;
+            for (const pad of Input.#pads.values()) if (pad.down.has(code)) { held = true; break; }
+            if (!held) Input.#padIgnored.delete(code);
+            if (held && !Input.#padIgnored.has(code)) Input.#press(code); else Input.#release(code);
+        }
+        // Infos of the new gamepads once read (vibration known)
+        return changes.map(([connected, info, pad]) => [connected, info ?? Input.#padInfo(pad)]);
+    }
+    static #readPad(pad, gamepad) {
+        const threshold = Input.#padThreshold;
+        const down = new Set();
+        pad.vibration = !!(gamepad.vibrationActuator || gamepad.hapticActuators?.length);
+        const buttons = gamepad.buttons ?? [];
+        PAD_BUTTONS.forEach((code, i) => {
+            const button = buttons[i];
+            if (!button) return pad.values.set(code, 0);
+            const value = typeof button === 'number' ? button : (button.value || (button.pressed ? 1 : 0));
+            pad.values.set(code, value);
+            if (PAD_TRIGGERS.includes(i) ? value >= threshold : (button.pressed ?? value >= threshold)) down.add(code);
+        });
+        const axes = gamepad.axes ?? [];
+        for (const [name, stick] of Object.entries(PAD_STICKS)) {
+            const { x, y } = deadzoned(axes[stick.axes[0]] || 0, axes[stick.axes[1]] || 0, Input.#deadzone);
+            pad.sticks[name] = { x, y };
+            [-x, x, -y, y].forEach((value, i) => {
+                const code = stick.codes[i];
+                pad.values.set(code, Math.max(0, value));
+                if (value >= threshold) down.add(code);
+            });
+        }
+        pad.pressed = new Set([...down].filter((code) => !pad.down.has(code)));
+        pad.released = new Set([...pad.down].filter((code) => !down.has(code)));
+        pad.down = down;
+    }
+    static #padInfo(pad) {
+        return { index: pad.index, id: pad.id, standard: pad.standard, vibration: pad.vibration };
+    }
+    static #padsOf(pad, where) {
+        if (pad === undefined) return [...Input.#pads.values()];
+        if (!Number.isInteger(pad) || pad < 0) throw new Error(`${where}: the gamepad must be an index (0, 1...)`);
+        return Input.#pads.has(pad) ? [Input.#pads.get(pad)] : [];
+    }
+
+    /**
+     * Value of a key, a button or an action between 0 and 1: analog for the gamepad triggers ("PadL2", "PadR2") and
+     * the stick directions ("PadLStickLeft"...), 0 or 1 for the other keys and buttons. An action gives the highest
+     * value of its keys.
+     * @param {string} name - Key code, button or action
+     * @param {number} [pad] - Index of a gamepad (Input.gamepads): only its value. All the gamepads by default
+     * @returns {number}
+     */
+    static value(name, pad) {
+        Input.#listen();
+        const pads = Input.#padsOf(pad, 'Input.value');
+        let best = 0;
+        for (const code of Input.#codes([name], 'value')) {
+            if (PAD_CODES.includes(code)) {
+                for (const state of pads) best = Math.max(best, state.values.get(code) ?? 0);
+            } else if (pad === undefined && Input.#down.has(code)) {
+                best = 1;
+            }
+        }
+        return best;
+    }
+    /**
+     * Value of a direction between -1 and 1: value(positive) - value(negative). Works with keys and sticks alike:
+     * Input.axis("left", "right") with actions bound to ["ArrowLeft", "PadLStickLeft"] and ["ArrowRight", "PadLStickRight"].
+     * @param {string} negative - Key, button or action of the negative direction
+     * @param {string} positive - Key, button or action of the positive direction
+     * @param {number} [pad] - Index of a gamepad: only its values. All the gamepads by default
+     * @returns {number}
+     */
+    static axis(negative, positive, pad) {
+        return Input.value(positive, pad) - Input.value(negative, pad);
+    }
+    /**
+     * Position of a gamepad stick, dead zone applied: {x, y} between -1 and 1 (y > 0: down), {x: 0, y: 0} at rest
+     * @param {"left"|"right"} [name="left"]
+     * @param {number} [pad] - Index of a gamepad. By default the stick pushed the most among the gamepads
+     * @returns {{x: number, y: number}}
+     */
+    static stick(name = 'left', pad) {
+        Input.#listen();
+        if (!PAD_STICKS[name]) throw new Error('Input.stick: the stick must be "left" or "right"');
+        let best = { x: 0, y: 0 };
+        for (const state of Input.#padsOf(pad, 'Input.stick')) {
+            const stick = state.sticks[name];
+            if (stick && Math.hypot(stick.x, stick.y) > Math.hypot(best.x, best.y)) best = stick;
+        }
+        return { ...best };
+    }
+    /**
+     * Make the gamepads vibrate (when the browser and the gamepad support it: see Input.gamepads, vibration)
+     * @param {object} [options]
+     * @param {number} [options.duration=200] - In milliseconds
+     * @param {number} [options.strong=1] - Strength of the strong (low frequency) motor, 0 to 1
+     * @param {number} [options.weak=1] - Strength of the weak (high frequency) motor, 0 to 1
+     * @param {number} [pad] - Index of a gamepad. All the gamepads by default
+     * @returns {number} Count of gamepads asked to vibrate
+     */
+    static vibrate({ duration = 200, strong = 1, weak = 1 } = {}, pad) {
+        if (typeof duration !== 'number' || !(duration >= 0) || duration === Infinity) throw new Error('Input.vibrate: duration must be a positive number of milliseconds');
+        checkRatio(strong, 'Input.vibrate: strong');
+        checkRatio(weak, 'Input.vibrate: weak');
+        return Input.#actuators(pad, 'Input.vibrate', (gamepad) => {
+            if (gamepad.vibrationActuator?.playEffect)
+                return gamepad.vibrationActuator.playEffect('dual-rumble', { startDelay: 0, duration, strongMagnitude: strong, weakMagnitude: weak });
+            if (gamepad.hapticActuators?.[0]?.pulse) return gamepad.hapticActuators[0].pulse(Math.max(strong, weak), duration);
+            return false;
+        });
+    }
+    /**
+     * Stop the vibration of the gamepads
+     * @param {number} [pad] - Index of a gamepad. All the gamepads by default
+     */
+    static stopVibration(pad) {
+        Input.#actuators(pad, 'Input.stopVibration', (gamepad) => {
+            if (gamepad.vibrationActuator?.reset) return gamepad.vibrationActuator.reset();
+            if (gamepad.hapticActuators?.[0]?.pulse) return gamepad.hapticActuators[0].pulse(0, 0);
+            return false;
+        });
+    }
+    static #actuators(pad, where, run) {
+        const indexes = new Set(Input.#padsOf(pad, where).map((state) => state.index));
+        let count = 0;
+        for (const gamepad of browserPads()) {
+            if (!gamepad || !indexes.has(gamepad.index)) continue;
+            const result = run(gamepad);
+            if (result === false) continue;
+            count++;
+            Promise.resolve(result).catch(() => {}); // Refused by the browser (no user gesture yet...): silent
+        }
+        return count;
     }
 
     static #codes(names, where) {
@@ -152,7 +368,10 @@ class Input {
     }
     // Everything is released (the window lost the focus: its key up events will never come)
     static #releaseAll() {
-        [...Input.#down].forEach((code) => Input.#release(code));
+        [...Input.#down].forEach((code) => {
+            if (PAD_CODES.includes(code)) Input.#padIgnored.add(code);
+            Input.#release(code);
+        });
         Input.#touches.clear();
     }
 
@@ -198,6 +417,7 @@ class Input {
             codes.forEach((code) => Input.#collectedPressed.add(code));
             if (codes.some((code) => Input.#prevented.has(code))) e.preventDefault();
         }, { passive: false });
+        window.addEventListener('gamepadconnected', () => {}); // Some browsers only expose the gamepads to listening pages
         window.addEventListener('blur', () => Input.#releaseAll());
         document.addEventListener('visibilitychange', () => { if (document.hidden) Input.#releaseAll(); });
     }
@@ -227,6 +447,31 @@ class Input {
     static get pressed() { Input.#listen(); return [...Input.#pressed]; }
     /** Wheel movement during the current frame, in pixels: {x, y} (y > 0: down) */
     static get wheel() { Input.#listen(); return { ...Input.#wheel }; }
+
+    /**
+     * Connected gamepads: [{index, id, standard, vibration}]. A gamepad only appears once one of its buttons was
+     * pressed in the page (privacy rule of the browsers). standard: false when the browser does not know its layout
+     * (its buttons and sticks are read as the standard layout, they may be mixed up); vibration: it can vibrate.
+     */
+    static get gamepads() { Input.#listen(); return [...Input.#pads.values()].map((pad) => Input.#padInfo(pad)); }
+    /** Called at the start of the frame when a gamepad is connected: (info) => {} (info: see Input.gamepads). null: none */
+    static get onGamepadConnected() { return Input.#onGamepadConnected; }
+    static set onGamepadConnected(callback) { Input.#onGamepadConnected = checkCallback(callback, 'Input.onGamepadConnected'); Input.#listen(); }
+    /** Called at the start of the frame when a gamepad is disconnected: (info) => {}. null: none */
+    static get onGamepadDisconnected() { return Input.#onGamepadDisconnected; }
+    static set onGamepadDisconnected(callback) { Input.#onGamepadDisconnected = checkCallback(callback, 'Input.onGamepadDisconnected'); Input.#listen(); }
+    /** Dead zone of the sticks, 0 to 1 (0.15 by default): a stick pushed less than this is at rest */
+    static get deadzone() { return Input.#deadzone; }
+    static set deadzone(value) {
+        if (checkRatio(value, 'Input.deadzone') === 1) throw new Error('Input.deadzone must be lower than 1');
+        Input.#deadzone = value;
+    }
+    /** Value from which a stick direction or a trigger is down as a button, 0 to 1 (0.5 by default) */
+    static get padThreshold() { return Input.#padThreshold; }
+    static set padThreshold(value) {
+        if (checkRatio(value, 'Input.padThreshold') === 0) throw new Error('Input.padThreshold must be greater than 0');
+        Input.#padThreshold = value;
+    }
 }
 
 export { Input };

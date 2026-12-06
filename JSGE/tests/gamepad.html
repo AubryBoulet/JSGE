@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JSGE - gamepad manual test</title>
+<style>
+  body { background: #22223b; color: white; font: 16px sans-serif; margin: 20px; }
+  button { font-size: 16px; margin-right: 8px; }
+  pre { background: #11111f; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Gamepad manual test</h1>
+<p>Press a button of the gamepad to make it appear (browser rule). Bottom button (PadSouth): short vibration.</p>
+<p>
+  <button id="vibrate">Vibrate 500 ms</button>
+  <button id="stop">Stop vibration</button>
+</p>
+<canvas id="canvas" width="400" height="200"></canvas>
+<pre id="state"></pre>
+<pre id="log"></pre>
+<script type="module">
+// Manual test with a real gamepad (the automatic suite uses simulated ones): serve the parent folder of JSGE
+// (python3 -m http.server) and open /JSGE/tests/gamepad.html
+import { Camera, Input } from "../jsge.js";
+
+const canvas = document.querySelector("#canvas");
+const cam = Camera.create({ canvas, dimensions: { width: 400, height: 200 }, backgroundColor: "#11111f" });
+const state = document.querySelector("#state");
+const logBox = document.querySelector("#log");
+const log = (text) => { logBox.textContent = `${new Date().toLocaleTimeString()}  ${text}\n` + logBox.textContent; };
+
+Input.onGamepadConnected = (pad) => log(`connected: ${JSON.stringify(pad)}${pad.standard ? "" : "  -> layout NOT recognized"}${pad.vibration ? "" : "  -> NO vibration in this browser"}`);
+Input.onGamepadDisconnected = (pad) => log(`disconnected: ${pad.id}`);
+document.querySelector("#vibrate").onclick = () => log(`vibrate: ${Input.vibrate({ duration: 500, strong: 1, weak: 1 })} gamepad(s) asked`);
+document.querySelector("#stop").onclick = () => Input.stopVibration();
+
+cam.onUpdate = () => {
+  if (Input.wasPressed("PadSouth")) log(`PadSouth -> vibrate: ${Input.vibrate({ duration: 200, strong: 0.8, weak: 0.4 })} gamepad(s) asked`);
+  if (Input.pressed.length) log(`pressed: ${Input.pressed.join(", ")}`);
+  const f = (v) => v.toFixed(2);
+  const l = Input.stick("left"), r = Input.stick("right");
+  state.textContent = [
+    `Browser: ${navigator.userAgent}`,
+    `Gamepads: ${JSON.stringify(Input.gamepads)}`,
+    `Held: ${Input.down.join(", ") || "-"}`,
+    `Left stick: ${f(l.x)}, ${f(l.y)}   Right stick: ${f(r.x)}, ${f(r.y)}`,
+    `L2: ${f(Input.value("PadL2"))}   R2: ${f(Input.value("PadR2"))}`,
+  ].join("\n");
+};
+
+cam.postProcess = (camera) => {
+  const ctx = camera.cameraCtx;
+  [["left", 100], ["right", 300]].forEach(([name, cx]) => {
+    const s = Input.stick(name);
+    ctx.strokeStyle = "#9a8c98";
+    ctx.beginPath(); ctx.arc(cx, 100, 60, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#c9ada7";
+    ctx.beginPath(); ctx.arc(cx + s.x * 60, 100 + s.y * 60, 12, 0, Math.PI * 2); ctx.fill();
+  });
+};
+
+function loop() {
+  cam.clear();
+  cam.flipBuffer();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
