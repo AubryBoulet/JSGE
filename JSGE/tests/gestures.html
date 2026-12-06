@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSGE - gestures manual test</title>
+<style>
+  body { background: #22223b; color: white; font: 16px sans-serif; margin: 20px; }
+  canvas { display: block; margin: 10px 0; max-width: 100%; touch-action: none; }
+  label { margin-right: 12px; }
+  pre { background: #11111f; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Gestures manual test</h1>
+<p>Swipe a gem (mouse drag or finger) to swap it with its neighbour. Tap selects a gem, double tap changes its color.</p>
+<p>
+  <label><input type="checkbox" id="mouse" checked> mouse makes gestures</label>
+  <label>swipe distance <input type="number" id="distance" value="30" min="1" style="width: 5em"></label>
+</p>
+<canvas id="canvas" width="480" height="480"></canvas>
+<pre id="log"></pre>
+<script type="module">
+// Manual test of the gestures (tap, double tap, swipe) with the mouse: serve the parent folder of JSGE
+// (python3 -m http.server) and open /JSGE/tests/gestures.html
+import { Camera, Scene, Input } from "../jsge.js";
+
+const SIZE = 8, CELL = 60;
+const COLORS = ["#f94144", "#f8961e", "#f9c74f", "#90be6d", "#43aa8b", "#577590"];
+const canvas = document.querySelector("#canvas");
+const cam = Camera.create({ canvas, dimensions: { width: SIZE * CELL, height: SIZE * CELL }, backgroundColor: "#11111f" });
+const scene = Scene.create();
+const logBox = document.querySelector("#log");
+let lines = [];
+const log = (text) => { lines = [text, ...lines].slice(0, 8); logBox.textContent = lines.join("\n"); };
+
+document.querySelector("#mouse").addEventListener("change", (e) => { Input.gestureOptions = { mouse: e.target.checked }; });
+document.querySelector("#distance").addEventListener("change", (e) => {
+  const value = Number(e.target.value);
+  if (value > 0) Input.gestureOptions = { swipeDistance: value };
+});
+
+const random = () => Math.floor(Math.random() * COLORS.length);
+const grid = Array.from({ length: SIZE }, () => Array.from({ length: SIZE }, random));
+let selected = null;
+const cellAt = ({ x, y }) => {
+  const column = Math.floor(x / CELL), row = Math.floor(y / CELL);
+  return column >= 0 && row >= 0 && column < SIZE && row < SIZE ? { column, row } : null;
+};
+const STEP = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+
+cam.onUpdate = () => {
+  for (const g of Input.gestures) {
+    const cell = cellAt(g.start);
+    const where = `(${Math.round(g.start.x)}, ${Math.round(g.start.y)})`;
+    if (g.type === "swipe") {
+      log(`swipe ${g.direction} from ${where}`);
+      if (!cell) continue;
+      const [dx, dy] = STEP[g.direction];
+      const other = { column: cell.column + dx, row: cell.row + dy };
+      if (other.column < 0 || other.row < 0 || other.column >= SIZE || other.row >= SIZE) continue;
+      [grid[cell.row][cell.column], grid[other.row][other.column]] = [grid[other.row][other.column], grid[cell.row][cell.column]];
+      selected = other;
+    } else if (g.type === "tap") {
+      log(`tap at ${where}`);
+      selected = cell;
+    } else if (g.type === "doubletap") {
+      log(`double tap at ${where}`);
+      if (cell) grid[cell.row][cell.column] = (grid[cell.row][cell.column] + 1) % COLORS.length;
+    }
+  }
+};
+
+cam.postProcess = (camera) => {
+  const ctx = camera.cameraCtx;
+  for (let row = 0; row < SIZE; row++)
+    for (let column = 0; column < SIZE; column++) {
+      ctx.fillStyle = COLORS[grid[row][column]];
+      ctx.beginPath();
+      ctx.arc(column * CELL + CELL / 2, row * CELL + CELL / 2, CELL * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  if (selected) {
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(selected.column * CELL + 3, selected.row * CELL + 3, CELL - 6, CELL - 6);
+  }
+};
+
+function loop() {
+  cam.clear();
+  scene.draw(cam);
+  cam.flipBuffer();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

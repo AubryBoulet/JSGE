@@ -2546,6 +2546,114 @@ await test('touch controls', async () => {
     }
 });
 
+await test('gestures', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(200, 100, 'gestures');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 } });
+    cam.scrollX(1000, 'absolute'); // Positions are given in the world
+    const at = (type, id, x, y, options = {}) => {
+        const rect = c.getBoundingClientRect();
+        window.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch',
+            clientX: rect.left + x * rect.width / c.width, clientY: rect.top + y * rect.height / c.height, button: type === 'pointermove' ? -1 : 0,
+            buttons: type === 'pointerup' ? 0 : 1, ...options }));
+    };
+    const tap = (id, x, y, options) => { at('pointerdown', id, x, y, options); at('pointerup', id, x, y, options); };
+    const codes = () => Input.pressed.filter((code) => /^(Tap|DoubleTap|Swipe)/.test(code)).join(',');
+    Input.isDown('Tap');
+    await sleep(1100); // The cameras of the previous tests are no longer the clock of the inputs
+    await frame(cam);
+    try {
+        // ---- Tap: pressed one frame, never held, position in the world of the camera
+        tap(31, 40, 30);
+        await frame(cam);
+        const g = Input.gesture;
+        check('gestes : tap (code une frame, caméra, position dans le monde)', codes() === 'Tap' && !Input.isDown('Tap') && g?.type === 'tap' && g.camera === cam &&
+            g.start.x === 1040 && g.start.y === 30 && g.end.x === 1040 && Input.gestures.length === 1, JSON.stringify(g && { ...g, camera: undefined }));
+        await frame(cam);
+        check('gestes : plus rien la frame suivante', codes() === '' && Input.gesture === null && Input.gestures.length === 0);
+        // ---- Double tap: a tap then a double tap; a third tap is a tap again
+        await sleep(350); // Not a double tap of the first tap
+        tap(32, 40, 30);
+        await frame(cam);
+        tap(33, 42, 31);
+        await frame(cam);
+        const second = codes(), types = Input.gestures.map((gesture) => gesture.type).join(',');
+        tap(34, 42, 31);
+        await frame(cam);
+        check('gestes : double tap (après son tap), troisième tap = tap', second === 'Tap,DoubleTap' && types === 'tap,doubletap' && codes() === 'Tap', `${second} ${types} ${codes()}`);
+        await sleep(350);
+        // ---- Swipe: as soon as the finger moved enough, once per touch, in its main direction; no tap when lifted
+        at('pointerdown', 35, 50, 50);
+        at('pointermove', 35, 60, 52);
+        await frame(cam);
+        const early = Input.gestures.length === 0; // Not far enough yet
+        at('pointermove', 35, 90, 60);
+        await frame(cam);
+        const swipe = Input.gesture;
+        at('pointermove', 35, 150, 60);
+        at('pointerup', 35, 150, 60);
+        await frame(cam);
+        check('gestes : swipe dès la distance atteinte, une fois, sans tap', early && swipe?.type === 'swipe' && swipe.direction === 'right' && swipe.start.x === 1050 &&
+            swipe.start.y === 50 && swipe.end.x === 1090 && swipe.end.y === 60 && codes() === '', `${early} ${codes()} ` + JSON.stringify(swipe && { ...swipe, camera: undefined }));
+        Input.bind('swap', ['KeyS', 'SwipeUp']);
+        at('pointerdown', 36, 100, 80); at('pointermove', 36, 110, 30); at('pointerup', 36, 110, 30);
+        await frame(cam);
+        check('gestes : swipe vers le haut (axe principal), dans une action', codes() === 'SwipeUp' && Input.wasPressed('swap') && !Input.isDown('swap'));
+        // ---- Neither: moved a little (more than a tap, less than a swipe), held too long, out of the camera
+        at('pointerdown', 37, 50, 50); at('pointermove', 37, 65, 50); at('pointerup', 37, 65, 50);
+        at('pointerdown', 38, 50, 50);
+        await sleep(350);
+        at('pointerup', 38, 50, 50);
+        tap(39, 250, 50);
+        await frame(cam);
+        check('gestes : ni petit déplacement, ni appui long, ni hors caméra', codes() === '' && Input.gestures.length === 0, codes());
+        await sleep(350);
+        // ---- Two fingers swiping in the same frame
+        at('pointerdown', 40, 20, 20); at('pointerdown', 41, 180, 80);
+        at('pointermove', 40, 20, 70); at('pointermove', 41, 130, 80);
+        at('pointerup', 40, 20, 70); at('pointerup', 41, 130, 80);
+        await frame(cam);
+        check('gestes : deux doigts dans la même frame', Input.gestures.map((gesture) => gesture.direction).join(',') === 'down,left' && Input.gesture.direction === 'left');
+        // ---- Mouse: left button only, can be turned off
+        tap(1, 40, 30, { pointerType: 'mouse' });
+        await frame(cam);
+        const mouseTap = codes() === 'Tap';
+        tap(1, 40, 30, { pointerType: 'mouse', button: 2, buttons: 2 });
+        await frame(cam);
+        const right = codes() === '';
+        Input.gestureOptions = { mouse: false };
+        await sleep(350);
+        tap(1, 40, 30, { pointerType: 'mouse' });
+        tap(42, 100, 30);
+        await frame(cam);
+        check('gestes : souris (bouton gauche), désactivable', mouseTap && right && codes() === 'Tap' && Input.gestures.length === 1, codes());
+        Input.gestureOptions = { mouse: true };
+        // ---- A camera showing touch controls gives no gesture
+        cam.touchControls = { visible: 'always', controls: [{ type: 'button', code: 'TouchA', offset: { x: 30, y: 30 }, radius: 20 }] };
+        await sleep(350);
+        tap(43, 40, 30);
+        await frame(cam);
+        const none = codes() === '';
+        cam.touchControls.visible = 'never';
+        tap(44, 40, 30);
+        await frame(cam);
+        check('gestes : pas de geste sur une caméra avec contrôles tactiles affichés', none && codes() === 'Tap', codes());
+        cam.touchControls = null;
+        // ---- Settings
+        Input.gestureOptions = { swipeDistance: 80 };
+        at('pointerdown', 45, 10, 50); at('pointermove', 45, 60, 50); at('pointerup', 45, 60, 50);
+        await frame(cam);
+        const longer = codes() === '';
+        check('gestes : réglages (distance du swipe), valeurs invalides refusées', longer && Input.gestureOptions.swipeDistance === 80 && Input.gestureOptions.tapDuration === 300 &&
+            throws(() => { Input.gestureOptions = { swipe: 3 }; }).includes('unknown') && throws(() => { Input.gestureOptions = { tapDuration: 0 }; }).includes('tapDuration') &&
+            throws(() => { Input.gestureOptions = { mouse: 1 }; }).includes('mouse') && throws(() => { Input.gestureOptions = null; }).includes('object'));
+    } finally {
+        Input.gestureOptions = { mouse: true, swipeDistance: 30, tapDistance: 10, tapDuration: 300, doubleTapDelay: 300 };
+        Input.bindings = {};
+        cam.deleteCamera(cam);
+    }
+});
+
 await test('sound', async () => {
     // A WAV file in a data URL: a sine of the given length
     const wav = (seconds, frequency = 440) => {

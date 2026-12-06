@@ -10,6 +10,9 @@
 // codes without index merge all of them: per player reading can be added on top of the per pad state.
 // Touch controls (camera.touchControls) give their codes ("TouchA", "TouchLStickLeft"...) through Input._virtual: a
 // finger on a control is not a MouseLeft.
+// Gestures (tap, double tap, swipe) of a finger or of the mouse left button over a camera give codes pressed during one
+// frame ("Tap", "SwipeLeft"...) and their details (Input.gesture: camera, start and end in its world). A camera showing
+// touch controls gives no gesture (touch controls OR gestures).
 
 // Names of the mouse buttons (MouseEvent.button) and their bit in MouseEvent.buttons
 const MOUSE_BUTTONS = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'MouseBack', 'MouseForward'];
@@ -30,6 +33,8 @@ const PAD_STICKS = {
     right: { axes: [2, 3], codes: ['PadRStickLeft', 'PadRStickRight', 'PadRStickUp', 'PadRStickDown'] },
 };
 const PAD_CODES = [...PAD_BUTTONS, ...PAD_STICKS.left.codes, ...PAD_STICKS.right.codes];
+const GESTURE_CODES = { tap: 'Tap', doubletap: 'DoubleTap', left: 'SwipeLeft', right: 'SwipeRight', up: 'SwipeUp', down: 'SwipeDown' };
+const GESTURE_DEFAULTS = { mouse: true, swipeDistance: 30, tapDistance: 10, tapDuration: 300, doubleTapDelay: 300 };
 
 function checkRatio(value, where) {
     if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw new Error(`${where} must be a number between 0 and 1`);
@@ -92,6 +97,12 @@ class Input {
     static #touchLayers = () => [];      // Touch controls of the cameras (set by Camera: Input._setTouchLayers)
     static #claimed = new Map();         // Pointer id -> touch controls holding it
     static #touchScreen = null;          // A touch screen is used (null: not known yet, see _touchScreen)
+    static #cameras = () => [];          // The cameras (set by Camera: Input._setCameras), for the gestures
+    static #tracked = new Map();         // Pointer id -> gesture in progress { camera, x, y (client), time, swiped }
+    static #lastTap = null;              // { camera, x, y, time } of the last tap (double tap)
+    static #collectedGestures = [];
+    static #gestures = [];               // Gestures of the current frame
+    static #gestureOptions = { ...GESTURE_DEFAULTS };
 
     constructor() {
         throw new Error('Input is a static class: use Input.isDown(), Input.wasPressed()...');
@@ -115,6 +126,7 @@ class Input {
      * A key, a button or an action was pressed during the current frame (one of them): true during one frame only,
      * even for a press shorter than a frame. Auto-repeat of a held key is not a press.
      * Wheel: "WheelUp", "WheelDown", "WheelLeft", "WheelRight" are pressed during the frame the wheel turned.
+     * Gestures: "Tap", "DoubleTap", "SwipeLeft", "SwipeRight", "SwipeUp", "SwipeDown" too (see gesture).
      * @param {...string} names - Key codes, mouse buttons, wheel directions or action names (see isDown)
      * @returns {boolean}
      */
@@ -183,6 +195,8 @@ class Input {
         Input.#collectedReleased = new Set();
         Input.#wheel = Input.#collectedWheel;
         Input.#collectedWheel = { x: 0, y: 0 };
+        Input.#gestures = Input.#collectedGestures;
+        Input.#collectedGestures = [];
         // After the swap: the callbacks can read the inputs of this frame
         changes.forEach(([connected, info]) => {
             const callback = connected ? Input.#onGamepadConnected : Input.#onGamepadDisconnected;
@@ -394,6 +408,7 @@ class Input {
         Input.#touches.clear();
         Input.#claimed.clear();
         Input.#touchLayers().forEach((layer) => layer._releaseAll());
+        Input.#tracked.clear();
     }
 
     static #listen() {
@@ -413,6 +428,7 @@ class Input {
         const pointer = (e) => {
             if (e.pointerType === 'touch') Input.#touchScreen = true;
             if (Input.#touchPointer(e)) return; // Taken by the touch controls
+            Input.#gesturePointer(e);
             if (e.pointerType === 'mouse') {
                 if (e.type === 'pointercancel') return Input.#releaseMouse();
                 const code = MOUSE_BUTTONS[e.button];
@@ -468,6 +484,78 @@ class Input {
         }
         return false;
     }
+    // ---- Gestures
+    // The camera under a pointer event (the last one drawn on top) and the point in its world, null: none
+    static #cameraAt(e) {
+        const cameras = Input.#cameras();
+        for (let i = cameras.length - 1; i >= 0; i--) {
+            const cam = cameras[i];
+            const rect = cam.canvas?.getBoundingClientRect?.();
+            if (!rect || !rect.width || !rect.height) continue;
+            const origin = cam.canvasPosition;
+            const x = (e.clientX - rect.left) * (cam.canvas.width / rect.width) - origin.x;
+            const y = (e.clientY - rect.top) * (cam.canvas.height / rect.height) - origin.y;
+            if (x < 0 || y < 0 || x > cam.dimensions.width || y > cam.dimensions.height) continue;
+            return { camera: cam, x: x + cam.scroll.x, y: y + cam.scroll.y };
+        }
+        return null;
+    }
+    // The point of a gesture in the world of its camera (also out of the camera: a swipe may end outside)
+    static #worldPoint(camera, e) {
+        const rect = camera.canvas.getBoundingClientRect();
+        const origin = camera.canvasPosition;
+        return {
+            x: (e.clientX - rect.left) * (camera.canvas.width / (rect.width || 1)) - origin.x + camera.scroll.x,
+            y: (e.clientY - rect.top) * (camera.canvas.height / (rect.height || 1)) - origin.y + camera.scroll.y,
+        };
+    }
+    static #gesturePointer(e) {
+        const options = Input.#gestureOptions;
+        const mouse = e.pointerType === 'mouse';
+        if (e.type === 'pointerdown') {
+            if (mouse && (!options.mouse || e.button !== 0)) return;
+            const at = Input.#cameraAt(e);
+            // A camera showing touch controls gives no gesture
+            if (!at || at.camera.touchControls?.shown) return;
+            Input.#tracked.set(e.pointerId, { camera: at.camera, start: { x: at.x, y: at.y }, x: e.clientX, y: e.clientY, time: performance.now(), swiped: false });
+            return;
+        }
+        const tracked = Input.#tracked.get(e.pointerId);
+        if (!tracked) return;
+        if (e.type === 'pointercancel') return Input.#tracked.delete(e.pointerId);
+        const dx = e.clientX - tracked.x, dy = e.clientY - tracked.y;
+        const distance = Math.hypot(dx, dy); // CSS pixels: the same gesture whatever the size of the canvas
+        if (e.type === 'pointermove' && !tracked.swiped && distance >= options.swipeDistance) {
+            // A swipe as soon as the finger went far enough (once per touch), in its main direction
+            tracked.swiped = true;
+            const direction = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+            Input.#gesture({ type: 'swipe', direction, camera: tracked.camera, start: tracked.start, end: Input.#worldPoint(tracked.camera, e) });
+        }
+        const up = e.type === 'pointerup' || (mouse && e.type === 'pointermove' && !(e.buttons & 1));
+        if (!up) return;
+        Input.#tracked.delete(e.pointerId);
+        const now = performance.now();
+        if (tracked.swiped || distance > options.tapDistance || now - tracked.time > options.tapDuration) return;
+        Input.#gesture({ type: 'tap', camera: tracked.camera, start: tracked.start, end: tracked.start });
+        const last = Input.#lastTap;
+        if (last && last.camera === tracked.camera && now - last.time <= options.doubleTapDelay &&
+            Math.hypot(e.clientX - last.x, e.clientY - last.y) <= options.swipeDistance) {
+            Input.#gesture({ type: 'doubletap', camera: tracked.camera, start: tracked.start, end: tracked.start });
+            Input.#lastTap = null; // A third tap is a tap again
+        } else {
+            Input.#lastTap = { camera: tracked.camera, x: e.clientX, y: e.clientY, time: now };
+        }
+    }
+    static #gesture(gesture) {
+        Input.#collectedGestures.push(gesture);
+        Input.#collectedPressed.add(GESTURE_CODES[gesture.type === 'swipe' ? gesture.direction : gesture.type]);
+    }
+    /** The cameras (internal use: Camera), a function returning them */
+    static _setCameras(provider) {
+        Input.#cameras = provider;
+        Input.#listen();
+    }
+
     /** The touch controls of the cameras (internal use: Camera), a function returning them */
     static _setTouchLayers(provider) {
         Input.#touchLayers = provider;
@@ -511,6 +599,40 @@ class Input {
     static get pressed() { Input.#listen(); return [...Input.#pressed]; }
     /** Wheel movement during the current frame, in pixels: {x, y} (y > 0: down) */
     static get wheel() { Input.#listen(); return { ...Input.#wheel }; }
+    /**
+     * Gesture of the current frame, null: none (the last one when there were several, see gestures).
+     * {type: "tap" | "doubletap" | "swipe", direction ("left", "right", "up", "down": swipe only), camera (the camera
+     * touched), start {x, y}, end {x, y}}: positions in the world of the camera (like camera.worldMousePosition).
+     * The codes "Tap", "DoubleTap", "SwipeLeft", "SwipeRight", "SwipeUp", "SwipeDown" are pressed during this frame.
+     */
+    static get gesture() {
+        Input.#listen();
+        const gesture = Input.#gestures[Input.#gestures.length - 1];
+        return gesture ? Input.#copyGesture(gesture) : null;
+    }
+    /** Gestures of the current frame, in their order (several fingers, a double tap comes after its tap) */
+    static get gestures() { Input.#listen(); return Input.#gestures.map((gesture) => Input.#copyGesture(gesture)); }
+    static #copyGesture(gesture) {
+        return { ...gesture, start: { ...gesture.start }, end: { ...gesture.end } };
+    }
+    /**
+     * Settings of the gestures (a copy). Set: the keys given are changed.
+     * mouse: the mouse left button makes gestures too (default true); swipeDistance: CSS pixels a finger moves for a
+     * swipe (30); tapDistance: a tap moves less (10); tapDuration: a tap is shorter, in ms (300); doubleTapDelay:
+     * most time between the two taps of a double tap, in ms (300).
+     */
+    static get gestureOptions() { return { ...Input.#gestureOptions }; }
+    static set gestureOptions(options) {
+        if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('Input.gestureOptions must be an object');
+        const next = { ...Input.#gestureOptions };
+        for (const [key, value] of Object.entries(options)) {
+            if (!(key in GESTURE_DEFAULTS)) throw new Error(`Input.gestureOptions: unknown key "${key}" (${Object.keys(GESTURE_DEFAULTS).join(', ')})`);
+            if (key === 'mouse' ? typeof value !== 'boolean' : (typeof value !== 'number' || !(value > 0) || value === Infinity))
+                throw new Error(`Input.gestureOptions: ${key} must be ${key === 'mouse' ? 'a boolean' : 'a number > 0'}`);
+            next[key] = value;
+        }
+        Input.#gestureOptions = next;
+    }
 
     /**
      * Connected gamepads: [{index, id, standard, vibration}]. A gamepad only appears once one of its buttons was

@@ -459,6 +459,7 @@ class Camera {
     Camera.mouseEvent = true;
     // The touch controls of the cameras are pressed through Input (a finger on a control is not a MouseLeft)
     Input._setTouchLayers(() => Camera.cameras.map((cam) => cam.#touchControls).filter(Boolean));
+    Input._setCameras(() => Camera.cameras);
     // Update the mouse position of every camera from a pointer event
     const updatePointer = (e) => {
         Camera.cameras.forEach((cam) => {
