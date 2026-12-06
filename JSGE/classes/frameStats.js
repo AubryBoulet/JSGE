@@ -11,6 +11,7 @@ class FrameStats {
     static contacts = 0;  // onCollision calls (entities and elements)
     static blocking = 0;  // Entities stopped by an obstacle on a side (standing on the ground included)
     static obstacles = 0; // Objects that can block an entity (elements, tile maps, entities with an elevation)
+    static rays = 0;      // Rays cast for the shadows of the lights (only when a shadow is computed again)
     static times = {};    // Exclusive times in ms: scripts, physics
     static #stack = [];   // Kinds being timed: the time of a nested one is taken from its parent
     static #seen = new Set(); // Objects already counted this frame (several cameras can draw the same scene)
@@ -20,7 +21,7 @@ class FrameStats {
     static reset() {
         FrameStats.objects = { entities: 0, elements: 0, gadgets: 0, emitters: 0, lights: 0, tilemaps: 0 };
         FrameStats.drawn = { entities: 0, elements: 0, gadgets: 0, tilemaps: 0 };
-        FrameStats.particles = FrameStats.tests = FrameStats.contacts = FrameStats.blocking = FrameStats.obstacles = 0;
+        FrameStats.particles = FrameStats.tests = FrameStats.contacts = FrameStats.blocking = FrameStats.obstacles = FrameStats.rays = 0;
         FrameStats.times = { scripts: 0, physics: 0 };
         FrameStats.#stack = [];
         FrameStats.#seen.clear();
@@ -30,7 +31,7 @@ class FrameStats {
     static snapshot() {
         return {
             objects: { ...FrameStats.objects }, drawn: { ...FrameStats.drawn }, particles: FrameStats.particles,
-            tests: FrameStats.tests, contacts: FrameStats.contacts, blocking: FrameStats.blocking, obstacles: FrameStats.obstacles,
+            tests: FrameStats.tests, contacts: FrameStats.contacts, blocking: FrameStats.blocking, obstacles: FrameStats.obstacles, rays: FrameStats.rays,
             times: { ...FrameStats.times },
         };
     }

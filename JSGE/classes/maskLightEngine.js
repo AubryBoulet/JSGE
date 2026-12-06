@@ -82,7 +82,7 @@ class maskLightEngine {
             renderCtx.drawImage(emitter._cachCanvas,0,0,emitter.radius*2,emitter.radius*2,
                 emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
         }
-        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'cut');
+        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'cut', cam);
         renderCtx.globalCompositeOperation = 'source-over';
         for (const emitter of visibleEmitters){ // Apply the light color filter
             if(emitter.color){
@@ -90,7 +90,7 @@ class maskLightEngine {
                     emitter.x-emitter.radius-offsetX,emitter.y-emitter.radius-offsetY,emitter.radius*2,emitter.radius*2);
             }
         }
-        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'tint');
+        for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'tint', cam);
         renderCtx.globalCompositeOperation = 'source-over';
         this._renderCanvasUpToDate = true;
     }

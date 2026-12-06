@@ -3,12 +3,15 @@
 // cloned, and given a behaviour (onUpdate) and a state (assign).
 // The light draws its own shape in the mask of the camera (_drawInMask): the light engine does not assume a circle,
 // so another kind of shape (a visibility polygon for shadows) can be drawn the same way.
+// With shadows, the objects whose elevation reaches its blockedAt stop it (see shadows.js); it goes a few pixels into
+// them (penetration: the faces turned to the light are lit), never further than the obstacle.
 import { applyOptions, checkOptions, checkName, defineObjectMeta, exportAssigns, compact, cloneState, copyState } from "./options.js";
 import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
 import { Entity } from "./entity.js";
 import { FrameStats } from "./frameStats.js";
+import { lightObstacles, visibilityPolygon } from "./shadows.js";
 
-const DEFAULTS = { radius: 100, color: null, gradient: null, angleRange: 360, direction: 0, softness: 0 };
+const DEFAULTS = { radius: 100, color: null, gradient: null, angleRange: 360, direction: 0, softness: 0, shadows: false, blockedAt: 1, penetration: 4 };
 
 function checkNumber(value, name, { min = -Infinity, max = Infinity, above = false } = {}) {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (above && value <= min))
@@ -24,6 +27,10 @@ class Light {
     #angleRange = DEFAULTS.angleRange; // Opening in degrees: 360 a circle, less a cone
     #direction = DEFAULTS.direction; // Direction of a cone in degrees (0: right, 90: down)
     #softness = DEFAULTS.softness;   // Part of the radius over which the light fades out, 0: hard edge
+    #shadows = DEFAULTS.shadows;     // The obstacles stop the light
+    #blockedAt = DEFAULTS.blockedAt; // Elevation from which an object stops the light (shadows)
+    #penetration = DEFAULTS.penetration; // Pixels the light goes into the obstacles (shadows)
+    #shadow = null;     // Shadow of the frame: {cam, frameId, inputs, key, polygon, solids, x, y}
     #visible = true;
     #name = null;
     #anchor = null;
@@ -35,7 +42,7 @@ class Light {
     #cacheKey = null;   // What the canvases were drawn for
 
     static jsonType = 'Light';
-    static #optionKeys = ['radius', 'color', 'gradient', 'angleRange', 'direction', 'softness', 'visible', 'onUpdate', 'script', 'name'];
+    static #optionKeys = ['radius', 'color', 'gradient', 'angleRange', 'direction', 'softness', 'shadows', 'blockedAt', 'penetration', 'visible', 'onUpdate', 'script', 'name'];
 
     // Use Light.create()
     constructor() {}
@@ -76,7 +83,8 @@ class Light {
         options = checkOptions(options, 'Light');
         const base = {
             position: { ...this.#position }, radius: this.#radius, color: this.#color, gradient: copyState(this.#gradient),
-            angleRange: this.#angleRange, direction: this.#direction, softness: this.#softness, visible: this.#visible,
+            angleRange: this.#angleRange, direction: this.#direction, softness: this.#softness, shadows: this.#shadows,
+            blockedAt: this.#blockedAt, penetration: this.#penetration, visible: this.#visible,
             anchor: this.anchor, onUpdate: this.#onUpdate, script: this.script, name: this.#name,
         };
         return cloneState(this, Light.create({ ...base, ...options }), assigns);
@@ -95,6 +103,9 @@ class Light {
             angleRange: this.#angleRange,
             direction: this.#direction,
             softness: this.#softness,
+            shadows: this.#shadows,
+            blockedAt: this.#blockedAt,
+            penetration: this.#penetration,
             visible: this.#visible,
             assigns: exportAssigns(this, 'Light'),
         });
@@ -177,11 +188,12 @@ class Light {
     /**
      * Draw the light in the mask of a camera (internal use: light engine). ctx is the canvas of the mask, (offsetX,
      * offsetY) the world point at its top left corner. mode "cut": the shape removed from the night, "tint": its color.
+     * cam: the camera drawing it, whose obstacles cast the shadows (without it: no shadows).
      */
-    _drawInMask(ctx, offsetX, offsetY, mode) {
+    _drawInMask(ctx, offsetX, offsetY, mode, cam = null) {
         const r = Math.ceil(this.#radius);
         if (r <= 0) return;
-        this.#drawShapes(r);
+        this.#drawShapes(r, this.#shadows && cam ? this.#shadowIn(cam, r) : null);
         const x = Math.round(this.#position.x - r - offsetX), y = Math.round(this.#position.y - r - offsetY);
         const canvas = mode === 'cut' ? this.#cut : this.#tint;
         if (canvas) ctx.drawImage(canvas, x, y);
@@ -190,10 +202,32 @@ class Light {
     get _box() {
         return { x: this.#position.x - this.#radius, y: this.#position.y - this.#radius, width: this.#radius * 2, height: this.#radius * 2 };
     }
-    // The shape and the tint, drawn again when one of their options changes
-    #drawShapes(r) {
+    // The shadow of the light in a camera for this frame: its polygon and the obstacles it goes into, in the coordinates
+    // of the shape canvases (the light square); computed again only when the light or the obstacles near it changed
+    #shadowIn(cam, r) {
+        const shadow = this.#shadow;
+        if (shadow?.cam === cam && shadow.frameId === cam._frameId) return shadow;
+        const left = Math.round(this.#position.x - r), top = Math.round(this.#position.y - r);
+        const area = { left, top, right: left + r * 2, bottom: top + r * 2 };
+        const { edges, solids } = lightObstacles(cam, area, this.#blockedAt, this.#anchor?.to ?? null);
+        const x = this.#position.x, y = this.#position.y;
+        const inputs = JSON.stringify([x, y, r, edges]);
+        if (shadow?.inputs === inputs) {
+            Object.assign(shadow, { cam, frameId: cam._frameId });
+            return shadow;
+        }
+        // Relative to the canvas of the light (its top left corner at (left, top))
+        const polygon = visibilityPolygon(x, y, r, edges).map(([px, py]) => [px + x - left, py + y - top]);
+        const local = solids.map((box) => [box.left - left, box.top - top, box.right - box.left, box.bottom - box.top]);
+        const key = JSON.stringify([polygon.map(([px, py]) => [Math.round(px * 10), Math.round(py * 10)]), local]);
+        this.#shadow = { cam, frameId: cam._frameId, inputs, key, polygon, solids: local };
+        return this.#shadow;
+    }
+    // The shape and the tint, drawn again when one of their options (or the shadow) changes
+    #drawShapes(r, shadow = null) {
         const direction = this.#angleRange < 360 ? this.worldDirection : 0;
-        const key = JSON.stringify([r, this.#color, this.#gradient, this.#angleRange, direction, this.#softness]);
+        const key = JSON.stringify([r, this.#color, this.#gradient, this.#angleRange, direction, this.#softness,
+            shadow ? [shadow.key, this.#penetration] : null]);
         if (key === this.#cacheKey) return;
         this.#cacheKey = key;
         const shape = (ctx) => {
@@ -223,9 +257,37 @@ class Light {
             fill.addColorStop(Math.max(0, 1 - this.#softness), 'rgba(0, 0, 0, 1)');
             fill.addColorStop(1, 'rgba(0, 0, 0, 0)');
         }
+        const polygonPath = (ctx) => {
+            ctx.beginPath();
+            shadow.polygon.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+            ctx.closePath();
+        };
+        if (shadow) { // Only where the light arrives
+            cut.save();
+            polygonPath(cut);
+            cut.clip();
+        }
         shape(cut);
         cut.fillStyle = fill;
         cut.fill();
+        if (shadow) {
+            cut.restore();
+            // Into the obstacles along the edge of the lit area, never out of them
+            if (this.#penetration > 0 && shadow.solids.length) {
+                cut.save();
+                cut.beginPath();
+                shadow.solids.forEach(([sx, sy, sw, sh]) => cut.rect(sx, sy, sw, sh));
+                cut.clip();
+                shape(cut);
+                cut.clip();
+                polygonPath(cut);
+                cut.lineWidth = this.#penetration * 2;
+                cut.lineJoin = 'round';
+                cut.strokeStyle = fill;
+                cut.stroke();
+                cut.restore();
+            }
+        }
         // Tint: its color or gradient, faded like the shape (kept where the shape is)
         if (!this.#color && !this.#gradient) { this.#tint = null; return; }
         this.#tint = canvasOf(this.#tint);
@@ -276,6 +338,18 @@ class Light {
     get direction() { return this.#direction; }
     set softness(value) { this.#softness = checkNumber(value, 'softness', { min: 0, max: 1 }); }
     get softness() { return this.#softness; }
+    set shadows(value) {
+        if (typeof value !== 'boolean') throw new Error('Invalid Light shadows, must be a boolean');
+        this.#shadows = value;
+    }
+    /** The objects whose elevation reaches blockedAt stop the light (GameElements, entities, blocking cells of the tile maps) */
+    get shadows() { return this.#shadows; }
+    set blockedAt(value) { this.#blockedAt = checkNumber(value, 'blockedAt', { min: 0, above: true }); }
+    /** Elevation from which an object stops the light, when shadows is on (default 1, as an entity) */
+    get blockedAt() { return this.#blockedAt; }
+    set penetration(value) { this.#penetration = checkNumber(value, 'penetration', { min: 0 }); }
+    /** Pixels the light goes into the obstacles that stop it (their faces turned to the light are lit), never further than them */
+    get penetration() { return this.#penetration; }
     set visible(value) {
         if (typeof value !== 'boolean') throw new Error('Invalid Light visible, must be a boolean');
         this.#visible = value;

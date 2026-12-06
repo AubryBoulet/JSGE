@@ -191,7 +191,7 @@ await test('light objects', async () => {
 
     // JSON: only what differs, anchor by name, state, template; loaded back the same
     const json = Light.create({ position: { x: 5, y: 6 }, radius: 30, angleRange: 90, direction: 45, softness: 0.3, color: 'rgba(255, 200, 0, 0.3)' }, [{ flicker: 2 }]).toJSON();
-    check('lumière : export', JSON.stringify(json) === '{"name":null,"position":{"x":5,"y":6},"radius":30,"color":"rgba(255, 200, 0, 0.3)","gradient":null,"angleRange":90,"direction":45,"softness":0.3,"visible":true,"assigns":{"flicker":2}}',
+    check('lumière : export', JSON.stringify(json) === '{"name":null,"position":{"x":5,"y":6},"radius":30,"color":"rgba(255, 200, 0, 0.3)","gradient":null,"angleRange":90,"direction":45,"softness":0.3,"shadows":false,"blockedAt":1,"penetration":4,"visible":true,"assigns":{"flicker":2}}',
         JSON.stringify(json));
     const copy = Light.create({ radius: 30, anchor: { to: hero } }, [{ flicker: { n: 1 } }]);
     const twin = copy.clone({ position: { x: 1, y: 2 } });
@@ -3733,6 +3733,57 @@ await test('hitboxes debug', async () => {
         hero.destroy();
         cam.deleteCamera(cam);
     }
+});
+
+// ---------------------------------------------------------------- Shadows of the lights
+await test('light shadows', async () => {
+    const c = makeCanvas(200, 200, 'lumières : ombres');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 200 }, backgroundColor: '#fff', light: { color: 'rgb(0, 0, 0)' } });
+    const scene = Scene.create({ camera: cam });
+    const white = (w, h) => rectSprite(w, h, '#fff');
+    const wall = GameElement.create({ sprite: white(10, 80) }); wall.position = { x: 130, y: 60 };
+    const post = GameElement.create({ sprite: white(3, 40) }); post.position = { x: 60, y: 80 }; post.oneWay = 'right';
+    const tileset = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    const map = TileMap.create({ tileset, columns: 20, rows: 20 });
+    map.fill(1, { column: 10, columns: 1, row: 2, rows: 1 }); // Cell (100, 20) - (110, 30)
+    const holder = Entity.create({ sprite: white(10, 10), position: { x: 95, y: 95 }, elevation: 1 });
+    const lamp = Light.create({ position: { x: 100, y: 100 }, radius: 90, shadows: true });
+    lamp.attachTo(holder, { offset: { x: 5, y: 5 } });
+    scene.add(map); scene.add(wall); scene.add(post); scene.add(holder); scene.add(lamp);
+    const draw = () => frame(cam, () => scene.draw());
+    const lit = (x, y) => eq(px(c, x, y), WHITE), dark = (x, y) => eq(px(c, x, y), BLACK);
+    Camera._stats.enabled = true;
+    Camera._stats.reset();
+    await draw();
+    const rays = Camera._stats.rays;
+    Camera._stats.enabled = false;
+    check('ombres : devant le mur éclairé, derrière dans le noir', lit(120, 100) && dark(160, 100) && lit(100, 150), `${px(c, 120, 100)} ${px(c, 160, 100)}`);
+    check('ombres : la lumière entre de 4 px dans le mur, pas plus', lit(132, 100) && dark(137, 100), `${px(c, 132, 100)} ${px(c, 137, 100)}`);
+    check('ombres : poteau fin à sens unique, éclairé sans dépasser', lit(61, 100) && dark(57, 100), `${px(c, 61, 100)} ${px(c, 57, 100)}`);
+    check('ombres : cellule bloquante de la TileMap', lit(105, 28) && dark(105, 22) && dark(105, 15) && lit(95, 15), `${px(c, 105, 28)} ${px(c, 105, 22)} ${px(c, 105, 15)}`);
+    check('ombres : l\'entité porteuse ne fait pas d\'ombre', lit(100, 100) && lit(115, 100));
+    check('ombres : rayons comptés', rays > 0, rays);
+    // blockedAt above the elevation of the obstacles: no shadow
+    lamp.blockedAt = 2;
+    await draw();
+    check('ombres : blockedAt 2, le mur d\'élévation 1 laisse passer', lit(160, 100) && lit(105, 15));
+    lamp.blockedAt = 1; lamp.penetration = 0;
+    await draw();
+    check('ombres : pénétration 0', dark(131, 100) && dark(61, 100), `${px(c, 131, 100)}`);
+    // The shadow follows a moving obstacle
+    wall.position = { x: 110, y: 60 };
+    lamp.penetration = 4;
+    await draw();
+    check('ombres : obstacle déplacé', dark(125, 100) && lit(112, 100));
+    lamp.shadows = false;
+    await draw();
+    check('ombres : désactivées', lit(160, 100) && lit(125, 100));
+    const json = Light.create({ shadows: true, blockedAt: 2, penetration: 6 }).toJSON();
+    check('ombres : export, copie, valeurs refusées', json.shadows === true && json.blockedAt === 2 && json.penetration === 6 &&
+        Light.create({ shadows: true }).clone().shadows === true && Light.create({}).toJSON().shadows === false &&
+        [() => Light.create({ shadows: 1 }), () => Light.create({ blockedAt: 0 }), () => Light.create({ penetration: -1 })].every((f) => { try { f(); return false; } catch { return true; } }));
+    holder.destroy();
+    cam.deleteCamera(cam);
 });
 
 // ---------------------------------------------------------------- Frame rate on every screen
