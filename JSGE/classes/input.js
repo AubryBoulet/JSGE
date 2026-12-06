@@ -11,8 +11,8 @@
 // Touch controls (camera.touchControls) give their codes ("TouchA", "TouchLStickLeft"...) through Input._virtual: a
 // finger on a control is not a MouseLeft.
 // Gestures (tap, double tap, swipe) of a finger or of the mouse left button over a camera give codes pressed during one
-// frame ("Tap", "SwipeLeft"...) and their details (Input.gesture: camera, start and end in its world). A camera showing
-// touch controls gives no gesture (touch controls OR gestures).
+// frame ("Tap", "SwipeLeft"...) and their details (Input.gesture: camera, start and end in its world). A camera with
+// touch controls gives no gesture, whether they are shown or not (touch controls OR gestures: the same on every device).
 
 // Names of the mouse buttons (MouseEvent.button) and their bit in MouseEvent.buttons
 const MOUSE_BUTTONS = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'MouseBack', 'MouseForward'];
@@ -515,8 +515,9 @@ class Input {
         if (e.type === 'pointerdown') {
             if (mouse && (!options.mouse || e.button !== 0)) return;
             const at = Input.#cameraAt(e);
-            // A camera showing touch controls gives no gesture
-            if (!at || at.camera.touchControls?.shown) return;
+            // A camera with touch controls gives no gesture, even when they are hidden (visible "auto" on a computer,
+            // "never"): the game behaves the same on every device
+            if (!at || at.camera.touchControls) return;
             Input.#tracked.set(e.pointerId, { camera: at.camera, start: { x: at.x, y: at.y }, x: e.clientX, y: e.clientY, time: performance.now(), swiped: false });
             return;
         }

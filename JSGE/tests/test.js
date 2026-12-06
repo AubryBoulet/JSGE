@@ -2628,17 +2628,20 @@ await test('gestures', async () => {
         await frame(cam);
         check('gestes : souris (bouton gauche), désactivable', mouseTap && right && codes() === 'Tap' && Input.gestures.length === 1, codes());
         Input.gestureOptions = { mouse: true };
-        // ---- A camera showing touch controls gives no gesture
+        // ---- A camera with touch controls gives no gesture, shown or not (the same on every device)
         cam.touchControls = { visible: 'always', controls: [{ type: 'button', code: 'TouchA', offset: { x: 30, y: 30 }, radius: 20 }] };
         await sleep(350);
         tap(43, 40, 30);
         await frame(cam);
-        const none = codes() === '';
+        const shown = codes() === '';
         cam.touchControls.visible = 'never';
         tap(44, 40, 30);
         await frame(cam);
-        check('gestes : pas de geste sur une caméra avec contrôles tactiles affichés', none && codes() === 'Tap', codes());
+        const hidden = codes() === '';
         cam.touchControls = null;
+        tap(46, 40, 30);
+        await frame(cam);
+        check('gestes : pas de geste sur une caméra avec contrôles tactiles (affichés ou non)', shown && hidden && codes() === 'Tap', codes());
         // ---- Settings
         Input.gestureOptions = { swipeDistance: 80 };
         at('pointerdown', 45, 10, 50); at('pointermove', 45, 60, 50); at('pointerup', 45, 60, 50);
