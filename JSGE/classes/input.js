@@ -7,7 +7,11 @@
 // Gamepads have no button events: they are polled at the start of each game frame (navigator.getGamepads). Their
 // buttons are named by position ("PadSouth" is the bottom face button: A on Xbox, Cross on PlayStation, B on Nintendo),
 // the sticks also act as buttons ("PadLStickLeft"...). Each gamepad keeps its own state (index of the browser), the
-// codes without index merge all of them: per player reading can be added on top of the per pad state.
+// codes without index merge all of them.
+// Players (Input.player(1) to Input.player(4)): each one reads the gamepad given to it, with the same methods as
+// Input. The gamepads go to the players in the order they are connected; a disconnected gamepad keeps its player, the
+// same gamepad (same id) takes it back when it comes again. The keyboard, the mouse, the touch controls and the gestures
+// are player 1's (player.keyboard); a player can have its own bindings (player.bind), whose keys always count for it.
 // Touch controls (camera.touchControls) give their codes ("TouchA", "TouchLStickLeft"...) through Input._virtual: a
 // finger on a control is not a MouseLeft.
 // Gestures (tap, double tap, swipe) of a finger or of the mouse left button over a camera give codes pressed during one
@@ -35,6 +39,7 @@ const PAD_STICKS = {
 const PAD_CODES = [...PAD_BUTTONS, ...PAD_STICKS.left.codes, ...PAD_STICKS.right.codes];
 const GESTURE_CODES = { tap: 'Tap', doubletap: 'DoubleTap', left: 'SwipeLeft', right: 'SwipeRight', up: 'SwipeUp', down: 'SwipeDown' };
 const GESTURE_DEFAULTS = { mouse: true, swipeDistance: 30, tapDistance: 10, tapDuration: 300, doubleTapDelay: 300 };
+const MAX_PLAYERS = 4;
 
 function checkRatio(value, where) {
     if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw new Error(`${where} must be a number between 0 and 1`);
@@ -103,6 +108,72 @@ class Input {
     static #collectedGestures = [];
     static #gestures = [];               // Gestures of the current frame
     static #gestureOptions = { ...GESTURE_DEFAULTS };
+    // Players: { padId (gamepad kept, null: none), padIndex (connected: its browser index, else null), bindings, keyboard, view }
+    static #slots = Array.from({ length: MAX_PLAYERS }, (_, i) => ({ padId: null, padIndex: null, bindings: new Map(), keyboard: i === 0, view: null }));
+
+    // The object of a player (see Input.player): the reading methods of Input, for its gamepad (and its keys)
+    static #Player = class {
+        #slot;
+        #number;
+        constructor(slot, number) { this.#slot = slot; this.#number = number; }
+        /** Number of the player, 1 to 4 */
+        get number() { return this.#number; }
+        /** Its gamepad is connected */
+        get connected() { return this.#slot.padIndex !== null; }
+        /** Its gamepad {index, id, standard, vibration, player}, null when it has none connected */
+        get gamepad() {
+            const pad = Input.#slotPad(this.#slot);
+            return pad ? Input.#padInfo(pad) : null;
+        }
+        /** Index of its gamepad (Input.gamepads), null: none. Set it to give it another gamepad (taken from its player), null to free it */
+        get pad() { return this.#slot.padIndex; }
+        set pad(index) { Input.#assign(this.#slot, index); }
+        /** The keyboard, the mouse, the touch controls and the gestures count for this player (default: player 1 only) */
+        get keyboard() { return this.#slot.keyboard; }
+        set keyboard(value) {
+            if (typeof value !== 'boolean') throw new Error('Input.player().keyboard must be a boolean');
+            this.#slot.keyboard = value;
+        }
+        /** Actions of this player only, replacing the actions of Input for it: their keys always count for it */
+        bind(action, codes) {
+            if (typeof action !== 'string' || action === '') throw new Error('Input.player().bind: the action must be a non-empty string');
+            this.#slot.bindings.set(action, checkCodes(codes, `Input.player(${this.#number}).bind("${action}")`));
+        }
+        /** Remove an action of this player (the action of Input is used again) */
+        unbind(action) { this.#slot.bindings.delete(action); }
+        /** Keys of an action of this player (a copy), null if it has none of its own */
+        keysOf(action) {
+            const codes = this.#slot.bindings.get(action);
+            return codes ? [...codes] : null;
+        }
+        /** See Input.isDown: its gamepad, its own keys, the keyboard... when keyboard is true */
+        isDown(...names) { return Input.#playerHas(this.#slot, names, 'down', 'isDown'); }
+        /** See Input.wasPressed */
+        wasPressed(...names) { return Input.#playerHas(this.#slot, names, 'pressed', 'wasPressed'); }
+        /** See Input.wasReleased */
+        wasReleased(...names) { return Input.#playerHas(this.#slot, names, 'released', 'wasReleased'); }
+        /** See Input.value */
+        value(name) { return Input.#playerValue(this.#slot, name); }
+        /** See Input.axis */
+        axis(negative, positive) { return this.value(positive) - this.value(negative); }
+        /** See Input.stick: its gamepad (and the touch sticks when keyboard is true) */
+        stick(name = 'left') {
+            Input.#listen();
+            if (!PAD_STICKS[name]) throw new Error('Input.player().stick: the stick must be "left" or "right"');
+            let best = Input.#slotPad(this.#slot)?.sticks[name] ?? { x: 0, y: 0 };
+            if (this.#slot.keyboard) {
+                for (const layer of Input.#touchLayers()) {
+                    const stick = layer._stick(name);
+                    if (stick && Math.hypot(stick.x, stick.y) > Math.hypot(best.x, best.y)) best = stick;
+                }
+            }
+            return { x: best.x, y: best.y };
+        }
+        /** See Input.vibrate: its gamepad. Returns 1 when it was asked to vibrate, else 0 */
+        vibrate(options) { return this.#slot.padIndex === null ? 0 : Input.vibrate(options, this.#slot.padIndex); }
+        /** Stop the vibration of its gamepad */
+        stopVibration() { if (this.#slot.padIndex !== null) Input.stopVibration(this.#slot.padIndex); }
+    };
 
     constructor() {
         throw new Error('Input is a static class: use Input.isDown(), Input.wasPressed()...');
@@ -215,22 +286,23 @@ class Input {
             seen.add(gamepad.index);
             let pad = Input.#pads.get(gamepad.index);
             if (pad && pad.id !== gamepad.id) { // Another gamepad took the index
-                Input.#pads.delete(gamepad.index);
                 changes.push([false, Input.#padInfo(pad)]);
+                Input.#padGone(pad);
                 pad = null;
             }
             if (!pad) {
                 pad = { index: gamepad.index, id: gamepad.id, standard: gamepad.mapping === 'standard', vibration: false,
-                    values: new Map(), sticks: {}, down: new Set(), pressed: new Set(), released: new Set() };
+                    values: new Map(), sticks: {}, down: new Set(), pressed: new Set(), released: new Set(), ignored: new Set() };
                 Input.#pads.set(gamepad.index, pad);
+                Input.#padCame(pad);
                 changes.push([true, null, pad]);
             }
             Input.#readPad(pad, gamepad);
         }
         for (const [index, pad] of Input.#pads) {
             if (seen.has(index)) continue;
-            Input.#pads.delete(index);
-            changes.push([false, Input.#padInfo(pad)]);
+            changes.push([false, Input.#padInfo(pad)]); // With its player
+            Input.#padGone(pad);
         }
         // Merged codes: down when one gamepad holds them
         for (const code of PAD_CODES) {
@@ -264,13 +336,93 @@ class Input {
                 if (value >= threshold) down.add(code);
             });
         }
+        // Held when the focus was lost: not pressed again until released
+        for (const code of pad.ignored) if (down.has(code)) down.delete(code); else pad.ignored.delete(code);
         pad.pressed = new Set([...down].filter((code) => !pad.down.has(code)));
         pad.released = new Set([...pad.down].filter((code) => !down.has(code)));
         pad.down = down;
     }
     static #padInfo(pad) {
-        return { index: pad.index, id: pad.id, standard: pad.standard, vibration: pad.vibration };
+        const slot = Input.#slots.findIndex((s) => s.padIndex === pad.index);
+        return { index: pad.index, id: pad.id, standard: pad.standard, vibration: pad.vibration, player: slot < 0 ? null : slot + 1 };
     }
+    // ---- Players
+    // A gamepad connected: back to the player that had it (same id, disconnected), else to the first player without one
+    static #padCame(pad) {
+        const slot = Input.#slots.find((s) => s.padIndex === null && s.padId === pad.id) ?? Input.#slots.find((s) => s.padId === null);
+        if (slot) { slot.padId = pad.id; slot.padIndex = pad.index; }
+    }
+    // A gamepad disconnected: its player keeps it (padId) until another one is given to it
+    static #padGone(pad) {
+        Input.#pads.delete(pad.index);
+        for (const slot of Input.#slots) if (slot.padIndex === pad.index) slot.padIndex = null;
+    }
+    static #slotPad(slot) {
+        return slot.padIndex === null ? null : Input.#pads.get(slot.padIndex) ?? null;
+    }
+    // Give a connected gamepad to a player (taken from its player), or none (null)
+    static #assign(slot, index) {
+        Input.#listen();
+        if (index === null) { slot.padId = null; slot.padIndex = null; return; }
+        if (!Number.isInteger(index) || index < 0) throw new Error('Input.player().pad must be the index of a gamepad (Input.gamepads) or null');
+        const pad = Input.#pads.get(index);
+        if (!pad) throw new Error(`Input.player().pad: no gamepad connected at index ${index}`);
+        for (const other of Input.#slots) if (other !== slot && other.padIndex === index) { other.padId = null; other.padIndex = null; }
+        slot.padId = pad.id;
+        slot.padIndex = index;
+    }
+    // Codes of names for a player: [code, own] (own: from its own bindings, always its)
+    static #playerCodes(slot, names, where) {
+        const codes = [];
+        for (const name of names) {
+            if (typeof name !== 'string') throw new Error(`Input.player().${where}: names must be strings (keys, buttons or actions)`);
+            const own = slot.bindings.get(name);
+            if (own) { own.forEach((code) => codes.push([code, true])); continue; }
+            const bound = Input.#bindings.get(name);
+            if (bound) bound.forEach((code) => codes.push([code, false])); else codes.push([name, false]);
+        }
+        return codes;
+    }
+    static #playerHas(slot, names, kind, where) {
+        Input.#listen();
+        const pad = Input.#slotPad(slot);
+        const global = kind === 'down' ? Input.#down : kind === 'pressed' ? Input.#pressed : Input.#released;
+        return Input.#playerCodes(slot, names, where).some(([code, own]) => PAD_CODES.includes(code)
+            ? !!pad && pad[kind].has(code)
+            : (own || slot.keyboard) && global.has(code));
+    }
+    static #playerValue(slot, name) {
+        Input.#listen();
+        const pad = Input.#slotPad(slot);
+        let best = 0;
+        for (const [code, own] of Input.#playerCodes(slot, [name], 'value')) {
+            if (PAD_CODES.includes(code)) {
+                if (pad) best = Math.max(best, pad.values.get(code) ?? 0);
+            } else if (own || slot.keyboard) {
+                let touch = null;
+                for (const layer of Input.#touchLayers()) {
+                    const value = layer._value(code);
+                    if (value !== null) touch = Math.max(touch ?? 0, value);
+                }
+                best = Math.max(best, touch ?? (Input.#down.has(code) ? 1 : 0));
+            }
+        }
+        return best;
+    }
+    /**
+     * A player, 1 to 4: the methods of Input (isDown, wasPressed, wasReleased, value, axis, stick, vibrate...) for its
+     * gamepad only, and its keys. The gamepads go to the players in the order they are connected (see player.pad).
+     * @param {number} number - 1 to 4
+     */
+    static player(number) {
+        if (!Number.isInteger(number) || number < 1 || number > MAX_PLAYERS) throw new Error(`Input.player: the player must be 1 to ${MAX_PLAYERS}`);
+        Input.#listen();
+        const slot = Input.#slots[number - 1];
+        slot.view ??= new Input.#Player(slot, number);
+        return slot.view;
+    }
+    /** The 4 players (see Input.player) */
+    static get players() { return Input.#slots.map((_, i) => Input.player(i + 1)); }
     static #padsOf(pad, where) {
         if (pad === undefined) return [...Input.#pads.values()];
         if (!Number.isInteger(pad) || pad < 0) throw new Error(`${where}: the gamepad must be an index (0, 1...)`);
@@ -405,6 +557,8 @@ class Input {
             if (PAD_CODES.includes(code)) Input.#padIgnored.add(code);
             Input.#release(code);
         });
+        // Their held buttons: released at the next frame, not pressed again until released (see #readPad)
+        for (const pad of Input.#pads.values()) pad.down.forEach((code) => pad.ignored.add(code));
         Input.#touches.clear();
         Input.#claimed.clear();
         Input.#touchLayers().forEach((layer) => layer._releaseAll());
@@ -638,7 +792,7 @@ class Input {
     /**
      * Connected gamepads: [{index, id, standard, vibration}]. A gamepad only appears once one of its buttons was
      * pressed in the page (privacy rule of the browsers). standard: false when the browser does not know its layout
-     * (its buttons and sticks are read as the standard layout, they may be mixed up); vibration: it can vibrate.
+     * (its buttons and sticks are read as the standard layout, they may be mixed up); vibration: it can vibrate; player: the player it is given to (1 to 4, see Input.player), null: none.
      */
     static get gamepads() { Input.#listen(); return [...Input.#pads.values()].map((pad) => Input.#padInfo(pad)); }
     /** Called at the start of the frame when a gamepad is connected: (info) => {} (info: see Input.gamepads). null: none */

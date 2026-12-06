@@ -11,13 +11,15 @@
 </head>
 <body>
 <h1>Gamepad manual test</h1>
-<p>Press a button of the gamepad to make it appear (browser rule). Bottom button (PadSouth): short vibration.</p>
+<p>Press a button of the gamepad to make it appear (browser rule). Bottom button (PadSouth): short vibration of this gamepad only (its player).</p>
 <p>
   <button id="vibrate">Vibrate 500 ms</button>
   <button id="stop">Stop vibration</button>
+  <button id="swap">Swap players 1 and 2</button>
 </p>
 <canvas id="canvas" width="400" height="200"></canvas>
 <pre id="state"></pre>
+<pre id="players"></pre>
 <pre id="log"></pre>
 <script type="module">
 // Manual test with a real gamepad (the automatic suite uses simulated ones): serve the parent folder of JSGE
@@ -28,15 +30,29 @@ const canvas = document.querySelector("#canvas");
 const cam = Camera.create({ canvas, dimensions: { width: 400, height: 200 }, backgroundColor: "#11111f" });
 const state = document.querySelector("#state");
 const logBox = document.querySelector("#log");
+const playersBox = document.querySelector("#players");
+const PAD = ["PadSouth", "PadEast", "PadWest", "PadNorth", "PadL1", "PadR1", "PadL2", "PadR2", "PadSelect", "PadStart", "PadL3", "PadR3",
+  "PadUp", "PadDown", "PadLeft", "PadRight", "PadHome", "PadLStickLeft", "PadLStickRight", "PadLStickUp", "PadLStickDown",
+  "PadRStickLeft", "PadRStickRight", "PadRStickUp", "PadRStickDown"];
 const log = (text) => { logBox.textContent = `${new Date().toLocaleTimeString()}  ${text}\n` + logBox.textContent; };
 
 Input.onGamepadConnected = (pad) => log(`connected: ${JSON.stringify(pad)}${pad.standard ? "" : "  -> layout NOT recognized"}${pad.vibration ? "" : "  -> NO vibration in this browser"}`);
 Input.onGamepadDisconnected = (pad) => log(`disconnected: ${pad.id}`);
 document.querySelector("#vibrate").onclick = () => log(`vibrate: ${Input.vibrate({ duration: 500, strong: 1, weak: 1 })} gamepad(s) asked`);
 document.querySelector("#stop").onclick = () => Input.stopVibration();
+// Manual assignment: player 1 takes the gamepad of player 2 and the other way round
+document.querySelector("#swap").onclick = () => {
+  const [p1, p2] = Input.players;
+  const a = p1.pad, b = p2.pad;
+  p1.pad = null; p2.pad = null;
+  if (b !== null) p1.pad = b;
+  if (a !== null) p2.pad = a;
+  log(`swapped: player 1 -> ${p1.pad}, player 2 -> ${p2.pad}`);
+};
 
 cam.onUpdate = () => {
-  if (Input.wasPressed("PadSouth")) log(`PadSouth -> vibrate: ${Input.vibrate({ duration: 200, strong: 0.8, weak: 0.4 })} gamepad(s) asked`);
+  for (const player of Input.players)
+    if (player.wasPressed("PadSouth")) log(`player ${player.number} PadSouth -> vibrate: ${player.vibrate({ duration: 200, strong: 0.8, weak: 0.4 })} gamepad(s) asked`);
   if (Input.pressed.length) log(`pressed: ${Input.pressed.join(", ")}`);
   const f = (v) => v.toFixed(2);
   const l = Input.stick("left"), r = Input.stick("right");
@@ -47,6 +63,11 @@ cam.onUpdate = () => {
     `Left stick: ${f(l.x)}, ${f(l.y)}   Right stick: ${f(r.x)}, ${f(r.y)}`,
     `L2: ${f(Input.value("PadL2"))}   R2: ${f(Input.value("PadR2"))}`,
   ].join("\n");
+  playersBox.textContent = Input.players.map((p) => {
+    const s = p.stick("left");
+    return `Player ${p.number}: ${p.connected ? `pad ${p.pad} (${p.gamepad.id})` : "no gamepad"}${p.keyboard ? " + keyboard" : ""}` +
+      `   held: ${PAD.filter((code) => p.isDown(code)).join(", ") || "-"}   left stick: ${f(s.x)}, ${f(s.y)}`;
+  }).join("\n");
 };
 
 cam.postProcess = (camera) => {

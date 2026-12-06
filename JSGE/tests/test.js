@@ -2278,7 +2278,7 @@ await test('gamepad', async () => {
         slots[0] = xbox;
         await frame(cam);
         check('manette : connexion signalée (reconnue), bouton lu dès la frame', events.length === 1 && events[0][0] === '+' &&
-            JSON.stringify(events[0][1]) === '{"index":0,"id":"Xbox Controller (STANDARD GAMEPAD)","standard":true,"vibration":true}' && events[0][2] === true &&
+            JSON.stringify(events[0][1]) === '{"index":0,"id":"Xbox Controller (STANDARD GAMEPAD)","standard":true,"vibration":true,"player":1}' && events[0][2] === true &&
             JSON.stringify(Input.gamepads) === JSON.stringify([events[0][1]]), JSON.stringify(events));
         check('manette : bouton appuyé une frame, tenu', Input.isDown('PadSouth') && Input.wasPressed('PadSouth') && Input.down.includes('PadSouth'));
         await frame(cam);
@@ -2387,6 +2387,110 @@ await test('gamepad', async () => {
         delete navigator.getGamepads; // The own property hid the one of Navigator.prototype
         slots = [null, null, null, null];
         await frame(cam);
+        Input.onGamepadConnected = null;
+        Input.onGamepadDisconnected = null;
+        Input.bindings = {};
+        cam.deleteCamera(cam);
+    }
+});
+
+await test('gamepad players', async () => {
+    const c = makeCanvas(40, 20, 'gamepad players');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 40, height: 20 } });
+    const effects = [];
+    const makePad = (index, id) => ({
+        index, id, mapping: 'standard', connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0],
+        vibrationActuator: { playEffect: () => { effects.push(index); return Promise.resolve('complete'); }, reset: () => Promise.resolve('complete') },
+    });
+    let slots = [null, null, null, null];
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => slots.map((pad) => pad && { ...pad, buttons: pad.buttons.map((b) => ({ ...b })), axes: [...pad.axes] }) });
+    const press = (pad, i, value = 1) => { pad.buttons[i] = { pressed: value >= 0.1, value }; };
+    const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code }));
+    const events = [];
+    const [p1, p2, p3, p4] = Input.players;
+    try {
+        Input.players.forEach((p) => { p.pad = null; p.keyboard = p.number === 1; });
+        Input.onGamepadConnected = (info) => events.push(['+', info.id, info.player]);
+        Input.onGamepadDisconnected = (info) => events.push(['-', info.id, info.player]);
+        await sleep(1100);
+        await frame(cam);
+        // Connection order, not browser index
+        const b = makePad(1, 'Pad B'), a = makePad(0, 'Pad A');
+        slots[1] = b;
+        await frame(cam);
+        slots[0] = a;
+        await frame(cam);
+        check('joueurs : manettes données dans l\'ordre de connexion', Input.player(1) === p1 && p1.pad === 1 && p2.pad === 0 && p1.connected && p2.connected &&
+            !p3.connected && p2.gamepad.id === 'Pad A' && p2.gamepad.player === 2 && JSON.stringify(events) === '[["+","Pad B",1],["+","Pad A",2]]', JSON.stringify(events));
+        // Each player reads its gamepad only; Input merges them
+        Input.bind('jump', ['Space', 'PadSouth']);
+        press(a, 0);
+        a.axes = [-1, 0, 0, 0];
+        await frame(cam);
+        check('joueurs : chacun sa manette (isDown, wasPressed, axis, stick)', p2.isDown('jump') && p2.wasPressed('PadSouth') && !p1.isDown('jump') &&
+            Input.isDown('jump') && p2.axis('PadLStickLeft', 'PadLStickRight') === -1 && p1.axis('PadLStickLeft', 'PadLStickRight') === 0 &&
+            p2.stick().x === -1 && p1.stick().x === 0 && p2.value('PadSouth') === 1);
+        press(a, 0, 0);
+        a.axes = [0, 0, 0, 0];
+        await frame(cam);
+        check('joueurs : relâché', p2.wasReleased('jump') && !p2.isDown('jump'));
+        // The keyboard is player 1's; a player's own bindings
+        key('keydown', 'Space');
+        await frame(cam);
+        const keyboard = p1.isDown('jump') && p1.wasPressed('jump') && !p2.isDown('jump');
+        key('keyup', 'Space');
+        p2.bind('jump', ['ShiftRight', 'PadSouth']);
+        key('keydown', 'ShiftRight');
+        await frame(cam);
+        check('joueurs : clavier au joueur 1, liaisons propres au joueur 2', keyboard && p2.isDown('jump') && !p1.isDown('jump') &&
+            p2.value('jump') === 1 && JSON.stringify(p2.keysOf('jump')) === '["ShiftRight","PadSouth"]' && p1.keysOf('jump') === null);
+        key('keyup', 'ShiftRight');
+        p2.unbind('jump');
+        p2.keyboard = true;
+        key('keydown', 'Space');
+        await frame(cam);
+        check('joueurs : keyboard true', p2.isDown('jump'));
+        key('keyup', 'Space');
+        p2.keyboard = false;
+        // Vibration of its gamepad
+        const asked = p1.vibrate({ duration: 50 });
+        check('joueurs : vibration de sa manette', asked === 1 && JSON.stringify(effects) === '[1]' && p3.vibrate() === 0);
+        // Disconnected: the player keeps its place, the same gamepad takes it back
+        slots[0] = null;
+        await frame(cam);
+        const gone = !p2.connected && p2.pad === null && p2.gamepad === null && !p2.isDown('PadSouth');
+        const c3 = makePad(0, 'Pad C');
+        slots[0] = c3;
+        await frame(cam);
+        slots[2] = makePad(2, 'Pad A');
+        await frame(cam);
+        check('joueurs : déconnectée, sa place gardée, reprise par la même manette', gone && p3.pad === 0 && p2.pad === 2 && p2.gamepad.id === 'Pad A' &&
+            JSON.stringify(events.slice(2)) === '[["-","Pad A",2],["+","Pad C",3],["+","Pad A",2]]', JSON.stringify(events.slice(2)));
+        // Given by hand
+        p4.pad = 0;
+        check('joueurs : manette donnée à la main (prise à son joueur)', p4.pad === 0 && p3.pad === null && p4.gamepad.id === 'Pad C');
+        // Focus lost: released, not pressed again while held
+        press(b, 0);
+        await frame(cam);
+        const held = p1.isDown('PadSouth');
+        window.dispatchEvent(new Event('blur'));
+        await frame(cam);
+        const released = !p1.isDown('PadSouth') && p1.wasReleased('PadSouth');
+        await frame(cam);
+        check('joueurs : perte du focus, bouton relâché et pas rappuyé', held && released && !p1.isDown('PadSouth') && !p1.wasPressed('PadSouth'));
+        press(b, 0, 0);
+        await frame(cam);
+        press(b, 0);
+        await frame(cam);
+        check('joueurs : rappuyé après relâchement', p1.wasPressed('PadSouth'));
+        check('joueurs : valeurs invalides refusées', throws(() => Input.player(0)).includes('1 to 4') && throws(() => Input.player(5)).includes('1 to 4') &&
+            throws(() => { p1.pad = 9; }).includes('9') && throws(() => { p1.keyboard = 1; }).includes('boolean') && throws(() => p1.stick('up')).includes('stick'));
+    } finally {
+        delete navigator.getGamepads;
+        slots = [null, null, null, null];
+        await frame(cam);
+        Input.players.forEach((p) => { p.pad = null; p.keyboard = p.number === 1; ['jump'].forEach((a) => p.unbind(a)); });
         Input.onGamepadConnected = null;
         Input.onGamepadDisconnected = null;
         Input.bindings = {};
