@@ -6,6 +6,7 @@ import { SpatialGrid } from "./spatialGrid.js";
 import { Input } from "./input.js";
 import { TouchControls } from "./touchControls.js";
 import { FrameStats } from "./frameStats.js";
+import { drawCameraHitboxes } from "./debugDraw.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -15,6 +16,9 @@ class Camera {
     static _gridMin = 32;
     // Frame counters for the developer tools (JSGEE Stats overlay). Internal: set _stats.enabled to collect them
     static get _stats(){ return FrameStats; }
+    // Debug drawing for the developer tools (JSGEE editor): hitboxes: true draws the hitboxes over the scenes. Internal,
+    // never set it in a game
+    static _debug = { hitboxes: false };
     #canvas;
     #ctx;
     #cameraCanvas;
@@ -372,6 +376,14 @@ class Camera {
                 for(const item of drawAfterLight){
                     item._processDraw(this);
                 }
+                this.#removeScroll();
+            }
+            if(Camera._debug.hitboxes){
+                this.#applyScroll();
+                const objects = [];
+                this.#scenes.forEach((scene)=>scene.forEach((item)=>objects.push(item.el)));
+                this.#drawList.forEach((item)=>objects.push(item.el));
+                drawCameraHitboxes(this, objects);
                 this.#removeScroll();
             }
             if(this.#childCameras.length){ // Draw the childCamera to the main camera's canvas

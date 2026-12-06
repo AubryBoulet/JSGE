@@ -26,6 +26,7 @@ class Entity {
     #blocked = {left: false, right: false, top: false, bottom: false}; // Sides stopped by an obstacle during the last update
     #blockers = new Set(); // Elements that stopped the entity during the last update (their onCollision is called)
     #blockingEntities = new Set(); // Entities that stopped this one during its last update (count as a collision)
+    #contact = false; // An onCollision was called for it during its last update (debug drawing of the hitboxes)
     #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
     #plane = 0; // Entities block each other only on the same plane
     #oneWay = null; // Side the entity blocks the other entities from (see elevation), null: every side
@@ -328,6 +329,7 @@ class Entity {
         this.#blocked = {left: false, right: false, top: false, bottom: false};
         this.#blockers.clear();
         this.#blockingEntities.clear();
+        this.#contact = false;
         this.#forgetCameras();
         if(this.#anchor){
             placeEntity(this, this.#anchor);
@@ -600,6 +602,7 @@ class Entity {
             if(Entity.#isColliding(this, el) || (el instanceof Entity && (this.#blockingEntities.has(el) || el.#blockingEntities.has(this)))) {
                 // Collision detected!
                 if(onCollision && typeof onCollision === 'function') {
+                    this.#contact = true;
                     if(FrameStats.enabled) FrameStats.contacts++;
                     FrameStats.script(onCollision, el);
                 }
@@ -639,6 +642,7 @@ class Entity {
                         ? this.#blockingEntities.has(other) || other.#blockingEntities.has(this)
                         : this.#blockers.has(other));
                     if(!touching) continue;
+                    this.#contact = true;
                     if(FrameStats.enabled) FrameStats.contacts++;
                     FrameStats.script(this.#onCollision, this, other);
                     if(this.#destroyed) return; // Destroyed by its own collision
@@ -666,6 +670,7 @@ class Entity {
             if(tested.has(elem)) return;
             tested.add(elem);
             if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
+            this.#contact = true;
             if(FrameStats.enabled) FrameStats.contacts++;
             FrameStats.script(elem.onCollision, this, elem);
         };
@@ -698,6 +703,9 @@ class Entity {
     get hitBox(){
         return Entity.#hitBox(this);
     }
+    // An onCollision was called for it during its last update; destroyed (internal use: debug drawing)
+    get _contact(){ return this.#contact; }
+    get _destroyed(){ return this.#destroyed; }
     static #isColliding(a, b){
         const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
         return A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top;

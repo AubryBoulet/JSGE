@@ -3699,6 +3699,42 @@ await test('frame stats', async () => {
     }
 });
 
+// ---------------------------------------------------------------- Hitboxes debug drawing (JSGEE editor)
+await test('hitboxes debug', async () => {
+    const c = makeCanvas(200, 120, 'hitboxes debug');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 120 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const dark = (w, h) => rectSprite(w, h, '#000');
+    const floor = GameElement.create({ sprite: dark(200, 10) }); floor.position = { x: 0, y: 100 };
+    const decor = GameElement.create({ sprite: dark(20, 20) }); decor.position = { x: 150, y: 10 }; decor.elevation = 0;
+    const platform = GameElement.create({ sprite: dark(40, 10) }); platform.position = { x: 100, y: 50 }; platform.oneWay = 'top';
+    const coin = GameElement.create({ sprite: dark(8, 8) }); coin.position = { x: 50, y: 92 }; coin.elevation = 0; coin.group = 'coins';
+    const hero = Entity.create({ sprite: dark(8, 8), position: { x: 50, y: 92 }, physic: true, blockedAt: 1, gravity: { y: 1 },
+        collidesWith: ['coins'], onCollision: () => {} });
+    const tileset = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 } } });
+    const map = TileMap.create({ tileset, columns: 20, rows: 12 });
+    map.fill(1, { column: 2, columns: 1, row: 2, rows: 1 }); // Cell (20, 20) - (30, 30)
+    scene.add(map); scene.add(floor); scene.add(decor); scene.add(platform); scene.add(coin); scene.add(hero);
+    const draw = () => frame(cam, () => scene.draw(cam));
+    await draw(); await draw();
+    check('hitboxes : rien sans le mode debug', eq(px(c, 30, 100), BLACK) && eq(px(c, 150, 10), BLACK));
+    Camera._debug.hitboxes = true;
+    try {
+        await draw();
+        const near = (x, y, color) => eq(px(c, x, y), color);
+        check('hitboxes : obstacle rouge', near(30, 100, [255, 92, 92, 255]), px(c, 30, 100));
+        check('hitboxes : décor gris pointillé', near(152, 10, [154, 154, 154, 255]) && near(156, 10, BLACK), `${px(c, 152, 10)} ${px(c, 156, 10)}`);
+        check('hitboxes : sens unique, côté bloquant épais', near(120, 49, [255, 92, 92, 255]) && near(120, 50, [255, 92, 92, 255]) && near(120, 60, BLACK), `${px(c, 120, 49)} ${px(c, 120, 50)}`);
+        check('hitboxes : cellule bloquante de la TileMap', near(25, 20, [255, 92, 92, 255]) && near(25, 25, BLACK), `${px(c, 25, 20)} ${px(c, 25, 25)}`);
+        check('hitboxes : entité bloquée (côté jaune) et en contact (remplie)', hero._contact && near(54, 99, [255, 216, 77, 255]) &&
+            near(53, 95, [23, 49, 77, 255]), `${px(c, 54, 99)} ${px(c, 53, 95)}`);
+    } finally {
+        Camera._debug.hitboxes = false;
+        hero.destroy();
+        cam.deleteCamera(cam);
+    }
+});
+
 // ---------------------------------------------------------------- Frame rate on every screen
 await test('frame rate', async () => {
     const c = makeCanvas(20, 20, 'frame rate');
