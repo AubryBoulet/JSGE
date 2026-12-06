@@ -5,6 +5,7 @@ import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
 import { Input } from "./input.js";
 import { TouchControls } from "./touchControls.js";
+import { FrameStats } from "./frameStats.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -12,6 +13,8 @@ class Camera {
     // Groups of at least this many objects get a spatial grid for the collisions (smaller ones: every object is
     // tested, it is faster). Internal: tests may change it
     static _gridMin = 32;
+    // Frame counters for the developer tools (JSGEE Stats overlay). Internal: set _stats.enabled to collect them
+    static get _stats(){ return FrameStats; }
     #canvas;
     #ctx;
     #cameraCanvas;
@@ -314,10 +317,11 @@ class Camera {
                 this.#updateVisibleElements();
             // Process onUpdate function
             if(typeof this.#onUpdate === 'function'){
-                this.#onUpdate();
+                if(FrameStats.enabled) FrameStats.run('scripts', ()=>this.#onUpdate());
+                else this.#onUpdate();
             }
             // Process the onUpdate of the scenes drawn in this camera
-            this.#drawnScenes.forEach((scene)=>scene._update());
+            this.#drawnScenes.forEach((scene)=>FrameStats.enabled ? FrameStats.run('scripts', ()=>scene._update()) : scene._update());
             // World space drawing (affected by scrolling)
             this.#applyScroll();
             // Process scenes drawing
@@ -548,6 +552,11 @@ class Camera {
             if(el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
             if(el.gravity) this.#fallers.push(el);
         });
+        if(FrameStats.enabled){
+            this.#scenes.forEach((scene)=>scene.forEach((item)=>FrameStats.countObject(item.el)));
+            this.#drawList.forEach(({el})=>FrameStats.countObject(el));
+            this.#obstacles.forEach((el)=>FrameStats.countObstacle(el));
+        }
         this.#childCameras.forEach((childCamera)=>childCamera.#updateVisibleElements());
     }
     /**

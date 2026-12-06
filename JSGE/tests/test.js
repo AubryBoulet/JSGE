@@ -3657,6 +3657,48 @@ await test('moving platforms', async () => {
     function at(e) { return `${e.position.x},${e.position.y}`; }
 });
 
+// ---------------------------------------------------------------- Frame counters (JSGEE Stats overlay)
+await test('frame stats', async () => {
+    const stats = Camera._stats;
+    const c = makeCanvas(200, 120, 'frame stats');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 120 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+    const floor = GameElement.create({ sprite: rectSprite(200, 10) }); floor.position = { x: 0, y: 100 }; floor.elevation = 1;
+    const far = GameElement.create({ sprite: rectSprite(10, 10) }); far.position = { x: 500, y: 10 };
+    const coin = GameElement.create({ sprite: rectSprite(8, 8, 'yellow') }); coin.position = { x: 50, y: 92 }; coin.group = 'coins';
+    let contacts = 0;
+    const hero = Entity.create({ sprite: rectSprite(8, 8, 'blue'), position: { x: 50, y: 92 }, physic: true, blockedAt: 1, gravity: { y: 1 },
+        collidesWith: ['coins'], onCollision: () => { contacts++; busy(3); } });
+    const label = Button.create({ value: 'ok', dimensions: { width: 40, height: 20 }, position: { x: 10, y: 10 } });
+    scene.add(floor); scene.add(far); scene.add(coin); scene.add(hero); scene.add(label);
+    cam.onUpdate = () => busy(2);
+    // Off: nothing counted
+    stats.enabled = false;
+    stats.reset();
+    await frame(cam, () => scene.draw(cam));
+    check('stats : rien compté si désactivé', stats.objects.entities === 0 && stats.tests === 0 && stats.times.scripts === 0);
+    stats.enabled = true;
+    try {
+        await frame(cam, () => scene.draw(cam)); // The hero lands
+        stats.reset();
+        await frame(cam, () => scene.draw(cam));
+        const s = stats.snapshot();
+        check('stats : objets par type', s.objects.entities === 1 && s.objects.elements === 3 && s.objects.gadgets === 1, JSON.stringify(s.objects));
+        check('stats : dessinés (hors vue exclus)', s.drawn.entities === 1 && s.drawn.elements === 2 && s.drawn.gadgets === 1, JSON.stringify(s.drawn));
+        check('stats : obstacles (élévation 1 par défaut des éléments)', s.obstacles === 3, s.obstacles);
+        check('stats : tests, contacts, blocages', s.tests >= 1 && s.contacts === 1 && s.blocking === 1 && contacts >= 1, JSON.stringify(s));
+        // onCollision (3 ms) runs inside the physics of the hero: counted as scripts, with the camera onUpdate (2 ms)
+        check('stats : temps des scripts exclusif', s.times.scripts >= 4.5 && s.times.physics < 3, JSON.stringify(s.times));
+        check('stats : Sound._playing', Sound._playing === 0);
+    } finally {
+        stats.enabled = false;
+        stats.reset();
+        [hero].forEach((e) => e.destroy());
+        cam.deleteCamera(cam);
+    }
+});
+
 // ---------------------------------------------------------------- Frame rate on every screen
 await test('frame rate', async () => {
     const c = makeCanvas(20, 20, 'frame rate');

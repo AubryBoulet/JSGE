@@ -1,6 +1,7 @@
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
+import { FrameStats } from "./frameStats.js";
 
 class GameElement {
     #sprite;
@@ -160,7 +161,7 @@ class GameElement {
         }
         if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
         if(this.#onUpdate){
-            this.#onUpdate(this);
+            FrameStats.script(this.#onUpdate, this);
             if(this.#destroyed) return;
             if(typeof this.group === 'string') cam._objectMoved(this); // Moved by its behaviour: its place in the spatial grids
             cam._obstacleMoved(this);

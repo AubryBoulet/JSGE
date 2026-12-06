@@ -1,6 +1,7 @@
 import { Text } from "./text.js";
 import { Camera } from "./camera.js";
 import { deprecatedAlias, checkName, compact, defineObjectMeta } from "./options.js";
+import { FrameStats } from "./frameStats.js";
 
 /* ------------------------------------------------------------------
    Normalisation des valeurs de style.
@@ -296,6 +297,7 @@ class Gadget {
         const drawX = this.position.x - this.#shadowOffset.x;
         const drawY = this.position.y - this.#shadowOffset.y;
         if (!cam._isInView(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
+        if (FrameStats.enabled) FrameStats.countDrawn('gadgets');
         if (this.#textValue && this.#textValue._update()) this.#dirty = true;
         this.#lastCam = cam;
         this.#lastFrameId = cam._frameId;

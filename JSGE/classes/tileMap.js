@@ -1,6 +1,7 @@
 import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta } from "./options.js";
+import { FrameStats } from "./frameStats.js";
 
 // Number of a cell without tile
 const EMPTY = -1;
@@ -424,6 +425,7 @@ class TileMap {
         const right = Math.min(this.#columns - 1, Math.floor((scrollX + width - this.#position.x) / cellWidth));
         const bottom = Math.min(this.#rows - 1, Math.floor((scrollY + height - this.#position.y) / cellHeight));
         if (left > right || top > bottom) return;
+        if (FrameStats.enabled) FrameStats.countDrawn('tilemaps');
         const ctx = cam.cameraCtx;
         ctx.save();
         ctx.imageSmoothingEnabled = cam.smoothing && this.#smoothing;

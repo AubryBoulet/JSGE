@@ -1,6 +1,7 @@
 import { GameElement } from "./element.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName } from "./options.js";
+import { FrameStats } from "./frameStats.js";
 
 function checkCallback(callback, name){
     if(callback !== null && typeof callback !== 'function')
@@ -132,7 +133,7 @@ class Scene {
     // Called by the camera on each of its frames (internal use)
     _update(){
         this.#checkBounds();
-        if(this.#onUpdate) this.#onUpdate(this);
+        if(this.#onUpdate) FrameStats.script(this.#onUpdate, this);
     }
     // Destroy the entities entirely out of the bounds, call onLeaveBounds once per exit (entities and GameElements)
     #checkBounds(){

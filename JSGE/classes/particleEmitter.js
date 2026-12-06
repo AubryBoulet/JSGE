@@ -2,6 +2,7 @@ import {Particle} from "./particle.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, defineObjectMeta, copyMeta } from "./options.js";
 import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
 import { Entity } from "./entity.js";
+import { FrameStats } from "./frameStats.js";
 class ParticleEmitter {
     #position={x:0,y:0} // Position of the emitter in the world
     #acceleration={x:0,y:0} // Acceleration added to the particles velocity on each frame
@@ -148,6 +149,7 @@ class ParticleEmitter {
             this.#position.y = point.y;
         }
         this.#updateEmission(cam);
+        if (FrameStats.enabled) FrameStats.particles += this.#particles.length;
         const toRemove = new Set(); // A Set avoids removing the same index twice
         this.#particles.forEach((particle, index) => {
             particle.x += particle.vx;

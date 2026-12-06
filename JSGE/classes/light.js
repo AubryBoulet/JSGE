@@ -6,6 +6,7 @@
 import { applyOptions, checkOptions, checkName, defineObjectMeta, exportAssigns, compact, cloneState, copyState } from "./options.js";
 import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
 import { Entity } from "./entity.js";
+import { FrameStats } from "./frameStats.js";
 
 const DEFAULTS = { radius: 100, color: null, gradient: null, angleRange: 360, direction: 0, softness: 0 };
 
@@ -151,7 +152,7 @@ class Light {
     _processDraw(cam) {
         if (this.#destroyed) return;
         if (this.#onUpdate) {
-            this.#onUpdate(this);
+            FrameStats.script(this.#onUpdate, this);
             if (this.#destroyed) return;
         }
         if (this.#anchor) {

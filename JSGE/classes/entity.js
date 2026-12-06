@@ -4,6 +4,7 @@ import {GameElement} from './element.js'
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 import { checkAnchor, placeEntity, anchorJSON } from "./anchor.js";
+import { FrameStats } from "./frameStats.js";
 class Entity {
     #sprite;
     #position;
@@ -313,10 +314,14 @@ class Entity {
         this.#physics.push({entity:entity,onCollision:onCollision});
     }
     update() {
+        if(FrameStats.enabled) return FrameStats.run('physics', ()=>this.#update());
+        this.#update();
+    }
+    #update() {
         if(!this.#carriedFrom) this.#carriedFrom = {x: this.position.x, y: this.position.y}; // First update: its move counts from here
         if(this.#anchor) for(const [cam] of this.#cameras) this.#anchor.to._updateInFrame(cam); // The parent moves first
         if(this.#onUpdate){
-            this.#onUpdate(this);
+            FrameStats.script(this.#onUpdate, this);
             if(this.#destroyed) return; // Destroyed by its own behaviour: no move this frame
         }
         if(this.sprite.animate && !this.currentAnimation) throw new Error('You must set a currentAnimation first')
@@ -333,6 +338,8 @@ class Entity {
             this.#move('y', this.#delta('y'));
             this.#fall();
         }
+        if(FrameStats.enabled && (this.#blocked.left || this.#blocked.right || this.#blocked.top || this.#blocked.bottom))
+            FrameStats.blocking++;
         this.#updateDropping();
         this.#carryRiders();
         if(this.sprite.animate) this.#updateAnimationFrame();
@@ -588,11 +595,13 @@ class Entity {
             const el = elem.entity
             const onCollision = elem.onCollision
             if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
+            if(FrameStats.enabled) FrameStats.tests++;
             // Check if the entity is colliding with another entity or element (an entity blocking the other one touches it)
             if(Entity.#isColliding(this, el) || (el instanceof Entity && (this.#blockingEntities.has(el) || el.#blockingEntities.has(this)))) {
                 // Collision detected!
                 if(onCollision && typeof onCollision === 'function') {
-                    onCollision(el);
+                    if(FrameStats.enabled) FrameStats.contacts++;
+                    FrameStats.script(onCollision, el);
                 }
             }
         })
@@ -625,11 +634,13 @@ class Entity {
                     tested.add(other);
                     // Removed during this frame (a coin picked up by another entity...)
                     if(other instanceof Entity ? other.#destroyed : !other._inScene) continue;
+                    if(FrameStats.enabled) FrameStats.tests++;
                     const touching = Entity.#isColliding(this, other) || (other instanceof Entity
                         ? this.#blockingEntities.has(other) || other.#blockingEntities.has(this)
                         : this.#blockers.has(other));
                     if(!touching) continue;
-                    this.#onCollision(this, other);
+                    if(FrameStats.enabled) FrameStats.contacts++;
+                    FrameStats.script(this.#onCollision, this, other);
                     if(this.#destroyed) return; // Destroyed by its own collision
                     // The callback may have moved it (sent back somewhere...) or other objects: the objects near it now,
                     // after this one in the group (the order of the group stays the order of the tests)
@@ -655,10 +666,12 @@ class Entity {
             if(tested.has(elem)) return;
             tested.add(elem);
             if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
-            elem.onCollision(this, elem);
+            if(FrameStats.enabled) FrameStats.contacts++;
+            FrameStats.script(elem.onCollision, this, elem);
         };
         this.#cameras.forEach((frameId, cam)=>{
             cam._visibleElements.forEach((elem)=>{
+                if(FrameStats.enabled && elem.onCollision) FrameStats.tests++;
                 if(Entity.#isColliding(this, elem) || this.#blockers.has(elem)) touch(elem);
             });
         });

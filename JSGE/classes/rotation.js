@@ -4,6 +4,8 @@
 // The hitbox keeps its size and orientation: it only follows its center, rotated around the origin
 // (a hitbox centered on the origin does not move).
 
+import { FrameStats } from "./frameStats.js";
+
 /**
  * Bring an angle in degrees into [0, 360[
  */
@@ -85,6 +87,7 @@ function drawSprite(camera, obj, dimension, position) {
     const bounds = drawBounds(obj, position.x, position.y, position.width, position.height);
     if (!camera._isInView(bounds.x, bounds.y, bounds.width, bounds.height))
         return;
+    if (FrameStats.enabled) FrameStats.countDrawn(obj.constructor.jsonType === 'Entity' ? 'entities' : 'elements');
     const ctx = camera.cameraCtx;
     const opacity = obj.opacity ?? 1;
     const transformed = obj.angle || obj.flippedX || obj.flippedY || opacity < 1;

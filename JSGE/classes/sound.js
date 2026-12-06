@@ -276,6 +276,12 @@ class Sound {
     }
 
     /** Stop every playback of every sound (a game over, a change of level...) */
+    // Number of playbacks playing now (internal use: the Stats overlay of the JSGEE editor)
+    static get _playing() {
+        let count = 0;
+        Sound.#all.forEach((sound) => sound.#playbacks.forEach((playback) => { if (playback.playing) count++; }));
+        return count;
+    }
     static stopAll() {
         [...Sound.#all].forEach((sound) => sound.stop());
     }
