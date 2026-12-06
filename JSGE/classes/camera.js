@@ -4,6 +4,7 @@ import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, comp
 import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
 import { Input } from "./input.js";
+import { TouchControls } from "./touchControls.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -52,6 +53,7 @@ class Camera {
     #lightEngine= false;
     #lightOption = null; // {color, zOrder}: the night made by the light option (see light), null: none
     #frameLights = []; // Light objects drawn during the current frame (given to the light engine)
+    #touchControls = null; // TouchControls drawn over the camera (see touchControls), null: none
     #onMouseMove;
     #onUpdate;
     #postProcess;
@@ -102,6 +104,7 @@ class Camera {
      * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
      * @param {boolean} options.smoothing - Smooth the images drawn scaled or rotated, false to keep sharp pixels (pixel art)
      * @param {object} options.light - The night: {color, zOrder} (default null: no night), the Light objects of the scenes are cut in it (see light)
+     * @param {object} options.touchControls - Touch buttons and sticks drawn over the camera: {visible, opacity, controls} (default null, see touchControls)
      *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
      * @param {Function} options.onUpdate - Called on every new frame, before drawing
      * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
@@ -130,7 +133,7 @@ class Camera {
             camera.smoothing = parent.smoothing;
         }
         return applyOptions(camera, options,
-            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'light', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'light', 'touchControls', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
             ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
     }
     /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
@@ -158,6 +161,7 @@ class Camera {
             targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
             smoothing: this.#smoothing,
             light: this.light ?? undefined,
+            touchControls: this.#touchControls ? this.#touchControls.toJSON() : undefined,
             follow: this.#follow ? {
                 entity: this.#follow.entity.name,
                 deadZone: {...this.#follow.deadZone},
@@ -375,6 +379,11 @@ class Camera {
             if(this.#postProcess && typeof this.#postProcess === 'function'){
                 this.#postProcess(this);
             }
+            // Touch controls: over everything
+            if(this.#touchControls){
+                if(this.#touchControls._shown) this.#touchControls._draw(this.cameraCtx);
+                else this.#touchControls._hidden();
+            }
             // Draw the camera canvas to the main canvas
             if(this.#childCamera === false) {
                 this.ctx.drawImage(this.cameraCanvas, this.position.x, this.position.y);
@@ -415,6 +424,27 @@ class Camera {
     get light() {
         return this.#lightOption ? { ...this.#lightOption } : null;
     }
+    /**
+     * Touch buttons and sticks drawn over the camera, pressed with the fingers: they give input codes like keys (a
+     * button its code, "TouchA"; the sticks "TouchLStickLeft"... see Input). Set {visible, opacity, controls} or null.
+     * visible: "auto" (default: shown on touch screens only), "always" (also on a computer, the mouse presses them), "never".
+     * opacity: 0 to 1 (default 0.5).
+     * controls: buttons {type: "button", code, label, anchor, offset, radius, color, visible} and at most two sticks
+     * {type: "stick", side: "left" | "right", mode: "floating" (default: appears under the thumb, in the whole camera
+     * or in its half with two sticks) | "fixed", anchor, offset, radius, color, visible}. anchor: "bottom-right",
+     * "top-left", "center"... the point of the camera the offset {x, y} goes from (toward the inside of the camera).
+     * Get: the TouchControls (visible, opacity, controls, setVisible(id, visible)...), null without controls.
+     */
+    set touchControls(value) {
+        if(this.#touchControls){
+            this.#touchControls._releaseAll();
+            this.#touchControls._hidden();
+        }
+        this.#touchControls = value === null ? null : new TouchControls(this, value);
+    }
+    get touchControls() {
+        return this.#touchControls;
+    }
     /** Old way to make the night (see the light option): a new light engine, black, returned to add LightEmitters to it */
     initMaskLightEngine() {
         this.#lightOption = null;
@@ -427,6 +457,8 @@ class Camera {
     #setListeners() {
     if (Camera.mouseEvent) return;
     Camera.mouseEvent = true;
+    // The touch controls of the cameras are pressed through Input (a finger on a control is not a MouseLeft)
+    Input._setTouchLayers(() => Camera.cameras.map((cam) => cam.#touchControls).filter(Boolean));
     // Update the mouse position of every camera from a pointer event
     const updatePointer = (e) => {
         Camera.cameras.forEach((cam) => {

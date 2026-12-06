@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSGE - touch controls manual test</title>
+<style>
+  body { background: #22223b; color: white; font: 16px sans-serif; margin: 20px; }
+  button, select { font-size: 16px; margin-right: 8px; }
+  canvas { display: block; margin: 10px 0; max-width: 100%; }
+  pre { background: #11111f; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Touch controls manual test</h1>
+<p>
+  <select id="layout">
+    <option value="buttons">Stick + buttons A / B</option>
+    <option value="sticks">Two sticks (shooter)</option>
+  </select>
+  <select id="mode">
+    <option value="floating">Floating sticks</option>
+    <option value="fixed">Fixed sticks</option>
+  </select>
+  <select id="visible">
+    <option value="always">visible: always</option>
+    <option value="auto">visible: auto</option>
+    <option value="never">visible: never</option>
+  </select>
+</p>
+<canvas id="canvas" width="800" height="400"></canvas>
+<pre id="state"></pre>
+<script type="module">
+// Manual test of the touch controls with the mouse (visible "always"): serve the parent folder of JSGE
+// (python3 -m http.server) and open /JSGE/tests/touch.html
+import { Camera, Scene, Input } from "../jsge.js";
+
+const canvas = document.querySelector("#canvas");
+const cam = Camera.create({ canvas, dimensions: { width: 800, height: 400 }, backgroundColor: "#11111f" });
+const scene = Scene.create();
+const state = document.querySelector("#state");
+const choice = (id) => document.querySelector(id).value;
+
+function layout() {
+  const mode = choice("#mode");
+  const controls = choice("#layout") === "buttons" ? [
+    { type: "stick", side: "left", mode },
+    { type: "button", code: "TouchA", label: "A", offset: { x: 70, y: 110 }, radius: 40, color: "#90be6d" },
+    { type: "button", code: "TouchB", label: "B", offset: { x: 160, y: 60 }, radius: 40, color: "#f94144" },
+    { type: "button", code: "TouchPause", label: "II", anchor: "top-right", offset: { x: 40, y: 40 }, radius: 24 },
+  ] : [
+    { type: "stick", side: "left", mode },
+    { type: "stick", side: "right", mode, color: "#f9c74f" },
+  ];
+  cam.touchControls = { visible: choice("#visible"), controls };
+}
+document.querySelectorAll("select").forEach((select) => select.addEventListener("change", layout));
+layout();
+
+// The same actions work with the keyboard, a gamepad and the touch controls
+Input.bindings = {
+  left: ["ArrowLeft", "KeyA", "PadLStickLeft", "TouchLStickLeft"],
+  right: ["ArrowRight", "KeyD", "PadLStickRight", "TouchLStickRight"],
+  up: ["ArrowUp", "KeyW", "PadLStickUp", "TouchLStickUp"],
+  down: ["ArrowDown", "KeyS", "PadLStickDown", "TouchLStickDown"],
+  jump: ["Space", "PadSouth", "TouchA"],
+  fire: ["KeyX", "PadWest", "TouchB"],
+};
+
+const player = { x: 400, y: 200, jump: 0 };
+const shots = [];
+let log = [];
+
+cam.onUpdate = () => {
+  player.x = Math.max(20, Math.min(780, player.x + Input.axis("left", "right") * 5));
+  player.y = Math.max(20, Math.min(380, player.y + Input.axis("up", "down") * 5));
+  if (Input.wasPressed("jump")) player.jump = 20;
+  if (player.jump > 0) player.jump--;
+  const aim = Input.stick("right");
+  if (Input.wasPressed("fire")) shots.push({ x: player.x, y: player.y, dx: 8, dy: 0 });
+  if (Math.hypot(aim.x, aim.y) > 0.3 && Math.random() < 0.3) shots.push({ x: player.x, y: player.y, dx: aim.x * 8, dy: aim.y * 8 });
+  shots.forEach((shot) => { shot.x += shot.dx; shot.y += shot.dy; });
+  shots.splice(0, shots.length, ...shots.filter((shot) => shot.x > 0 && shot.x < 800 && shot.y > 0 && shot.y < 400));
+  if (Input.wasPressed("TouchPause")) log.unshift("Pause pressed");
+  if (Input.wasPressed("MouseLeft")) log.unshift("MouseLeft pressed (not on a control)");
+  log = log.slice(0, 5);
+  const f = (v) => v.toFixed(2);
+  const l = Input.stick("left"), r = Input.stick("right");
+  state.textContent = [
+    `Shown: ${cam.touchControls.shown}`,
+    `Held: ${Input.down.join(", ") || "-"}`,
+    `Left stick: ${f(l.x)}, ${f(l.y)}   Right stick: ${f(r.x)}, ${f(r.y)}`,
+    ...log,
+  ].join("\n");
+};
+
+cam.postProcess = (camera) => {
+  const ctx = camera.cameraCtx;
+  const lift = Math.sin(player.jump / 20 * Math.PI) * 40;
+  ctx.fillStyle = "#c9ada7";
+  ctx.fillRect(player.x - 20, player.y - 20 - lift, 40, 40);
+  ctx.fillStyle = "#f9c74f";
+  shots.forEach((shot) => ctx.fillRect(shot.x - 3, shot.y - 3, 6, 6));
+};
+
+function loop() {
+  cam.clear();
+  scene.draw(cam);
+  cam.flipBuffer();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

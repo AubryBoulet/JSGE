@@ -1,4 +1,4 @@
-// Inputs: keyboard keys, mouse buttons (and touches), mouse wheel, gamepads, read once per game frame.
+// Inputs: keyboard keys, mouse buttons (and touches), mouse wheel, gamepads, touch controls, read once per game frame.
 // The events only collect what happens: at the start of each game frame (Input._frame, called by the camera) the keys
 // pressed and released since the previous frame become the ones of this frame. A press shorter than a frame is not
 // missed, and it is seen during one frame only.
@@ -8,6 +8,8 @@
 // buttons are named by position ("PadSouth" is the bottom face button: A on Xbox, Cross on PlayStation, B on Nintendo),
 // the sticks also act as buttons ("PadLStickLeft"...). Each gamepad keeps its own state (index of the browser), the
 // codes without index merge all of them: per player reading can be added on top of the per pad state.
+// Touch controls (camera.touchControls) give their codes ("TouchA", "TouchLStickLeft"...) through Input._virtual: a
+// finger on a control is not a MouseLeft.
 
 // Names of the mouse buttons (MouseEvent.button) and their bit in MouseEvent.buttons
 const MOUSE_BUTTONS = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'MouseBack', 'MouseForward'];
@@ -87,6 +89,9 @@ class Input {
     static #padThreshold = 0.5;
     static #onGamepadConnected = null;
     static #onGamepadDisconnected = null;
+    static #touchLayers = () => [];      // Touch controls of the cameras (set by Camera: Input._setTouchLayers)
+    static #claimed = new Map();         // Pointer id -> touch controls holding it
+    static #touchScreen = null;          // A touch screen is used (null: not known yet, see _touchScreen)
 
     constructor() {
         throw new Error('Input is a static class: use Input.isDown(), Input.wasPressed()...');
@@ -97,7 +102,9 @@ class Input {
      * @param {...string} names - Key codes ("KeyA", "Space", "ArrowUp"), mouse buttons ("MouseLeft", "MouseMiddle",
      * "MouseRight", "MouseBack", "MouseForward"), gamepad buttons ("PadSouth", "PadEast", "PadWest", "PadNorth", "PadL1",
      * "PadR1", "PadL2", "PadR2", "PadSelect", "PadStart", "PadL3", "PadR3", "PadUp", "PadDown", "PadLeft", "PadRight",
-     * "PadHome", "PadLStickLeft" / Right / Up / Down, "PadRStickLeft"...: any gamepad) or action names (see bind)
+     * "PadHome", "PadLStickLeft" / Right / Up / Down, "PadRStickLeft"...: any gamepad), touch controls (the code of a
+     * button "TouchA", "TouchLStickLeft" / Right / Up / Down, "TouchRStickLeft"...: see camera.touchControls) or action
+     * names (see bind)
      * @returns {boolean}
      */
     static isDown(...names) {
@@ -258,10 +265,10 @@ class Input {
 
     /**
      * Value of a key, a button or an action between 0 and 1: analog for the gamepad triggers ("PadL2", "PadR2") and
-     * the stick directions ("PadLStickLeft"...), 0 or 1 for the other keys and buttons. An action gives the highest
+     * the stick directions ("PadLStickLeft"..., "TouchLStickLeft"...), 0 or 1 for the other keys and buttons. An action gives the highest
      * value of its keys.
      * @param {string} name - Key code, button or action
-     * @param {number} [pad] - Index of a gamepad (Input.gamepads): only its value. All the gamepads by default
+     * @param {number} [pad] - Index of a gamepad (Input.gamepads): only its value. Every gamepad, key and touch control by default
      * @returns {number}
      */
     static value(name, pad) {
@@ -271,8 +278,13 @@ class Input {
         for (const code of Input.#codes([name], 'value')) {
             if (PAD_CODES.includes(code)) {
                 for (const state of pads) best = Math.max(best, state.values.get(code) ?? 0);
-            } else if (pad === undefined && Input.#down.has(code)) {
-                best = 1;
+            } else if (pad === undefined) {
+                let touch = null;
+                for (const layer of Input.#touchLayers()) {
+                    const value = layer._value(code);
+                    if (value !== null) touch = Math.max(touch ?? 0, value);
+                }
+                best = Math.max(best, touch ?? (Input.#down.has(code) ? 1 : 0));
             }
         }
         return best;
@@ -289,9 +301,10 @@ class Input {
         return Input.value(positive, pad) - Input.value(negative, pad);
     }
     /**
-     * Position of a gamepad stick, dead zone applied: {x, y} between -1 and 1 (y > 0: down), {x: 0, y: 0} at rest
+     * Position of a stick, dead zone applied: {x, y} between -1 and 1 (y > 0: down), {x: 0, y: 0} at rest
      * @param {"left"|"right"} [name="left"]
-     * @param {number} [pad] - Index of a gamepad. By default the stick pushed the most among the gamepads
+     * @param {number} [pad] - Index of a gamepad. By default the stick pushed the most among the gamepads and the
+     * touch sticks of the cameras (camera.touchControls)
      * @returns {{x: number, y: number}}
      */
     static stick(name = 'left', pad) {
@@ -301,6 +314,12 @@ class Input {
         for (const state of Input.#padsOf(pad, 'Input.stick')) {
             const stick = state.sticks[name];
             if (stick && Math.hypot(stick.x, stick.y) > Math.hypot(best.x, best.y)) best = stick;
+        }
+        if (pad === undefined) {
+            for (const layer of Input.#touchLayers()) {
+                const stick = layer._stick(name);
+                if (stick && Math.hypot(stick.x, stick.y) > Math.hypot(best.x, best.y)) best = stick;
+            }
         }
         return { ...best };
     }
@@ -373,6 +392,8 @@ class Input {
             Input.#release(code);
         });
         Input.#touches.clear();
+        Input.#claimed.clear();
+        Input.#touchLayers().forEach((layer) => layer._releaseAll());
     }
 
     static #listen() {
@@ -390,6 +411,8 @@ class Input {
         // Mouse: a second button pressed while another one is held only fires a pointermove, the state of each
         // button is read from e.buttons. Touch / pen: each finger is a pointer, MouseLeft is down while one is.
         const pointer = (e) => {
+            if (e.pointerType === 'touch') Input.#touchScreen = true;
+            if (Input.#touchPointer(e)) return; // Taken by the touch controls
             if (e.pointerType === 'mouse') {
                 if (e.type === 'pointercancel') return Input.#releaseMouse();
                 const code = MOUSE_BUTTONS[e.button];
@@ -406,7 +429,8 @@ class Input {
         };
         ['pointerdown', 'pointerup', 'pointermove', 'pointercancel'].forEach((type) => window.addEventListener(type, pointer, { capture: true }));
         window.addEventListener('contextmenu', (e) => {
-            if (Input.#prevented.has('MouseRight')) e.preventDefault();
+            // A long press on a touch control opens no menu
+            if (Input.#prevented.has('MouseRight') || Input.#claimed.size) e.preventDefault();
         });
         window.addEventListener('wheel', (e) => {
             const scale = e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? window.innerHeight : 1;
@@ -421,6 +445,46 @@ class Input {
         window.addEventListener('blur', () => Input.#releaseAll());
         document.addEventListener('visibilitychange', () => { if (document.hidden) Input.#releaseAll(); });
     }
+    // A pointer event for the touch controls: true when they take it (it is then not a mouse button / touch)
+    static #touchPointer(e) {
+        const layer = Input.#claimed.get(e.pointerId);
+        if (layer) {
+            const up = e.type === 'pointerup' || e.type === 'pointercancel' || (e.pointerType === 'mouse' && !(e.buttons & 1));
+            if (up) {
+                Input.#claimed.delete(e.pointerId);
+                layer._pointerUp(e.pointerId);
+            } else if (e.type === 'pointermove') {
+                layer._pointerMove(e.pointerId, layer._local(e));
+            }
+            return true;
+        }
+        if (e.type !== 'pointerdown' || (e.pointerType === 'mouse' && e.button !== 0)) return false;
+        const layers = Input.#touchLayers();
+        for (let i = layers.length - 1; i >= 0; i--) { // The last camera is drawn on top
+            if (layers[i]._pointerDown(e.pointerId, layers[i]._local(e))) {
+                Input.#claimed.set(e.pointerId, layers[i]);
+                return true;
+            }
+        }
+        return false;
+    }
+    /** The touch controls of the cameras (internal use: Camera), a function returning them */
+    static _setTouchLayers(provider) {
+        Input.#touchLayers = provider;
+        Input.#listen();
+    }
+    /** A code of a touch control pressed / released (internal use: TouchControls) */
+    static _virtual(code, down) {
+        if (down) Input.#press(code); else Input.#release(code);
+    }
+    /** A touch screen is used: a touch was seen, or the main pointer of the device is a finger (internal use) */
+    static get _touchScreen() {
+        if (Input.#touchScreen === null)
+            Input.#touchScreen = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+        return Input.#touchScreen;
+    }
+    /** Internal use (tests): forget whether a touch screen was seen */
+    static _resetTouchScreen() { Input.#touchScreen = null; }
     static #releaseMouse() {
         MOUSE_BUTTONS.forEach((code) => Input.#release(code));
     }

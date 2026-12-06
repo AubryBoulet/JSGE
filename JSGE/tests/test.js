@@ -2394,6 +2394,158 @@ await test('gamepad', async () => {
     }
 });
 
+await test('touch controls', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(200, 100, 'touch controls');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, touchControls: {
+        visible: 'always',
+        controls: [
+            { type: 'stick', side: 'left' },
+            { type: 'button', code: 'TouchA', label: 'A', offset: { x: 30, y: 30 }, radius: 20, color: '#ff0000' },
+        ],
+    } });
+    // Pointer events at a point of the camera (the canvas may be scaled on the page)
+    const at = (type, id, x, y, options = {}) => {
+        const rect = c.getBoundingClientRect();
+        window.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch', isPrimary: id === 1,
+            clientX: rect.left + x * rect.width / c.width, clientY: rect.top + y * rect.height / c.height, button: type === 'pointermove' ? -1 : 0,
+            buttons: type === 'pointerup' ? 0 : 1, ...options }));
+    };
+    Input.bind('left', ['ArrowLeft', 'TouchLStickLeft']);
+    Input.bind('right', ['ArrowRight', 'TouchLStickRight']);
+    Input.isDown('TouchA');
+    await sleep(1100); // The cameras of the previous tests are no longer the clock of the inputs
+    await frame(cam);
+    try {
+        // ---- Button: pressed by a finger, not a MouseLeft
+        at('pointerdown', 11, 170, 70);
+        const now = Input.isDown('TouchA') && !Input.isDown('MouseLeft');
+        await frame(cam);
+        check('tactile : bouton appuyé (code), pas un MouseLeft', now && Input.wasPressed('TouchA') && Input.value('TouchA') === 1 && !Input.isDown('MouseLeft'));
+        const pressedColor = px(c, 170, 70);
+        at('pointerup', 11, 170, 70);
+        await frame(cam);
+        const releasedColor = px(c, 170, 70);
+        check('tactile : bouton relâché, dessiné plus opaque appuyé', !Input.isDown('TouchA') && Input.wasReleased('TouchA') &&
+            pressedColor[0] > 200 && pressedColor[3] > releasedColor[3] && releasedColor[3] > 0, JSON.stringify([pressedColor, releasedColor]));
+        // Touch area a bit larger than the drawing (radius 20 -> 25)
+        at('pointerdown', 12, 170 - 23, 70);
+        const edge = Input.isDown('TouchA');
+        at('pointerup', 12, 170 - 23, 70);
+        check('tactile : zone de toucher plus large que le dessin', edge);
+
+        // ---- Floating stick (alone: the whole camera): appears under the thumb, dead zone, directions, axis()
+        at('pointerdown', 13, 60, 50);
+        at('pointermove', 13, 63, 50);
+        const dead = Input.stick().x === 0 && !Input.isDown('TouchLStickRight');
+        at('pointermove', 13, 60 + 90, 50); // Further than the radius (60): full
+        await frame(cam);
+        check('tactile : stick flottant (zone morte, plein au-delà du rayon, codes, axis)', dead && Input.stick('left').x === 1 && Input.stick().y === 0 &&
+            Input.isDown('TouchLStickRight') && Input.wasPressed('right') && Input.axis('left', 'right') === 1 && Input.value('TouchLStickRight') === 1 &&
+            !Input.isDown('MouseLeft'), JSON.stringify(Input.stick()));
+        at('pointermove', 13, 60, 50 - 30); // Up, half way: (0.5 - 0.15) / 0.85
+        const up = Input.stick();
+        check('tactile : valeur analogique du stick', up.x === 0 && Math.abs(up.y + 0.35 / 0.85) < 1e-9 && !Input.isDown('TouchLStickRight') &&
+            Math.abs(Input.value('TouchLStickUp') - 0.35 / 0.85) < 1e-9 && !Input.isDown('TouchLStickUp'), JSON.stringify(up));
+        // A second finger: the button, while the stick is held (and the stick finger going over the button stays on the stick)
+        at('pointermove', 13, 170, 70);
+        at('pointerdown', 14, 170, 70);
+        const both = Input.isDown('TouchA') && Input.isDown('TouchLStickRight');
+        at('pointerup', 14, 170, 70);
+        at('pointerup', 13, 170, 70);
+        await frame(cam);
+        check('tactile : deux doigts (stick + bouton), le doigt reste à son contrôle', both && !Input.isDown('TouchA') && !Input.isDown('TouchLStickRight') &&
+            Input.stick().x === 0 && Input.wasReleased('right'));
+
+        // ---- Two sticks: the halves of the camera, a button over the zone stays a button
+        cam.touchControls.controls = [{ type: 'stick', side: 'left' }, { type: 'stick', side: 'right' },
+            { type: 'button', code: 'TouchPause', anchor: 'top-right', offset: { x: 20, y: 20 }, radius: 15 }];
+        at('pointerdown', 15, 40, 50);
+        at('pointerdown', 16, 150, 50);
+        at('pointermove', 15, 40, 50 + 60);
+        at('pointermove', 16, 150 - 60, 50);
+        const sticks = Input.isDown('TouchLStickDown') && Input.isDown('TouchRStickLeft') && Input.stick('right').x === -1 && Input.stick('left').y === 1;
+        at('pointerdown', 17, 180, 20);
+        const pause = Input.isDown('TouchPause');
+        [15, 16, 17].forEach((id) => at('pointerup', id, 0, 0));
+        check('tactile : deux sticks (moitiés de la caméra), bouton prioritaire', sticks && pause && Input.stick('right').x === 0 && !Input.isDown('TouchPause'));
+
+        // ---- Fixed stick: only on it; elsewhere the finger is a MouseLeft again
+        cam.touchControls.controls = [{ type: 'stick', side: 'left', mode: 'fixed', offset: { x: 50, y: 50 }, radius: 30 }];
+        at('pointerdown', 18, 150, 50);
+        const mouse = Input.isDown('MouseLeft') && !Input.isDown('TouchLStickRight');
+        at('pointerup', 18, 150, 50);
+        at('pointerdown', 19, 55, 50);
+        at('pointermove', 19, 50 + 30, 50);
+        const fixed = Input.stick().x === 1 && !Input.isDown('MouseLeft');
+        at('pointerup', 19, 80, 50);
+        check('tactile : stick fixe (seulement dessus), ailleurs MouseLeft', mouse && fixed, `${mouse} ${fixed}`);
+
+        // ---- The mouse presses the controls when they are shown on a computer
+        cam.touchControls.controls = [{ type: 'button', code: 'TouchA', offset: { x: 30, y: 30 }, radius: 20 }];
+        at('pointerdown', 1, 170, 70, { pointerType: 'mouse' });
+        const byMouse = Input.isDown('TouchA') && !Input.isDown('MouseLeft');
+        at('pointerup', 1, 170, 70, { pointerType: 'mouse' });
+        check('tactile : la souris appuie sur les contrôles affichés', byMouse && !Input.isDown('TouchA'));
+
+        // ---- Visible: never (not drawn, not pressed), auto (touch screens), a control hidden
+        cam.touchControls.visible = 'never';
+        await frame(cam);
+        at('pointerdown', 20, 170, 70);
+        const never = !Input.isDown('TouchA') && Input.isDown('MouseLeft') && px(c, 170, 70)[3] === 0 && c.style.touchAction === '';
+        at('pointerup', 20, 170, 70);
+        cam.touchControls.visible = 'auto';
+        Input._resetTouchScreen();
+        const desktop = !cam.touchControls.shown; // Headless Chrome: a mouse, no touch screen
+        at('pointerdown', 21, 5, 5); at('pointerup', 21, 5, 5); // A touch somewhere: a touch screen
+        await frame(cam);
+        check('tactile : visible never / auto (après un toucher), touch-action', never && desktop && cam.touchControls.shown && c.style.touchAction === 'none',
+            `${never} ${desktop} ${c.style.touchAction}`);
+        cam.touchControls.setVisible('TouchA', false);
+        at('pointerdown', 22, 170, 70);
+        const hidden = !Input.isDown('TouchA');
+        at('pointerup', 22, 170, 70);
+        cam.touchControls.setVisible('TouchA', true);
+        check('tactile : contrôle caché (setVisible)', hidden && JSON.stringify(cam.touchControls.positionOf('TouchA')) === '{"x":170,"y":70}');
+
+        // ---- Focus lost: released
+        at('pointerdown', 23, 170, 70);
+        window.dispatchEvent(new Event('blur'));
+        const blurred = !Input.isDown('TouchA');
+        at('pointerup', 23, 170, 70);
+        check('tactile : tout relâché quand la fenêtre perd le focus', blurred);
+
+        // ---- Export (defaults left out), project, invalid values
+        cam.touchControls = { opacity: 0.7, controls: [{ type: 'stick', side: 'left' }, { type: 'stick', side: 'right', mode: 'fixed' },
+            { type: 'button', code: 'TouchB', label: 'B', anchor: 'right', offset: { x: 40, y: 0 } }] };
+        const json = cam.toJSON().touchControls;
+        check('tactile : export (valeurs par défaut omises)', JSON.stringify(json) === JSON.stringify({ opacity: 0.7, controls: [{ type: 'stick' },
+            { type: 'stick', side: 'right', mode: 'fixed' }, { type: 'button', code: 'TouchB', label: 'B', anchor: 'right', offset: { x: 40, y: 0 } }] }),
+            JSON.stringify(json));
+        const project = Project.create({ scenes: [], cameras: [cam] });
+        const exported = project.toJSON();
+        const loaded = await Project.load(exported, { canvas: c });
+        check('tactile : projet exporté et rechargé', JSON.stringify(exported.cameras[0].touchControls) === JSON.stringify(json) &&
+            JSON.stringify(loaded.toJSON().cameras[0].touchControls) === JSON.stringify(json), JSON.stringify(loaded.toJSON().cameras[0]));
+        Camera.cameras.filter((other) => other !== cam && other.canvas === c).forEach((other) => other.deleteCamera(other));
+        const bad = (config) => throws(() => { cam.touchControls = config; });
+        check('tactile : valeurs invalides refusées', bad([]).includes('touchControls') && bad({ visible: 'yes' }).includes('visible') &&
+            bad({ controls: [{ type: 'pad' }] }).includes('type') && bad({ controls: [{ type: 'button' }] }).includes('code') &&
+            bad({ controls: [{ type: 'button', code: 'A' }, { type: 'button', code: 'A' }] }).includes('two buttons') &&
+            bad({ controls: [{ type: 'stick' }, { type: 'stick' }] }).includes('two sticks') && bad({ controls: [{ type: 'stick', side: 'up' }] }).includes('side') &&
+            bad({ controls: [{ type: 'button', code: 'A', anchor: 'middle' }] }).includes('anchor') && bad({ controls: [{ type: 'button', code: 'A', radius: 0 }] }).includes('radius') &&
+            bad({ controls: [{ type: 'button', code: 'TouchLStickUp' }] }).includes('sticks') && bad({ opacity: 2 }).includes('opacity') &&
+            bad({ controls: [{ type: 'button', code: 'A', size: 3 }] }).includes('unknown'));
+        cam.touchControls = null;
+        await frame(cam);
+        check('tactile : contrôles retirés', cam.touchControls === null && cam.toJSON().touchControls === undefined && c.style.touchAction === '');
+    } finally {
+        Input._resetTouchScreen();
+        Input.bindings = {};
+        cam.deleteCamera(cam);
+    }
+});
+
 await test('sound', async () => {
     // A WAV file in a data URL: a sine of the given length
     const wav = (seconds, frequency = 440) => {

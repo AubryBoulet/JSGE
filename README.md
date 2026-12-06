@@ -31,7 +31,7 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 | 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
 | 📦 **Projects** | A whole game (sprites, sounds, input actions, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
 | 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, pause and resume, end callback, volumes and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
-| 🎮 **Input** | Keyboard, mouse buttons, touches, wheel and gamepads read once per frame (held, just pressed, just released), actions bound to several keys, analog sticks and triggers, gamepad vibration, keys released when the window loses the focus. | [View](https://jsgedocumentation.netlify.app/pages/input.html) |
+| 🎮 **Input** | Keyboard, mouse buttons, touches, wheel and gamepads read once per frame (held, just pressed, just released), actions bound to several keys, analog sticks and triggers, gamepad vibration, on-screen touch buttons and sticks, keys released when the window loses the focus. | [View](https://jsgedocumentation.netlify.app/pages/input.html) |
 | 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color and lifetime. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
 | 💡 **Lights** | Night on a camera and lights as scene objects: circles and cones, tint, gradient, soft edge, following an entity, saved in projects. Mask-based, without shadow casting yet. | [View](https://jsgedocumentation.netlify.app/pages/light.html) |
 | 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |
@@ -192,7 +192,7 @@ It holds a page per class with live demos, a first game tutorial and a migration
 | **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
 | **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Done |
 | **0.2.x alpha** | One-way platforms crossed from below (`dropThrough()`), anchoring (`attachTo()`: an object attached to another), moving platforms carrying entities | ✅ Current |
-| **Beta** | Sound, input (keyboard, mouse, touch, gamepads; touch buttons and gestures next) | 🚧 In progress |
+| **Beta** | Sound, input (keyboard, mouse, touch, gamepads, touch controls; gestures next) | 🚧 In progress |
 | **Later** | Lighting with raycast shadows, particle improvements | ⏳ Future |
 | **1.0** | Stable version with the full feature set | ⏳ Future |
 
