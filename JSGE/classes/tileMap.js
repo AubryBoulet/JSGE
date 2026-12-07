@@ -1,6 +1,6 @@
 import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 
 // Number of a cell without tile
@@ -83,11 +83,9 @@ class TileLayer {
         this.#visible = visible;
     }
     get visible() { return this.#visible; }
-    /** Opacity of the layer, from 0 (transparent) to 1 (default 1) */
+    /** Opacity of the layer, from 0 (transparent) to 1 (default 1) (a value out of range is clamped, with a warning) */
     set opacity(opacity) {
-        if (typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1))
-            throw new Error('Invalid opacity, must be a number from 0 to 1');
-        this.#opacity = opacity;
+        this.#opacity = checkOpacity(opacity, 'TileMap layer');
     }
     get opacity() { return this.#opacity; }
     /**

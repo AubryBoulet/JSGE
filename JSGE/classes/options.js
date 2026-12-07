@@ -12,6 +12,25 @@ function deprecate(message) {
 }
 
 /**
+ * Check an opacity: a number other than NaN (else throws). Out of range values are clamped to 0..1
+ * with a warning, shown only once per class and limit (a fade computed each frame may overshoot)
+ * @param {number} opacity - The value given to the setter
+ * @param {string} className - Used in the error / warning messages
+ * @returns {number} The opacity, from 0 to 1
+ */
+function checkOpacity(opacity, className) {
+    if (typeof opacity !== 'number' || Number.isNaN(opacity)) throw new Error(`Invalid ${className} opacity, must be a number from 0 to 1`);
+    if (opacity >= 0 && opacity <= 1) return opacity;
+    const clamped = opacity < 0 ? 0 : 1;
+    const message = `[JSGE] ${className}.opacity: ${opacity < 0 ? 'value below 0 replaced by 0' : 'value above 1 replaced by 1'}`;
+    if (!warned.has(message)) {
+        warned.add(message);
+        console.warn(message);
+    }
+    return clamped;
+}
+
+/**
  * Apply the options of a create() call through the public setters of the target.
  * The keys are applied in the order of the `keys` list (some setters depend on others).
  * @param {object} target - The object being created
@@ -210,5 +229,5 @@ function compact(object) {
     return object;
 }
 
-export { deprecate, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
+export { deprecate, checkOpacity, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
     defineObjectMeta, setTemplate, copyMeta, checkOneWay };

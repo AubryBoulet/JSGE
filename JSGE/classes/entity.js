@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 import { checkAnchor, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
@@ -902,13 +902,12 @@ class Entity {
         if(typeof visible !== 'boolean') throw new Error('Invalid visible, must be a boolean');
         this.#visible = visible;
     }
-    /** Opacity from 0 (transparent) to 1 (default 1) */
+    /** Opacity from 0 (transparent) to 1 (default 1) (a value out of range is clamped, with a warning) */
     get opacity(){
         return this.#opacity;
     }
     set opacity(opacity){
-        if(typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) throw new Error('Invalid opacity, must be a number from 0 to 1');
-        this.#opacity = opacity;
+        this.#opacity = checkOpacity(opacity, 'Entity');
     }
     get blockedAt(){
         return this.#blockedAt;

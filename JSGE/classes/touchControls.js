@@ -3,6 +3,7 @@
 // ("TouchA"), the sticks "TouchLStickLeft"... (see Input). Positions are given from an anchor of the camera (a corner,
 // an edge or the center) so that the controls stay at their place whatever the size of the camera.
 import { Input } from "./input.js";
+import { checkOpacity } from "./options.js";
 
 // Anchor -> [x, y] part of the camera size
 const ANCHORS = {
@@ -92,11 +93,10 @@ class TouchControls {
         this.#visible = value;
         if (!this._shown) this._releaseAll();
     }
-    /** Opacity of the controls, 0 to 1 (default 0.5). A pressed control is drawn more opaque. */
+    /** Opacity of the controls, 0 to 1 (default 0.5, a value out of range is clamped, with a warning). A pressed control is drawn more opaque. */
     get opacity() { return this.#opacity; }
     set opacity(value) {
-        if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw new Error('Invalid touchControls opacity, must be a number between 0 and 1');
-        this.#opacity = value;
+        this.#opacity = checkOpacity(value, 'touchControls');
     }
     /**
      * The controls (copies, default values filled in). Set: replaces every control.

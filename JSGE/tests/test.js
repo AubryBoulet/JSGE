@@ -1465,7 +1465,7 @@ await test('tilemap', async () => {
     deco.visible = false;
     await frame(cam, () => scene.draw(cam));
     check('TileMap : calque masqué', eq(px(c, 40, 40), RED));
-    check('TileMap : opacité / visible validés', throws(() => { deco.opacity = 2; }) && throws(() => { deco.visible = 1; }));
+    check('TileMap : opacité / visible validés', throws(() => { deco.opacity = 'a'; }) && (deco.opacity = 2, deco.opacity === 1) && (deco.opacity = 1, true) && throws(() => { deco.visible = 1; }));
     deco.visible = true; deco.opacity = 1;
     map.moveLayer('deco', 0);
     await frame(cam, () => scene.draw(cam));
@@ -2638,7 +2638,7 @@ await test('touch controls', async () => {
             bad({ controls: [{ type: 'button', code: 'A' }, { type: 'button', code: 'A' }] }).includes('two buttons') &&
             bad({ controls: [{ type: 'stick' }, { type: 'stick' }] }).includes('two sticks') && bad({ controls: [{ type: 'stick', side: 'up' }] }).includes('side') &&
             bad({ controls: [{ type: 'button', code: 'A', anchor: 'middle' }] }).includes('anchor') && bad({ controls: [{ type: 'button', code: 'A', radius: 0 }] }).includes('radius') &&
-            bad({ controls: [{ type: 'button', code: 'TouchLStickUp' }] }).includes('sticks') && bad({ opacity: 2 }).includes('opacity') &&
+            bad({ controls: [{ type: 'button', code: 'TouchLStickUp' }] }).includes('sticks') && bad({ opacity: 'a' }).includes('opacity') &&
             bad({ controls: [{ type: 'button', code: 'A', size: 3 }] }).includes('unknown'));
         cam.touchControls = null;
         await frame(cam);
@@ -3329,7 +3329,7 @@ await test('entity display', async () => {
     const s2 = Scene.create(); s2.add(wall); s2.add(walker);
     for (let i = 0; i < 4; i++) await frame(cam, () => s2.draw(cam));
     check('GameElement caché : bloque et appelle onCollision', walker.position.x === 20 && touched > 0 && eq(px(c, 35, 5), BLACK), `${walker.position.x} ${touched}`);
-    check('visible / opacity : validés', throws(() => { e.visible = 1; }) && throws(() => { e.opacity = 2; }) && throws(() => { el.opacity = -0.1; }) && throws(() => { el.visible = 'no'; }));
+    check('visible / opacity : validés', throws(() => { e.visible = 1; }) && throws(() => { e.opacity = NaN; }) && throws(() => { el.opacity = '0.5'; }) && (e.opacity = 2, e.opacity === 1) && (el.opacity = -0.1, el.opacity === 0) && (e.opacity = 1, el.opacity = 1, true) && throws(() => { el.visible = 'no'; }));
 
     // hitBox: public, world coordinates, animation hitbox
     const sheet = Sprite.create({ dimensions: { width: 40, height: 10 }, animations: { column: 4, frameRate: 1, list: [

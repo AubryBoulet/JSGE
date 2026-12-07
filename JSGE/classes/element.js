@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 import { FrameStats } from "./frameStats.js";
 
@@ -253,10 +253,9 @@ class GameElement {
     get visible() {
         return this.#visible;
     }
-    /** Opacity from 0 (transparent) to 1 (default 1) */
+    /** Opacity from 0 (transparent) to 1 (default 1) (a value out of range is clamped, with a warning) */
     set opacity(opacity) {
-        if(typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) throw new Error('Invalid opacity, must be a number from 0 to 1');
-        this.#opacity = opacity;
+        this.#opacity = checkOpacity(opacity, 'GameElement');
     }
     get opacity() {
         return this.#opacity;
