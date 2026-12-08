@@ -53,6 +53,8 @@ class Entity {
     #riders = new Set(); // Entities that stood on this one at their last update
     #carriedFrom = null; // Position at the end of the last update: the move of the frame carries the riders
     #lastBlockers = []; // Objects that stopped the last #move
+    #path = null; // {points, speed, onArrive}: way followed (see followPath), null: none
+    #pathDirection = null; // Unit vector {x, y} toward the point aimed at during the last update of followPath, null: none
     static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,acceleration={x:0,y:0},velocity={x:0,y:0}}){
@@ -281,6 +283,74 @@ class Entity {
         });
     }
     /**
+     * Walk along a way (see TileMap.findPath): the center of the hitbox goes from point to point at the given speed,
+     * replacing the moves of the velocity (the gravity still applies, the obstacles still stop it: check blocked, or ask
+     * for a new way). The way is dropped once the last point is reached, then onArrive is called.
+     * Example: enemy.followPath(map.findPath(enemy, player), {speed: 2, onArrive: (e) => e.attack()})
+     * @param {object[]|null} path - Points of the world {x, y} to go through in order, null: stop (see stopPath)
+     * @param {object} options
+     * @param {number} options.speed - Pixels per frame, > 0 (default 1)
+     * @param {Function} options.onArrive - Called when the last point is reached: onArrive(entity) (default null)
+     */
+    followPath(path, options){
+        if(path === null) return this.stopPath();
+        if(!Array.isArray(path) || path.some((point)=>point === null || typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y)))
+            throw new Error('Invalid path, must be an array of points {x, y} (see TileMap.findPath)');
+        options = checkOptions(options, 'Entity.followPath');
+        for(const key of Object.keys(options))
+            if(!['speed', 'onArrive'].includes(key)) throw new Error(`Entity.followPath: unknown option "${key}"`);
+        const {speed = 1, onArrive = null} = options;
+        if(typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0) throw new Error('Invalid speed, must be a number > 0');
+        if(onArrive !== null && typeof onArrive !== 'function') throw new Error('Invalid onArrive, must be a function or null');
+        this.#path = {points: path.map(({x, y})=>({x, y})), speed, onArrive};
+    }
+    /** Stop following the way of followPath (onArrive is not called) */
+    stopPath(){
+        this.#path = null;
+        this.#pathDirection = null;
+    }
+    /**
+     * Points left on the way followed (a copy, see followPath), null when the entity follows no way
+     */
+    get followedPath(){
+        return this.#path ? this.#path.points.map(({x, y})=>({x, y})) : null;
+    }
+    /**
+     * Direction of the walk along the way of followPath, for the animations: a unit vector {x, y} toward the point the
+     * entity aimed at during its last update (a copy; kept when an obstacle stops it), null when it follows no way
+     * (arrived, stopped, or before its first update). Example:
+     * const d = enemy.pathDirection;
+     * if(d) enemy.currentAnimation = Math.abs(d.x) > Math.abs(d.y) ? (d.x > 0 ? 'right' : 'left') : (d.y > 0 ? 'down' : 'up');
+     */
+    get pathDirection(){
+        return this.#pathDirection ? {...this.#pathDirection} : null;
+    }
+    // Walk the way of followPath for this update: through as many points as the speed allows, until an obstacle stops it
+    #followPath(){
+        const path = this.#path;
+        const REACHED = 1e-3; // Distance under which a point is reached (rounding of the moves)
+        let remaining = path.speed;
+        while(remaining > 0 && path.points.length){
+            const box = Entity.#hitBox(this);
+            const target = path.points[0];
+            const dx = target.x - (box.left + box.right) / 2, dy = target.y - (box.top + box.bottom) / 2;
+            const distance = Math.hypot(dx, dy);
+            if(distance <= REACHED){
+                path.points.shift();
+                continue;
+            }
+            const ratio = Math.min(1, remaining / distance);
+            this.#pathDirection = {x: dx / distance, y: dy / distance};
+            const blockedX = this.#move('x', dx * ratio), blockedY = this.#move('y', dy * ratio);
+            if(ratio < 1 || blockedX || blockedY) break;
+            remaining -= distance;
+        }
+        if(path.points.length) return;
+        this.#path = null;
+        this.#pathDirection = null;
+        if(path.onArrive) FrameStats.script(path.onArrive, this);
+    }
+    /**
      * Play the current animation again from its first picture
      */
     restartAnimation(){
@@ -336,8 +406,12 @@ class Entity {
             this.#setStandingOn(null);
             this.#grounded = false;
         } else {
-            this.#move('x', this.#delta('x'));
-            this.#move('y', this.#delta('y'));
+            if(this.#path) this.#followPath();
+            else {
+                this.#move('x', this.#delta('x'));
+                this.#move('y', this.#delta('y'));
+            }
+            if(this.#destroyed) return; // Destroyed by onArrive
             this.#fall();
         }
         if(FrameStats.enabled && (this.#blocked.left || this.#blocked.right || this.#blocked.top || this.#blocked.bottom))

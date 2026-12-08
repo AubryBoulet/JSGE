@@ -3935,5 +3935,136 @@ await test('frame rate', async () => {
     }
 });
 
+// ---------------------------------------------------------------- Pathfinding: TileMap.findPath / Entity.followPath
+await test('pathfinding', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Tiles of 10 px: 0 floor, 1 crate (elevation 1), 2 wall (elevation 3)
+    const tileset = Sprite.create({ name: 'pblocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 3 } } });
+    const map = TileMap.create({ tileset, columns: 10, rows: 10, layers: [{ name: 'ground' }, { name: 'walls' }] });
+    map.fill(0, { layer: 'ground' });
+    const cellOf = (p) => map.cellAt(p.x, p.y);
+    const blocked = (p) => { const cell = cellOf(p); return map.elevationAt(cell.column, cell.row, 0) >= 1; };
+    const a = { x: 5, y: 5 }, b = { x: 95, y: 5 };
+
+    const straight = map.findPath(a, b, { smooth: false });
+    check('findPath : ligne droite de centre en centre', straight.length === 9 && straight[0].x === 15 && straight[0].y === 5 && straight[8].x === 95, JSON.stringify(straight));
+    check('findPath : lissé sans obstacle, un seul point', JSON.stringify(map.findPath(a, b)) === JSON.stringify([b]));
+    check('findPath : même cellule', JSON.stringify(map.findPath(a, { x: 7, y: 8 })) === JSON.stringify([{ x: 7, y: 8 }]));
+
+    // Wall on column 5, rows 0..8: the way goes through the gap of row 9
+    map.fill(2, { layer: 'walls', column: 5, columns: 1, row: 0, rows: 9 });
+    const around = map.findPath(a, b, { smooth: false });
+    check('findPath : contourne le mur par le trou', around && around.every((p) => !blocked(p)) && around.some((p) => cellOf(p).column === 5 && cellOf(p).row === 9), JSON.stringify(around));
+    const steps = [a, ...around];
+    check('findPath : pas plus d\'une cellule par pas', steps.every((p, i) => i === 0 || (Math.abs(p.x - steps[i - 1].x) <= 10 && Math.abs(p.y - steps[i - 1].y) <= 10)));
+    const orthogonal = map.findPath(a, b, { smooth: false, diagonal: false });
+    const orthSteps = [a, ...orthogonal.slice(0, -1)];
+    check('findPath : diagonal false', orthogonal && orthSteps.every((p, i) => i === 0 || p.x === orthSteps[i - 1].x || p.y === orthSteps[i - 1].y) && orthogonal.length > around.length, `${orthogonal?.length} ${around.length}`);
+    const smooth = map.findPath(a, b, { size: { width: 8, height: 8 } });
+    check('findPath : lissé, moins de points, hors des murs', smooth.length < around.length && smooth.length >= 2 && smooth.every((p) => !blocked(p)) &&
+        smooth.at(-1).x === 95 && smooth.at(-1).y === 5, JSON.stringify(smooth));
+
+    // Blocked everywhere: no way; goal in a wall or outside the map
+    map.setTile(5, 9, 2, 'walls');
+    check('findPath : aucun chemin -> null', map.findPath(a, b) === null);
+    check('findPath : but dans un mur / hors carte -> null', map.findPath(a, { x: 55, y: 5 }) === null && map.findPath(a, { x: 150, y: 5 }) === null && map.findPath({ x: -5, y: 5 }, b) === null);
+    check('findPath : blockedAt null traverse tout', map.findPath(a, b, { blockedAt: null }).length === 1);
+    // Crate (elevation 1) in the gap: blocks blockedAt 1, not blockedAt 2
+    map.setTile(5, 9, 1, 'walls');
+    check('findPath : hauteurs (caisse)', map.findPath(a, b) === null && map.findPath(a, b, { blockedAt: 2 }) !== null);
+    // Plane: a layer of plane 1 only blocks plane 1
+    map.layer('walls').plane = 1;
+    check('findPath : plane', map.findPath(a, b, { plane: 0 }) !== null && map.findPath(a, b, { plane: 1 }) === null);
+    map.layer('walls').plane = null;
+    // Entity as from: its blockedAt, its plane, the center of its hitbox
+    const box = rectSprite(8, 8, 'blue');
+    const arrow = Entity.create({ sprite: box, physic: true, blockedAt: 2, position: { x: 1, y: 1 } });
+    const hero = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 1, y: 1 } });
+    check('findPath : entité de départ (blockedAt)', map.findPath(arrow, b) !== null && map.findPath(hero, b) === null);
+    check('findPath : entité comme but', JSON.stringify(map.findPath(a, hero)) === JSON.stringify([{ x: 5, y: 5 }]));
+    map.setTile(5, 9, -1, 'walls');
+
+    // Cache of the blocking cells: every change of the layers is seen by the next search
+    check('findPath : maxNodes', map.findPath(a, b, { maxNodes: 5 }) === null && map.findPath(a, b, { maxNodes: 1000 }) !== null &&
+        throws(() => map.findPath(a, b, { maxNodes: 0 })) && throws(() => map.findPath(a, b, { maxNodes: 1.5 })));
+    map.fill(2, { layer: 'walls', column: 5, columns: 1, row: 9, rows: 1 });
+    check('cache : fill vu', map.findPath(a, b) === null);
+    map.layer('walls').blocking = false;
+    check('cache : blocking vu', map.findPath(a, b)?.length === 1);
+    map.layer('walls').blocking = true;
+    check('cache : blocking rétabli', map.findPath(a, b) === null);
+    tileset.tiles = { width: 10, height: 10, elevations: { 1: 1 } }; // The wall tile (2) no longer blocks
+    check('cache : élévations du tileset vues', map.findPath(a, b)?.length === 1);
+    tileset.tiles = { width: 10, height: 10, elevations: { 1: 1, 2: 3 } };
+    const walls = map.layer('walls').tiles;
+    map.layer('walls').tiles = walls.map(() => -1);
+    check('cache : layer.tiles vu', map.findPath(a, b)?.length === 1);
+    map.layer('walls').tiles = walls;
+    map.removeLayer('walls');
+    check('cache : removeLayer vu', map.findPath(a, b)?.length === 1);
+    map.addLayer({ name: 'walls', tiles: walls });
+    check('cache : addLayer vu', map.findPath(a, b) === null);
+    map.setTile(5, 9, -1, 'walls');
+    check('cache : setTile vu (zones recalculées)', map.findPath(a, b, { smooth: false })?.some((p) => cellOf(p).column === 5));
+    map.resize(12, 10);
+    check('cache : resize vu', map.findPath(a, { x: 115, y: 5 })?.at(-1).x === 115);
+    map.resize(10, 10);
+
+    // Corner: the cells beside a diagonal move both blocked
+    const corner = TileMap.create({ tileset, columns: 3, rows: 3 });
+    corner.setTile(1, 0, 2); corner.setTile(0, 1, 2);
+    check('findPath : diagonale entre deux murs refusée', corner.findPath({ x: 5, y: 5 }, { x: 15, y: 15 }) === null);
+    // One-way tiles (blocking from the top): crossed upward, not downward
+    const oneWaySet = Sprite.create({ name: 'pone', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 }, oneWay: { 1: 'top' } } });
+    const floors = TileMap.create({ tileset: oneWaySet, columns: 3, rows: 3 });
+    floors.fill(1, { row: 1, rows: 1 });
+    check('findPath : oneWay traversé dans un seul sens', floors.findPath({ x: 15, y: 25 }, { x: 15, y: 5 }) !== null && floors.findPath({ x: 15, y: 5 }, { x: 15, y: 25 }) === null);
+    check('findPath : options validées', throws(() => map.findPath(a, b, { foo: 1 })) && throws(() => map.findPath(a, b, { diagonal: 1 })) &&
+        throws(() => map.findPath({ x: 'a' }, b)) && throws(() => map.findPath(a, b, { plane: 0.5 })));
+
+    // followPath: walks around the wall, never inside it, then onArrive
+    const c = makeCanvas(100, 100, 'pathfinding');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entity, frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); entity.draw(cam); }); };
+    const walker = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 1, y: 1 } });
+    let arrived = 0, inWall = false;
+    walker.followPath(map.findPath(walker, b), { speed: 3, onArrive: () => arrived++ });
+    check('followPath : path lisible', walker.followedPath.length >= 2);
+    for (let i = 0; i < 100 && walker.followedPath; i++) {
+        await run(walker);
+        const hb = walker.hitBox;
+        if (map._obstaclesIn(hb.left + 0.01, hb.top + 0.01, hb.right - 0.01, hb.bottom - 0.01, 1, 0).length) inWall = true;
+    }
+    const center = { x: (walker.hitBox.left + walker.hitBox.right) / 2, y: (walker.hitBox.top + walker.hitBox.bottom) / 2 };
+    check('pathDirection : null à l\'arrivée', walker.pathDirection === null);
+    check('followPath : arrivé, onArrive une fois', walker.followedPath === null && arrived === 1 && Math.abs(center.x - 95) < 1e-6 && Math.abs(center.y - 5) < 1e-6, JSON.stringify(center));
+    check('followPath : jamais dans le mur', !inWall);
+    await run(walker, 2);
+    check('followPath : reste sur place après', Math.abs(walker.position.x - 91) < 1e-6 && arrived === 1, String(walker.position.x));
+    // Speed: 3 px per frame, through several points in one frame
+    walker.followPath([{ x: 95, y: 7 }, { x: 95, y: 9 }], { speed: 3 });
+    await run(walker);
+    check('followPath : plusieurs points dans une frame', walker.followedPath.length === 1 && Math.abs(walker.position.y - 4) < 1e-6, JSON.stringify(walker.position));
+    check('pathDirection : vers le point visé', walker.pathDirection.x === 0 && walker.pathDirection.y === 1, JSON.stringify(walker.pathDirection));
+    walker.stopPath();
+    check('pathDirection : null après stopPath', walker.pathDirection === null);
+    await run(walker);
+    check('followPath : stopPath', walker.followedPath === null && Math.abs(walker.position.y - 4) < 1e-6);
+    // Velocity replaced while following, back afterwards
+    walker.velocity = { x: -1, y: 0 };
+    walker.followPath([{ x: 95, y: 15 }]);
+    check('pathDirection : null avant la première mise à jour', walker.pathDirection === null);
+    await run(walker);
+    check('followPath : remplace la vélocité', Math.abs(walker.position.x - 91) < 1e-6 && Math.abs(walker.position.y - 5) < 1e-6, JSON.stringify(walker.position));
+    walker.followPath(null);
+    await run(walker);
+    check('followPath : null arrête, la vélocité reprend', walker.followedPath === null && Math.abs(walker.position.x - 90) < 1e-6);
+    check('followPath : validé', throws(() => walker.followPath([{ x: 1 }])) && throws(() => walker.followPath([], { speed: 0 })) &&
+        throws(() => walker.followPath([], { onArrive: 1 })) && throws(() => walker.followPath([], { foo: 1 })) && throws(() => walker.followPath('a')));
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;
