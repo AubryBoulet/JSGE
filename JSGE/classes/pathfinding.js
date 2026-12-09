@@ -33,7 +33,8 @@ class Navigation {
     cellChanged(index) {
         const tilesVersion = this.#tilesVersion();
         this.#masks.forEach((entry, key) => {
-            if (entry.tilesVersion !== tilesVersion) { this.#masks.delete(key); return; }
+            // Masks of blocks are built again from their base when needed
+            if (entry.base || entry.tilesVersion !== tilesVersion) { this.#masks.delete(key); return; }
             entry.mask[index] = this.#cellBits(index, entry.blockedAt, entry.plane);
             entry.areas = null;
             entry.changes++;
@@ -65,8 +66,28 @@ class Navigation {
     /**
      * The cached mask of a blockedAt / plane: {mask, areas: null until areas() is called, changes: cells patched since
      * it was built}. The same entry is returned as long as the layers do not change.
+     * With a block size (entities bigger than a cell), each place of the mask is a block of blockColumns x blockRows
+     * cells whose top left cell is that place (see blockMask), and the entry has the cell mask in base.mask.
      */
-    get(blockedAt, plane) {
+    get(blockedAt, plane, blockColumns = 1, blockRows = 1) {
+        const base = this.#base(blockedAt, plane);
+        if (blockColumns === 1 && blockRows === 1) return base;
+        const key = `${blockedAt}|${plane}|${blockColumns}x${blockRows}`;
+        let entry = this.#masks.get(key);
+        if (!entry || entry.base !== base || entry.baseChanges !== base.changes) {
+            const mask = blockMask(base.mask, this.#map.columns, this.#map.rows, blockColumns, blockRows);
+            entry = { base, baseChanges: base.changes, blockedAt, plane, mask, areas: null, changes: 0 };
+        }
+        this.#remember(key, entry);
+        return entry;
+    }
+    // Most recently used last in the order of the map, the oldest one dropped
+    #remember(key, entry) {
+        this.#masks.delete(key);
+        this.#masks.set(key, entry);
+        if (this.#masks.size > MAX_MASKS) this.#masks.delete(this.#masks.keys().next().value);
+    }
+    #base(blockedAt, plane) {
         const key = `${blockedAt}|${plane}`, tilesVersion = this.#tilesVersion();
         let entry = this.#masks.get(key);
         if (entry && entry.version === this.#version && entry.tilesVersion === tilesVersion) {
@@ -89,9 +110,7 @@ class Navigation {
             }
         }
         entry = { version: this.#version, tilesVersion, blockedAt, plane, mask, areas: null, changes: 0 };
-        this.#masks.delete(key);
-        this.#masks.set(key, entry);
-        if (this.#masks.size > MAX_MASKS) this.#masks.delete(this.#masks.keys().next().value);
+        this.#remember(key, entry);
         return entry;
     }
     /**
@@ -120,6 +139,68 @@ class Navigation {
         entry.areas = areas;
         return areas;
     }
+}
+
+/**
+ * Mask of the blocks of blockColumns x blockRows cells (the place of an entity bigger than a cell), each one at the index
+ * of its top left cell: FULL when one of its cells is blocked from every side or when it goes out of the map; a side bit
+ * when one of the cells it covers first by entering from that side has it (moving right, its right column is entered
+ * through the left side of its cells: LEFT)
+ */
+function blockMask(mask, columns, rows, blockColumns, blockRows) {
+    const count = columns * rows, blocks = new Uint8Array(count);
+    // Number of fully blocked cells above and left of each corner: a block is free when its count is 0
+    const stride = columns + 1, full = new Int32Array(stride * (rows + 1));
+    for (let row = 0; row < rows; row++)
+        for (let column = 0, line = 0; column < columns; column++) {
+            line += mask[row * columns + column] & FULL ? 1 : 0;
+            full[(row + 1) * stride + column + 1] = full[row * stride + column + 1] + line;
+        }
+    for (let row = 0; row < rows; row++)
+        for (let column = 0; column < columns; column++) {
+            const index = row * columns + column, right = column + blockColumns, bottom = row + blockRows;
+            if (right > columns || bottom > rows ||
+                full[bottom * stride + right] - full[row * stride + right] - full[bottom * stride + column] + full[row * stride + column]) {
+                blocks[index] = FULL;
+                continue;
+            }
+            let bits = 0;
+            for (let r = row; r < bottom; r++) bits |= (mask[r * columns + right - 1] & LEFT) | (mask[r * columns + column] & RIGHT);
+            for (let c = column; c < right; c++) bits |= (mask[(bottom - 1) * columns + c] & TOP) | (mask[row * columns + c] & BOTTOM);
+            blocks[index] = bits;
+        }
+    return blocks;
+}
+
+/**
+ * Places of an entity of the given size ({width, height}, null: a point) on a map: blocks of cells big enough for its
+ * hitbox (1 x 1 for an entity no bigger than a cell), the entity centered on its block
+ */
+function blocksOf(map, size) {
+    const width = map.cellWidth, height = map.cellHeight, origin = map.cellRect(0, 0);
+    const columns = size ? Math.max(1, Math.ceil(size.width / width - EPSILON)) : 1;
+    const rows = size ? Math.max(1, Math.ceil(size.height / height - EPSILON)) : 1;
+    return {
+        columns, rows,
+        // Center of the entity on the block at this index
+        center(index) {
+            const column = index % map.columns, row = (index - column) / map.columns;
+            return { x: origin.x + (column + columns / 2) * width, y: origin.y + (row + rows / 2) * height };
+        },
+        // Block whose center is the closest to a point of the map, -1 outside the map or when no block fits in it
+        at(x, y) {
+            if (!map.cellAt(x, y) || columns > map.columns || rows > map.rows) return -1;
+            const column = Math.min(map.columns - columns, Math.max(0, Math.floor((x - origin.x) / width - columns / 2 + 0.5)));
+            const row = Math.min(map.rows - rows, Math.max(0, Math.floor((y - origin.y) / height - rows / 2 + 0.5)));
+            return row * map.columns + column;
+        },
+    };
+}
+
+// The target point when the entity fits there, else the center of its block (reached from it in a straight line)
+function finalPoint(blocks, index, target, clear) {
+    const center = blocks.center(index);
+    return clear(center, target) ? { x: target.x, y: target.y } : center;
 }
 
 // Search arrays shared by every search (grown to the largest map), a cell being "open" when state === generation and
@@ -275,18 +356,19 @@ function findPath(map, navigation, from, to, options) {
         throw new Error('Invalid size, must be {width, height} or null');
     if (maxNodes !== null && (!Number.isInteger(maxNodes) || maxNodes < 1)) throw new Error('Invalid maxNodes, must be an integer > 0 or null');
 
-    const startCell = map.cellAt(start.x, start.y), goalCell = map.cellAt(goal.x, goal.y);
-    if (!startCell || !goalCell) return null;
+    // The search goes over the places of the entity: cells, or blocks of cells for an entity bigger than a cell
+    const blocks = blocksOf(map, size);
+    const startIndex = blocks.at(start.x, start.y), goalIndex = blocks.at(goal.x, goal.y);
+    if (startIndex < 0 || goalIndex < 0) return null;
     const columns = map.columns, rows = map.rows, width = map.cellWidth, height = map.cellHeight, diagonalCost = Math.hypot(width, height);
-    const startIndex = startCell.row * columns + startCell.column, goalIndex = goalCell.row * columns + goalCell.column;
-    const entry = navigation.get(blockedAt, plane), mask = entry.mask;
+    const entry = navigation.get(blockedAt, plane, blocks.columns, blocks.rows), mask = entry.mask;
     if (mask[goalIndex] & FULL) return null;
     // Different areas: no way, without searching (a start inside a wall has no area: searched)
     const areas = navigation.areas(entry);
     if (areas[startIndex] !== -1 && areas[startIndex] !== areas[goalIndex]) return null;
 
     // A*
-    const goalColumn = goalCell.column, goalRow = goalCell.row;
+    const goalColumn = goalIndex % columns, goalRow = (goalIndex - goalColumn) / columns;
     const heuristic = (column, row) => {
         const dc = Math.abs(column - goalColumn), dr = Math.abs(row - goalRow);
         if (!diagonal) return dc * width + dr * height;
@@ -299,7 +381,7 @@ function findPath(map, navigation, from, to, options) {
     cost[startIndex] = 0;
     parent[startIndex] = -1;
     state[startIndex] = open;
-    heapPush(startIndex, heuristic(startCell.column, startCell.row), 0);
+    heapPush(startIndex, heuristic(startIndex % columns, Math.floor(startIndex / columns)), 0);
     let found = startIndex === goalIndex, expanded = 0;
     while (!found && work.heapSize) {
         const current = heapPop();
@@ -342,17 +424,21 @@ function findPath(map, navigation, from, to, options) {
     for (let cell = goalIndex; cell !== startIndex; cell = parent[cell]) way.push(cell);
     way.push(startIndex);
     way.reverse();
-    const origin = map.cellRect(0, 0);
-    const center = (index) => {
-        const column = index % columns, row = (index - column) / columns;
-        return { x: origin.x + (column + 0.5) * width, y: origin.y + (row + 0.5) * height };
-    };
-    // The points: the centers of the cells after the start one, the goal point instead of the center of its cell
-    const points = [start, ...way.slice(1, -1).map(center), goal];
+    // Straight moves are tested on the cells themselves, with the size of the hitbox
+    const clear = straightLine(map, entry.base?.mask ?? mask, size);
+    // The last point: the goal, unless the entity does not fit there (bigger than a cell, against a wall): then the
+    // center of its block, the closest place where it fits
+    const end = blocks.columns === 1 && blocks.rows === 1 ? goal : finalPoint(blocks, goalIndex, goal, clear);
+    // The points: the centers of the places after the start one, the end instead of the center of the goal place
+    const points = [start, ...way.slice(1, -1).map(blocks.center), end];
+    // A start off the center of its place may not reach the next point in a straight line (a corner): its center first
+    if (startIndex !== goalIndex && !clear(start, points[1])) {
+        const own = blocks.center(startIndex);
+        if (Math.hypot(own.x - start.x, own.y - start.y) > EPSILON) points.splice(1, 0, own);
+    }
     if (!smooth) return points.slice(1);
 
     // Smoothing: skip the points the entity can reach in a straight line from the previous kept one
-    const clear = straightLine(map, mask, size);
     const smoothed = [];
     let anchor = 0;
     for (let k = 2; k < points.length; k++) {
@@ -360,7 +446,7 @@ function findPath(map, navigation, from, to, options) {
         anchor = k - 1;
         smoothed.push(points[anchor]);
     }
-    smoothed.push(goal);
+    smoothed.push(end);
     return smoothed;
 }
 
@@ -380,10 +466,12 @@ class FlowField {
     #blockedAt;
     #plane;
     #diagonal;
+    #size; // Hitbox size {width, height} of the entities, null: no bigger than a cell
+    #blocks; // Places of these entities (see blocksOf)
     #entry = null; // Mask the field was computed with, and its changes then
     #changes = -1;
     #targetIndex = -2; // Cell of the target when computed (-1: out of the map)
-    #point = null; // Target point read at the last refresh
+    #point = null; // Target point read at the last refresh, moved to the center of its block when the entities do not fit there
     #distance = null; // Float32Array: distance to the target along the cells (Infinity: no way)
     #next = null; // Int32Array: next cell toward the target (-1: the target cell, or no way)
     #closed = null; // Uint8Array: cells done by the search
@@ -393,11 +481,14 @@ class FlowField {
     constructor(map, navigation, target, options) {
         options = checkOptions(options, 'TileMap.flowField');
         for (const key of Object.keys(options))
-            if (!['blockedAt', 'plane', 'diagonal'].includes(key)) throw new Error(`TileMap.flowField: unknown option "${key}"`);
-        const { blockedAt = 1, plane = 0, diagonal = true } = options;
+            if (!['blockedAt', 'plane', 'diagonal', 'size'].includes(key)) throw new Error(`TileMap.flowField: unknown option "${key}"`);
+        const { blockedAt = 1, plane = 0, diagonal = true, size = null } = options;
         if (blockedAt !== null && !Number.isFinite(blockedAt)) throw new Error('Invalid blockedAt, must be a number or null');
         if (!Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
         if (typeof diagonal !== 'boolean') throw new Error('Invalid diagonal, must be a boolean');
+        if (size !== null && (typeof size !== 'object' || !(size.width >= 0) || !(size.height >= 0)))
+            throw new Error('Invalid size, must be {width, height} or null');
+        this.#size = size && { width: size.width, height: size.height };
         this.#map = map;
         this.#navigation = navigation;
         this.#blockedAt = blockedAt;
@@ -444,12 +535,17 @@ class FlowField {
      */
     distanceAt(x, y) {
         this.#refresh();
-        const cell = this.#map.cellAt(x, y);
-        return cell ? this.#distance[cell.row * this.#map.columns + cell.column] : Infinity;
+        const index = this.#blocks.at(x, y);
+        return index < 0 ? Infinity : this.#distance[index];
     }
-    /** blockedAt and plane of the field (internal use: Entity.followField) */
+    /** blockedAt, plane and size of the field (internal use: Entity.followField) */
     get _settings() {
-        return { blockedAt: this.#blockedAt, plane: this.#plane };
+        return { blockedAt: this.#blockedAt, plane: this.#plane, size: this.#size };
+    }
+    /** Does a hitbox of this size fit in the blocks of the field (internal use: Entity.followField) */
+    _fits(size) {
+        const blocks = blocksOf(this.#map, this.#size), needed = blocksOf(this.#map, size);
+        return needed.columns <= blocks.columns && needed.rows <= blocks.rows;
     }
     /** Warn once about an entity blocked differently from the field (internal use: Entity.followField) */
     _warnOnce(message) {
@@ -464,21 +560,14 @@ class FlowField {
      */
     _waypoint(point, size) {
         this.#refresh();
-        const map = this.#map, cell = map.cellAt(point.x, point.y);
-        if (!cell) return null;
-        const columns = map.columns, index = cell.row * columns + cell.column;
-        if (!(this.#distance[index] < Infinity)) return null;
+        const map = this.#map, blocks = this.#blocks, index = blocks.at(point.x, point.y);
+        if (index < 0 || !(this.#distance[index] < Infinity)) return null;
         const goal = this.#point, targetIndex = this.#targetIndex, next = this.#next;
         if (index === targetIndex) return { x: goal.x, y: goal.y, final: true };
-        const origin = map.cellRect(0, 0), width = map.cellWidth, height = map.cellHeight;
-        const pointOf = (i) => {
-            if (i === targetIndex) return { x: goal.x, y: goal.y, final: true };
-            const column = i % columns, row = (i - column) / columns;
-            return { x: origin.x + (column + 0.5) * width, y: origin.y + (row + 0.5) * height, final: false };
-        };
+        const pointOf = (i) => i === targetIndex ? { x: goal.x, y: goal.y, final: true } : { ...blocks.center(i), final: false };
         const mask = this.#entry.mask;
-        if (mask[index] & FULL) return pointOf(next[index]); // Inside a blocking cell: out of it first
-        const clear = straightLine(map, mask, size);
+        if (mask[index] & FULL) return pointOf(next[index]); // Inside a blocking place: out of it first
+        const clear = straightLine(map, this.#entry.base?.mask ?? mask, size);
         let best = null;
         for (let k = 0, i = index; k < LOOKAHEAD; k++) {
             i = next[i];
@@ -497,10 +586,13 @@ class FlowField {
     }
     // Compute the field again when the target changed cell or the map changed
     #refresh() {
-        const map = this.#map, entry = this.#navigation.get(this.#blockedAt, this.#plane);
-        const point = toPoint(this.#target, 'target'), cell = map.cellAt(point.x, point.y);
-        const index = cell ? cell.row * map.columns + cell.column : -1;
-        this.#point = point;
+        const map = this.#map;
+        // Measured on each refresh: the map may have moved, or its cells changed size (tileset, scale)
+        this.#blocks = blocksOf(map, this.#size);
+        const blocks = this.#blocks, entry = this.#navigation.get(this.#blockedAt, this.#plane, blocks.columns, blocks.rows);
+        const point = toPoint(this.#target, 'target'), index = blocks.at(point.x, point.y);
+        this.#point = index < 0 || (blocks.columns === 1 && blocks.rows === 1) ? point :
+            finalPoint(blocks, index, point, straightLine(map, entry.base.mask, this.#size));
         if (entry === this.#entry && entry.changes === this.#changes && index === this.#targetIndex &&
             this.#distance?.length === map.columns * map.rows) return false;
         this.#entry = entry;

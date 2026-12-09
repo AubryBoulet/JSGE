@@ -318,10 +318,14 @@ class Entity {
         if(field === null) return this.stopPath();
         if(!(field instanceof FlowField)) throw new Error('Invalid field, must be a flow field (see TileMap.flowField)');
         const {speed, onArrive} = Entity.#walkOptions(options, 'Entity.followField');
-        const settings = field._settings;
+        const settings = field._settings, box = Entity.#hitBox(this);
+        const size = {width: box.right - box.left, height: box.bottom - box.top};
         if(settings.blockedAt !== this.blockedAt || settings.plane !== this.plane)
             field._warnOnce(`Entity.followField: the field was made for blockedAt ${settings.blockedAt} / plane ${settings.plane}, `+
                 `"${this.name}" has blockedAt ${this.blockedAt} / plane ${this.plane} (give them to TileMap.flowField)`);
+        else if(!field._fits(size))
+            field._warnOnce(`Entity.followField: "${this.name}" (${size.width} x ${size.height}) is bigger than the size the field was `+
+                `made for, ${settings.size ? `${settings.size.width} x ${settings.size.height}` : 'a cell'} (give its size to TileMap.flowField)`);
         this.#path = {field, speed, onArrive, arrived: false};
         this.#pathDirection = null;
     }

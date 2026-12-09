@@ -428,7 +428,9 @@ class TileMap {
      * blockedAt, plane and hitbox size, and start from the center of its hitbox. Then make it walk the way with
      * entity.followPath(path). Example: enemy.followPath(map.findPath(enemy, player), {speed: 2})
      * Without smooth, the way goes from cell center to cell center; with diagonal, it never cuts the corner of a
-     * blocking cell. The size of the hitbox should not exceed the size of a cell (only the smoothing takes it into account).
+     * blocking cell. An entity bigger than a cell gets a way where its whole hitbox passes (corridors wide enough), its
+     * center going from block center to block center (blocks of the cells its hitbox needs); when it does not fit
+     * centered on `to` (against a wall), the way ends at the closest place where it fits.
      * @param {object|Entity} from - Starting point of the world {x, y}, or an entity (the center of its hitbox)
      * @param {object|Entity} to - Point of the world {x, y} to reach, or an entity (the center of its hitbox)
      * @param {object} options
@@ -439,12 +441,12 @@ class TileMap {
      * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
      * @param {boolean} options.smooth - Remove the points that can be skipped in a straight line, giving a natural way
      *   (default true)
-     * @param {object} options.size - Hitbox size {width, height} for the smoothing, so that a skipped corner does not catch
-     *   the entity (default: the hitbox of the entity given as from, else null: a point)
+     * @param {object} options.size - Hitbox size {width, height}: the way avoids the corridors too narrow for it, and a corner
+     *   skipped by the smoothing does not catch the entity (default: the hitbox of the entity given as from, else null: a point)
      * @param {number} options.maxNodes - Most cells explored before giving up (null returned), to keep the time of a
      *   search bounded on a large map (default null: no limit)
      * @returns {object[]|null} The points of the world {x, y} to go through, the last one being `to` (the start point not
-     *   included), or null when `from` or `to` is outside the map, no way leads there, or maxNodes is reached.
+     *   included; the center of its place first when the next point cannot be reached in a straight line from it), or null when `from` or `to` is outside the map, no way leads there, or maxNodes is reached.
      * The cells blocking each blockedAt / plane are cached: the first search after a change of the layers (fill, layer
      * options, tilesets...) reads the whole map again; setTile only updates its cell. A target out of reach is found at once.
      */
@@ -460,7 +462,7 @@ class TileMap {
      * The field follows an entity target by itself: it is computed again only when the target changes cell, or when the
      * blocking cells of the map change (as findPath, a one-way tile is only entered from its open sides, a diagonal
      * never cuts a corner). It suits the entities of the given blockedAt / plane: one field for each kind of entity
-     * (walking, flying...). Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a
+     * (walking, flying...), and the size of the biggest of them (entities bigger than a cell). Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a
      * findPath crossing the map (random walls: 200x200 cells 9 ms, 500x500 35 ms, 1000x1000 140 ms); reading it then
      * costs a few microseconds per entity.
      * @param {object|Entity} target - Point of the world {x, y}, or an entity (the center of its hitbox), followed as it moves
@@ -468,6 +470,8 @@ class TileMap {
      * @param {number} options.blockedAt - Cells of elevation >= blockedAt block the way, null: no cell blocks it (default 1)
      * @param {number} options.plane - Only the layers blocking the entities of this plane count (default 0)
      * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
+     * @param {object} options.size - Hitbox size {width, height} of the entities following the field: the ways avoid the
+     *   corridors too narrow for it (default null: entities no bigger than a cell)
      * @returns {FlowField}
      */
     flowField(target, options) {

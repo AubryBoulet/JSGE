@@ -4210,5 +4210,89 @@ await test('flow field', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Pathfinding of entities bigger than a cell
+await test('pathfinding big', async () => {
+    // Tiles of 10 px: 0 floor, 2 wall (elevation 3). Wall on column 6 with a gap of one cell (row 8)
+    const tileset = Sprite.create({ name: 'gblocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 3 } } });
+    const map = TileMap.create({ tileset, columns: 12, rows: 10, layers: [{ name: 'ground' }, { name: 'walls' }] });
+    map.fill(0, { layer: 'ground' });
+    map.fill(2, { layer: 'walls', column: 6, columns: 1, row: 0, rows: 10 });
+    map.setTile(6, 8, -1, 'walls');
+    const box16 = rectSprite(16, 16, 'blue'), box8 = rectSprite(8, 8, 'blue');
+    const big = Entity.create({ sprite: box16, physic: true, blockedAt: 1, position: { x: 2, y: 2 } });
+    const small = Entity.create({ sprite: box8, physic: true, blockedAt: 1, position: { x: 1, y: 1 } });
+    const goal = { x: 100, y: 20 };
+    check('grande entité : couloir d\'une case trop étroit', map.findPath(small, goal) !== null && map.findPath(big, goal) === null);
+    // A gap of two cells (rows 2 and 3): the big entity passes, its points on the corners of the cells (blocks of 2 x 2)
+    map.setTile(6, 2, -1, 'walls'); map.setTile(6, 3, -1, 'walls');
+    const raw = map.findPath(big, goal, { smooth: false });
+    check('grande entité : passe par le passage de deux cases', raw !== null && raw.some((p) => p.x === 60 && p.y === 30), JSON.stringify(raw));
+    check('grande entité : centres des blocs', raw.slice(0, -1).every((p) => p.x % 10 === 0 && p.y % 10 === 0), JSON.stringify(raw));
+    check('grande entité : finit sur le but quand elle y tient', raw.at(-1).x === 100 && raw.at(-1).y === 20);
+    check('size : option sans entité', map.findPath({ x: 10, y: 10 }, goal, { size: { width: 16, height: 16 } }) !== null &&
+        map.findPath({ x: 10, y: 10 }, goal, { size: { width: 16, height: 16 } }).length === map.findPath(big, goal).length);
+    // Against the wall the entity does not fit centered on the goal: the way ends at the closest place where it fits
+    const near = map.findPath(big, { x: 75, y: 75 });
+    check('grande entité : but contre un mur -> place la plus proche', near && near.at(-1).x === 80 && near.at(-1).y === 80, JSON.stringify(near?.at(-1)));
+    // Cache: closing the gap of two cells is seen by the blocks
+    map.setTile(6, 3, 2, 'walls');
+    check('grande entité : setTile vu par les blocs', map.findPath(big, goal) === null && map.findPath(small, goal) !== null);
+    map.setTile(6, 3, -1, 'walls');
+    check('grande entité : setTile rétabli', map.findPath(big, goal) !== null);
+    // A rectangular hitbox: 25 x 8 needs 3 columns, 1 row; a horizontal gap of 2 columns stops it, not a 18 x 8 one, nor
+    // a 8 x 25 one (1 column, 3 rows: it goes through upright)
+    const room = TileMap.create({ tileset, columns: 10, rows: 10 });
+    room.fill(2, { row: 5, rows: 1 }); room.setTile(3, 5, -1); room.setTile(4, 5, -1);
+    const up = { x: 50, y: 15 }, down = { x: 50, y: 85 };
+    check('grande entité : hitbox rectangulaire', room.findPath(up, down, { size: { width: 25, height: 8 } }) === null &&
+        room.findPath(up, down, { size: { width: 18, height: 8 } }) !== null && room.findPath(up, down, { size: { width: 8, height: 25 } }) !== null);
+    // One-way floors (blocking from the top), two cells wide: crossed upward only
+    const oneWaySet = Sprite.create({ name: 'gone', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 }, oneWay: { 1: 'top' } } });
+    const floors = TileMap.create({ tileset: oneWaySet, columns: 6, rows: 6 });
+    floors.fill(1, { row: 3, rows: 1 });
+    const size = { width: 16, height: 16 };
+    check('grande entité : oneWay dans un seul sens', floors.findPath({ x: 30, y: 50 }, { x: 30, y: 10 }, { size }) !== null &&
+        floors.findPath({ x: 30, y: 10 }, { x: 30, y: 50 }, { size }) === null);
+    // Bigger than the map
+    check('grande entité : plus grande que la carte -> null', room.findPath(up, down, { size: { width: 200, height: 8 } }) === null);
+
+    // Walking: followPath and followField, never inside a wall
+    const c = makeCanvas(120, 100, 'pathfinding big');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 120, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    scene.add(map);
+    const run = async (entity) => await frame(cam, () => { scene.draw(cam); entity.draw(cam); });
+    const inWall = (e) => { const hb = e.hitBox; return map._obstaclesIn(hb.left + 0.01, hb.top + 0.01, hb.right - 0.01, hb.bottom - 0.01, 1, 0).length > 0; };
+    const centerOf = (e) => ({ x: (e.hitBox.left + e.hitBox.right) / 2, y: (e.hitBox.top + e.hitBox.bottom) / 2 });
+    let arrived = 0, touched = false;
+    big.followPath(map.findPath(big, { x: 75, y: 75 }), { speed: 3, onArrive: () => arrived++ });
+    for (let i = 0; i < 150 && !arrived; i++) { await run(big); if (inWall(big)) touched = true; }
+    check('grande entité : followPath arrive, jamais dans le mur', arrived === 1 && !touched && Math.hypot(centerOf(big).x - 80, centerOf(big).y - 80) < 1e-6, JSON.stringify(centerOf(big)));
+    // Flow field made for the size: back to the left side through the gap of two cells
+    const field = map.flowField({ x: 15, y: 85 }, { size });
+    const tooSmall = map.flowField({ x: 15, y: 85 });
+    map.setTile(6, 3, 2, 'walls');
+    check('flowField size : passage trop étroit', field.distanceAt(80, 80) === Infinity && tooSmall.distanceAt(80, 80) < Infinity);
+    map.setTile(6, 3, -1, 'walls');
+    check('flowField size : passage de deux cases', field.distanceAt(80, 80) < Infinity);
+    arrived = 0; touched = false;
+    big.followField(field, { speed: 3, onArrive: () => arrived++ });
+    for (let i = 0; i < 200 && !arrived; i++) { await run(big); if (inWall(big)) touched = true; }
+    check('grande entité : followField arrive, jamais dans le mur', arrived === 1 && !touched, JSON.stringify(centerOf(big)));
+    check('grande entité : followField sur la cible où elle tient', Math.hypot(centerOf(big).x - 15, centerOf(big).y - 85) < 1e-6, JSON.stringify(centerOf(big)));
+    // A target against the wall: the closest place where it fits (block of columns 7-8, rows 1-2)
+    arrived = 0; touched = false;
+    big.followField(map.flowField({ x: 75, y: 15 }, { size }), { speed: 3, onArrive: () => arrived++ });
+    for (let i = 0; i < 200 && !arrived; i++) { await run(big); if (inWall(big)) touched = true; }
+    check('grande entité : followField, cible contre un mur -> place la plus proche', arrived === 1 && !touched && Math.hypot(centerOf(big).x - 80, centerOf(big).y - 20) < 1e-6, JSON.stringify(centerOf(big)));
+    big.stopPath();
+    // An entity bigger than the size of its field: one warning
+    const logged = await warnings(() => { big.followField(tooSmall); big.followField(tooSmall); small.followField(tooSmall); });
+    check('followField : avertit une grande entité', logged.length === 1 && logged[0].includes('bigger'), logged.join(' | '));
+    big.stopPath(); small.stopPath();
+    check('flowField : size validée', (() => { try { map.flowField(goal, { size: 3 }); return false; } catch { return true; } })());
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;
