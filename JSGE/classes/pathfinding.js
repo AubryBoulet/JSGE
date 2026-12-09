@@ -36,6 +36,7 @@ class Navigation {
             if (entry.tilesVersion !== tilesVersion) { this.#masks.delete(key); return; }
             entry.mask[index] = this.#cellBits(index, entry.blockedAt, entry.plane);
             entry.areas = null;
+            entry.changes++;
         });
     }
     // Versions of the tilesets of the layers (their elevations and oneWay can change): a sum that only grows
@@ -61,7 +62,10 @@ class Navigation {
         }
         return bits;
     }
-    /** The cached mask of a blockedAt / plane: {mask, areas: null until areas() is called} */
+    /**
+     * The cached mask of a blockedAt / plane: {mask, areas: null until areas() is called, changes: cells patched since
+     * it was built}. The same entry is returned as long as the layers do not change.
+     */
     get(blockedAt, plane) {
         const key = `${blockedAt}|${plane}`, tilesVersion = this.#tilesVersion();
         let entry = this.#masks.get(key);
@@ -84,7 +88,7 @@ class Navigation {
                 }
             }
         }
-        entry = { version: this.#version, tilesVersion, blockedAt, plane, mask, areas: null };
+        entry = { version: this.#version, tilesVersion, blockedAt, plane, mask, areas: null, changes: 0 };
         this.#masks.delete(key);
         this.#masks.set(key, entry);
         if (this.#masks.size > MAX_MASKS) this.#masks.delete(this.#masks.keys().next().value);
@@ -205,6 +209,44 @@ function segmentHits(ax, ay, bx, by, left, top, right, bottom) {
 }
 
 /**
+ * Test of a straight move on a map: clear(a, b) is true when a hitbox of the given size ({width, height}, null: a point)
+ * goes from the point a to the point b without touching a cell that is not free in the mask (one-way cells included)
+ */
+function straightLine(map, mask, size) {
+    const columns = map.columns, rows = map.rows, width = map.cellWidth, height = map.cellHeight, origin = map.cellRect(0, 0);
+    const halfWidth = size ? size.width / 2 : 0, halfHeight = size ? size.height / 2 : 0;
+    return (a, b) => {
+        // Cells the hitbox can touch along the segment, each blocking one tested against the segment (the box moving
+        // along a segment touches a cell when the segment crosses the cell grown by half the box)
+        const top = Math.min(a.y, b.y) - halfHeight, bottom = Math.max(a.y, b.y) + halfHeight;
+        const firstRow = Math.max(0, Math.floor((top - origin.y) / height)), lastRow = Math.min(rows - 1, Math.floor((bottom - origin.y) / height));
+        const dx = b.x - a.x, dy = b.y - a.y;
+        for (let row = firstRow; row <= lastRow; row++) {
+            // Part of the segment whose box can reach the row: only the columns under it
+            let fromX = Math.min(a.x, b.x), toX = Math.max(a.x, b.x);
+            if (Math.abs(dy) >= 1e-12) {
+                const bandTop = origin.y + row * height - halfHeight, bandBottom = bandTop + height + 2 * halfHeight;
+                let t0 = (bandTop - a.y) / dy, t1 = (bandBottom - a.y) / dy;
+                if (t0 > t1) [t0, t1] = [t1, t0];
+                t0 = Math.max(0, t0); t1 = Math.min(1, t1);
+                if (t0 > t1) continue;
+                fromX = a.x + dx * t0; toX = a.x + dx * t1;
+                if (fromX > toX) [fromX, toX] = [toX, fromX];
+            }
+            const firstColumn = Math.max(0, Math.floor((fromX - halfWidth - origin.x) / width));
+            const lastColumn = Math.min(columns - 1, Math.floor((toX + halfWidth - origin.x) / width));
+            for (let column = firstColumn; column <= lastColumn; column++) {
+                if (!mask[row * columns + column]) continue;
+                const cellLeft = origin.x + column * width, cellTop = origin.y + row * height;
+                if (segmentHits(a.x, a.y, b.x, b.y, cellLeft - halfWidth + EPSILON, cellTop - halfHeight + EPSILON,
+                    cellLeft + width + halfWidth - EPSILON, cellTop + height + halfHeight - EPSILON)) return false;
+            }
+        }
+        return true;
+    };
+}
+
+/**
  * Shortest way between two points of a tile map (A* on its cells): see TileMap.findPath
  * @param {TileMap} map
  * @param {Navigation} navigation - The passability cache of the map
@@ -310,36 +352,7 @@ function findPath(map, navigation, from, to, options) {
     if (!smooth) return points.slice(1);
 
     // Smoothing: skip the points the entity can reach in a straight line from the previous kept one
-    const halfWidth = size ? size.width / 2 : 0, halfHeight = size ? size.height / 2 : 0;
-    const clear = (a, b) => {
-        // Cells the hitbox can touch along the segment, each blocking one tested against the segment (the box moving
-        // along a segment touches a cell when the segment crosses the cell grown by half the box)
-        const top = Math.min(a.y, b.y) - halfHeight, bottom = Math.max(a.y, b.y) + halfHeight;
-        const firstRow = Math.max(0, Math.floor((top - origin.y) / height)), lastRow = Math.min(rows - 1, Math.floor((bottom - origin.y) / height));
-        const dx = b.x - a.x, dy = b.y - a.y;
-        for (let row = firstRow; row <= lastRow; row++) {
-            // Part of the segment whose box can reach the row: only the columns under it
-            let fromX = Math.min(a.x, b.x), toX = Math.max(a.x, b.x);
-            if (Math.abs(dy) >= 1e-12) {
-                const bandTop = origin.y + row * height - halfHeight, bandBottom = bandTop + height + 2 * halfHeight;
-                let t0 = (bandTop - a.y) / dy, t1 = (bandBottom - a.y) / dy;
-                if (t0 > t1) [t0, t1] = [t1, t0];
-                t0 = Math.max(0, t0); t1 = Math.min(1, t1);
-                if (t0 > t1) continue;
-                fromX = a.x + dx * t0; toX = a.x + dx * t1;
-                if (fromX > toX) [fromX, toX] = [toX, fromX];
-            }
-            const firstColumn = Math.max(0, Math.floor((fromX - halfWidth - origin.x) / width));
-            const lastColumn = Math.min(columns - 1, Math.floor((toX + halfWidth - origin.x) / width));
-            for (let column = firstColumn; column <= lastColumn; column++) {
-                if (!mask[row * columns + column]) continue;
-                const cellLeft = origin.x + column * width, cellTop = origin.y + row * height;
-                if (segmentHits(a.x, a.y, b.x, b.y, cellLeft - halfWidth + EPSILON, cellTop - halfHeight + EPSILON,
-                    cellLeft + width + halfWidth - EPSILON, cellTop + height + halfHeight - EPSILON)) return false;
-            }
-        }
-        return true;
-    };
+    const clear = straightLine(map, mask, size);
     const smoothed = [];
     let anchor = 0;
     for (let k = 2; k < points.length; k++) {
@@ -351,4 +364,203 @@ function findPath(map, navigation, from, to, options) {
     return smoothed;
 }
 
-export { findPath, Navigation };
+const LOOKAHEAD = 8; // Cells of a flow field looked ahead for a straight move (see FlowField._waypoint)
+const REACHED = 1e-3; // Distance under which a point is reached (rounding of the moves)
+
+/**
+ * Directions toward a target from every cell of a tile map, for many entities at once: made by TileMap.flowField.
+ * One search from the target (Dijkstra) gives each cell its distance to the target and the next cell toward it; reading
+ * a cell then costs nothing. It is computed again only when the target changes cell or the blocking cells of the map
+ * change, when the field is read (directionAt, distanceAt, update, the entities following it).
+ */
+class FlowField {
+    #map;
+    #navigation;
+    #target; // Entity, or point {x, y}
+    #blockedAt;
+    #plane;
+    #diagonal;
+    #entry = null; // Mask the field was computed with, and its changes then
+    #changes = -1;
+    #targetIndex = -2; // Cell of the target when computed (-1: out of the map)
+    #point = null; // Target point read at the last refresh
+    #distance = null; // Float32Array: distance to the target along the cells (Infinity: no way)
+    #next = null; // Int32Array: next cell toward the target (-1: the target cell, or no way)
+    #closed = null; // Uint8Array: cells done by the search
+    #version = 0; // Increased on each computation
+    #warned = false;
+    /** Made by TileMap.flowField (internal use) */
+    constructor(map, navigation, target, options) {
+        options = checkOptions(options, 'TileMap.flowField');
+        for (const key of Object.keys(options))
+            if (!['blockedAt', 'plane', 'diagonal'].includes(key)) throw new Error(`TileMap.flowField: unknown option "${key}"`);
+        const { blockedAt = 1, plane = 0, diagonal = true } = options;
+        if (blockedAt !== null && !Number.isFinite(blockedAt)) throw new Error('Invalid blockedAt, must be a number or null');
+        if (!Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
+        if (typeof diagonal !== 'boolean') throw new Error('Invalid diagonal, must be a boolean');
+        this.#map = map;
+        this.#navigation = navigation;
+        this.#blockedAt = blockedAt;
+        this.#plane = plane;
+        this.#diagonal = diagonal;
+        this.#setTarget(target);
+    }
+    #setTarget(target) {
+        toPoint(target, 'target');
+        this.#target = isEntity(target) ? target : { x: target.x, y: target.y };
+    }
+    /**
+     * Change the target, or check the current one (no argument): the field is computed again when the target is in
+     * another cell, or the blocking cells of the map changed. Not needed for an entity target: the field follows it.
+     * @param {object|Entity} target - Point of the world {x, y}, or an entity (the center of its hitbox), optional
+     * @returns {boolean} true when the field was computed again
+     */
+    update(target) {
+        if (target !== undefined) this.#setTarget(target);
+        return this.#refresh();
+    }
+    /**
+     * Direction to go from a point of the world toward the target: a unit vector {x, y} toward the farthest of the next
+     * cells reachable in a straight line (the target point itself once in sight), null when the point is out of the
+     * map, no way leads to the target, or the point is the target. For your own moves; entity.followField uses it with
+     * the hitbox of the entity.
+     * @param {number} x
+     * @param {number} y
+     * @returns {object|null}
+     */
+    directionAt(x, y) {
+        const waypoint = this._waypoint({ x, y }, null);
+        if (!waypoint) return null;
+        const dx = waypoint.x - x, dy = waypoint.y - y, length = Math.hypot(dx, dy);
+        if (length <= REACHED) return null;
+        return { x: dx / length, y: dy / length };
+    }
+    /**
+     * Distance in pixels from a point of the world to the target, along the cells (from cell center to cell center, 0
+     * in the cell of the target), Infinity when the point is out of the map or no way leads to the target
+     * @param {number} x
+     * @param {number} y
+     * @returns {number}
+     */
+    distanceAt(x, y) {
+        this.#refresh();
+        const cell = this.#map.cellAt(x, y);
+        return cell ? this.#distance[cell.row * this.#map.columns + cell.column] : Infinity;
+    }
+    /** blockedAt and plane of the field (internal use: Entity.followField) */
+    get _settings() {
+        return { blockedAt: this.#blockedAt, plane: this.#plane };
+    }
+    /** Warn once about an entity blocked differently from the field (internal use: Entity.followField) */
+    _warnOnce(message) {
+        if (this.#warned) return;
+        this.#warned = true;
+        console.warn(message);
+    }
+    /**
+     * Point to walk to from a point of the world (internal use: directionAt, Entity.followField): the farthest of the
+     * next cell centers (at most LOOKAHEAD) that a hitbox of this size ({width, height}, null: a point) reaches in a
+     * straight line; {x, y, final: true} for the target point; null when out of the map or without a way
+     */
+    _waypoint(point, size) {
+        this.#refresh();
+        const map = this.#map, cell = map.cellAt(point.x, point.y);
+        if (!cell) return null;
+        const columns = map.columns, index = cell.row * columns + cell.column;
+        if (!(this.#distance[index] < Infinity)) return null;
+        const goal = this.#point, targetIndex = this.#targetIndex, next = this.#next;
+        if (index === targetIndex) return { x: goal.x, y: goal.y, final: true };
+        const origin = map.cellRect(0, 0), width = map.cellWidth, height = map.cellHeight;
+        const pointOf = (i) => {
+            if (i === targetIndex) return { x: goal.x, y: goal.y, final: true };
+            const column = i % columns, row = (i - column) / columns;
+            return { x: origin.x + (column + 0.5) * width, y: origin.y + (row + 0.5) * height, final: false };
+        };
+        const mask = this.#entry.mask;
+        if (mask[index] & FULL) return pointOf(next[index]); // Inside a blocking cell: out of it first
+        const clear = straightLine(map, mask, size);
+        let best = null;
+        for (let k = 0, i = index; k < LOOKAHEAD; k++) {
+            i = next[i];
+            if (i < 0) break;
+            const candidate = pointOf(i);
+            if (!clear(point, candidate)) break;
+            best = candidate;
+            if (candidate.final) break;
+        }
+        if (best) return best;
+        // The next cell is not in a straight line from here (a corner on the way): the center of this cell first, from
+        // which the next one always is
+        const own = pointOf(index);
+        if (Math.hypot(own.x - point.x, own.y - point.y) > REACHED) return own;
+        return pointOf(next[index]);
+    }
+    // Compute the field again when the target changed cell or the map changed
+    #refresh() {
+        const map = this.#map, entry = this.#navigation.get(this.#blockedAt, this.#plane);
+        const point = toPoint(this.#target, 'target'), cell = map.cellAt(point.x, point.y);
+        const index = cell ? cell.row * map.columns + cell.column : -1;
+        this.#point = point;
+        if (entry === this.#entry && entry.changes === this.#changes && index === this.#targetIndex &&
+            this.#distance?.length === map.columns * map.rows) return false;
+        this.#entry = entry;
+        this.#changes = entry.changes;
+        this.#targetIndex = index;
+        this.#compute(entry.mask, index);
+        this.#version++;
+        return true;
+    }
+    // Dijkstra from the target, along the moves reversed: a cell gets the neighbour it can move into toward the target
+    #compute(mask, targetIndex) {
+        const map = this.#map, columns = map.columns, rows = map.rows, count = columns * rows;
+        const width = map.cellWidth, height = map.cellHeight, diagonalCost = Math.hypot(width, height);
+        if (this.#distance?.length !== count) {
+            this.#distance = new Float32Array(count);
+            this.#next = new Int32Array(count);
+            this.#closed = new Uint8Array(count);
+        }
+        const distance = this.#distance, next = this.#next, closed = this.#closed;
+        distance.fill(Infinity);
+        next.fill(-1);
+        closed.fill(0);
+        if (targetIndex < 0 || mask[targetIndex] & FULL) return;
+        distance[targetIndex] = 0;
+        work.heapSize = 0;
+        heapPush(targetIndex, 0, 0);
+        const stepCount = this.#diagonal ? 8 : 4;
+        while (work.heapSize) {
+            const cell = heapPop();
+            if (closed[cell]) continue;
+            closed[cell] = 1;
+            const column = cell % columns, row = (cell - column) / columns, cellDistance = distance[cell];
+            for (let s = 0; s < stepCount; s++) {
+                // The neighbour moving into this cell: its move goes the other way (-dc, -dr)
+                const dc = STEP_COLUMNS[s], dr = STEP_ROWS[s];
+                const fromColumn = column + dc, fromRow = row + dr;
+                if (fromColumn < 0 || fromRow < 0 || fromColumn >= columns || fromRow >= rows) continue;
+                const from = cell + dr * columns + dc;
+                if (closed[from]) continue;
+                // Entering this cell against one of its sides (a one-way cell only blocks from its side); a blocking
+                // neighbour can still leave toward it (an entity inside a wall gets out)
+                const sideX = dc < 0 ? LEFT : RIGHT, sideY = dr < 0 ? TOP : BOTTOM;
+                let stepCost;
+                if (dc && dr) {
+                    // Diagonal: no corner cut, both cells beside the move must let the entity in
+                    if (mask[cell + dr * columns] & (FULL | sideX) || mask[cell + dc] & (FULL | sideY)) continue;
+                    if (mask[cell] & (FULL | sideX | sideY)) continue;
+                    stepCost = diagonalCost;
+                } else {
+                    if (mask[cell] & (FULL | (dc ? sideX : sideY))) continue;
+                    stepCost = dc ? width : height;
+                }
+                const fromDistance = cellDistance + stepCost;
+                if (fromDistance >= distance[from]) continue;
+                distance[from] = fromDistance;
+                next[from] = cell;
+                heapPush(from, fromDistance, 0);
+            }
+        }
+    }
+}
+
+export { findPath, Navigation, FlowField };

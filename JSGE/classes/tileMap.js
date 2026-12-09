@@ -2,7 +2,7 @@ import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity } from "./options.js";
 import { FrameStats } from "./frameStats.js";
-import { findPath, Navigation } from "./pathfinding.js";
+import { findPath, Navigation, FlowField } from "./pathfinding.js";
 
 // Number of a cell without tile
 const EMPTY = -1;
@@ -450,6 +450,28 @@ class TileMap {
      */
     findPath(from, to, options) {
         return findPath(this, this.#navigation, from, to, options);
+    }
+    /**
+     * Directions toward a target from every cell of the map, for many entities chasing the same target: one search
+     * from the target instead of one findPath per entity. Make the entities walk it with entity.followField(field), or
+     * read field.directionAt(x, y) / field.distanceAt(x, y). Example:
+     * const field = map.flowField(player);
+     * for(const enemy of scene.getGroup('enemies')) enemy.followField(field, {speed: (e) => e.speed});
+     * The field follows an entity target by itself: it is computed again only when the target changes cell, or when the
+     * blocking cells of the map change (as findPath, a one-way tile is only entered from its open sides, a diagonal
+     * never cuts a corner). It suits the entities of the given blockedAt / plane: one field for each kind of entity
+     * (walking, flying...). Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a
+     * findPath crossing the map (random walls: 200x200 cells 9 ms, 500x500 35 ms, 1000x1000 140 ms); reading it then
+     * costs a few microseconds per entity.
+     * @param {object|Entity} target - Point of the world {x, y}, or an entity (the center of its hitbox), followed as it moves
+     * @param {object} options
+     * @param {number} options.blockedAt - Cells of elevation >= blockedAt block the way, null: no cell blocks it (default 1)
+     * @param {number} options.plane - Only the layers blocking the entities of this plane count (default 0)
+     * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
+     * @returns {FlowField}
+     */
+    flowField(target, options) {
+        return new FlowField(this, this.#navigation, target, options);
     }
     // A layer changed in a way that changes the cells blocking the entities (internal use: TileLayer)
     _blockingChanged() {

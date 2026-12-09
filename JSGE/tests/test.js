@@ -4066,5 +4066,149 @@ await test('pathfinding', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Flow field: TileMap.flowField / Entity.followField
+await test('flow field', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    // Tiles of 10 px: 0 floor, 2 wall (elevation 3); wall on column 5, rows 0..8: the way goes through the gap of row 9
+    const tileset = Sprite.create({ name: 'fblocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 3 } } });
+    const map = TileMap.create({ tileset, columns: 10, rows: 10, layers: [{ name: 'ground' }, { name: 'walls' }] });
+    map.fill(0, { layer: 'ground' });
+    map.fill(2, { layer: 'walls', column: 5, columns: 1, row: 0, rows: 9 });
+    const inWall = (x, y) => { const cell = map.cellAt(x, y); return map.elevationAt(cell.column, cell.row, 0) >= 1; };
+    const goal = { x: 95, y: 5 };
+    const field = map.flowField(goal);
+    // Distances: those of findPath without smoothing (cell center to cell center)
+    const wayLength = (from) => {
+        const points = [from, ...map.findPath(from, goal, { smooth: false })];
+        return points.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) : 0, 0);
+    };
+    let same = true;
+    for (const from of [{ x: 5, y: 5 }, { x: 45, y: 85 }, { x: 25, y: 45 }, { x: 75, y: 95 }])
+        if (Math.abs(field.distanceAt(from.x, from.y) - wayLength(from)) > 1e-3) same = false;
+    check('flowField : distances = findPath', same, `${field.distanceAt(5, 5)} ${wayLength({ x: 5, y: 5 })}`);
+    check('flowField : 0 dans la cellule de la cible', field.distanceAt(91, 9) === 0);
+    // Walking the directions from every free cell reaches the target, never inside the wall
+    let reachedAll = true, wallHit = false;
+    for (let column = 0; column < 10; column++) for (let row = 0; row < 10; row++) {
+        if (column === 5 && row < 9) continue;
+        let p = { x: column * 10 + 5, y: row * 10 + 5 };
+        for (let i = 0; i < 400; i++) {
+            const d = field.directionAt(p.x, p.y);
+            if (!d) break;
+            p = { x: p.x + d.x, y: p.y + d.y };
+            if (inWall(p.x, p.y)) wallHit = true;
+        }
+        if (Math.hypot(p.x - goal.x, p.y - goal.y) > 1) reachedAll = false;
+    }
+    check('flowField : les directions mènent à la cible', reachedAll);
+    check('flowField : jamais dans le mur', !wallHit);
+    const open = field.directionAt(65, 5);
+    check('directionAt : ligne droite quand rien ne gêne', Math.abs(open.x - 1) < 1e-9 && Math.abs(open.y) < 1e-9, JSON.stringify(open));
+    check('directionAt : null sur la cible, hors carte', field.directionAt(95, 5) === null && field.directionAt(-5, 5) === null && field.distanceAt(150, 5) === Infinity);
+    // A blocking cell (an entity inside a wall) gets a way out
+    check('flowField : sortie d\'une cellule bloquante', field.distanceAt(55, 45) < Infinity && field.directionAt(55, 45) !== null);
+    // Diagonal false: distances along the rows and columns
+    const straight = map.flowField(goal, { diagonal: false });
+    check('flowField : diagonal false', straight.distanceAt(45, 95) === 50 + 90 && field.distanceAt(45, 95) < 140, String(straight.distanceAt(45, 95)));
+    // Target moved: computed again only when it changes cell
+    check('update : même cellule -> pas de calcul', field.update({ x: 92, y: 8 }) === false && field.update() === false);
+    check('update : autre cellule -> calculé', field.update({ x: 95, y: 95 }) === true && field.distanceAt(95, 85) === 10);
+    // Map changed: the gap closed, the left side cut from the target
+    map.setTile(5, 9, 2, 'walls');
+    check('flowField : setTile vu', field.distanceAt(5, 5) === Infinity && field.directionAt(5, 5) === null && field.distanceAt(65, 5) < Infinity);
+    map.setTile(5, 9, -1, 'walls');
+    check('flowField : setTile rétabli', field.distanceAt(5, 5) < Infinity);
+    // Blocked target, blockedAt null, unreachable target
+    check('flowField : cible dans un mur', map.flowField({ x: 55, y: 5 }).distanceAt(5, 5) === Infinity);
+    check('flowField : blockedAt null', map.flowField(goal, { blockedAt: null }).distanceAt(5, 5) === 90);
+    // Corner: no diagonal between two walls
+    const corner = TileMap.create({ tileset, columns: 3, rows: 3 });
+    corner.setTile(1, 0, 2); corner.setTile(0, 1, 2);
+    check('flowField : diagonale entre deux murs refusée', corner.flowField({ x: 15, y: 15 }).distanceAt(5, 5) === Infinity);
+    // One-way tiles (blocking from the top): crossed upward, not downward
+    const oneWaySet = Sprite.create({ name: 'fone', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1 }, oneWay: { 1: 'top' } } });
+    const floors = TileMap.create({ tileset: oneWaySet, columns: 3, rows: 3 });
+    floors.fill(1, { row: 1, rows: 1 });
+    check('flowField : oneWay traversé dans un seul sens', floors.flowField({ x: 15, y: 5 }).distanceAt(15, 25) < Infinity && floors.flowField({ x: 15, y: 25 }).distanceAt(15, 5) === Infinity);
+    check('flowField : options validées', throws(() => map.flowField(goal, { foo: 1 })) && throws(() => map.flowField(goal, { diagonal: 1 })) &&
+        throws(() => map.flowField({ x: 'a' })) && throws(() => map.flowField(goal, { plane: 0.5 })) && throws(() => field.update(null)));
+
+    // followField: entities with their own speed (assigns) chase an entity target
+    field.update(goal);
+    const c = makeCanvas(100, 100, 'flow field');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    scene.add(map);
+    const box = rectSprite(8, 8, 'blue');
+    const target = Entity.create({ sprite: box, position: { x: 91, y: 1 } });
+    const chased = map.flowField(target);
+    const slow = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 1, y: 1 } }, [{ speed: 1 }]);
+    const fast = Entity.create({ sprite: box, physic: true, blockedAt: 1, position: { x: 1, y: 91 } }, [{ speed: 4 }]);
+    const walkers = [slow, fast], arrivals = new Map(walkers.map((e) => [e, 0]));
+    const run = async (frames = 1) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); for (const e of walkers) e.draw(cam); }); };
+    const centerOf = (e) => ({ x: (e.hitBox.left + e.hitBox.right) / 2, y: (e.hitBox.top + e.hitBox.bottom) / 2 });
+    const chase = { speed: (e) => e.speed, onArrive: (e) => arrivals.set(e, arrivals.get(e) + 1) };
+    for (const e of walkers) e.followField(chased, chase);
+    check('followField : followedPath null, pathDirection null avant', slow.followedPath === null && slow.pathDirection === null);
+    const before = centerOf(slow);
+    await run();
+    const moved = Math.hypot(centerOf(slow).x - before.x, centerOf(slow).y - before.y);
+    check('followField : vitesse lue dans les assigns', Math.abs(moved - 1) < 1e-6 && Math.abs(centerOf(fast).x - 5) + Math.abs(centerOf(fast).y - 95) > 3.9, `${moved} ${JSON.stringify(centerOf(fast))}`);
+    check('pathDirection : vers la cible', slow.pathDirection && Math.hypot(slow.pathDirection.x, slow.pathDirection.y) > 0.999);
+    let touched = false, fastFirst = null;
+    for (let i = 0; i < 300 && [...arrivals.values()].some((n) => !n); i++) {
+        await run();
+        for (const e of walkers) {
+            const hb = e.hitBox;
+            if (map._obstaclesIn(hb.left + 0.01, hb.top + 0.01, hb.right - 0.01, hb.bottom - 0.01, 1, 0).length) touched = true;
+        }
+        if (fastFirst === null && arrivals.get(fast) && !arrivals.get(slow)) fastFirst = true;
+    }
+    check('followField : tous arrivés, onArrive une fois', arrivals.get(slow) === 1 && arrivals.get(fast) === 1, JSON.stringify([...arrivals.values()]));
+    check('followField : le rapide arrive avant', fastFirst === true);
+    check('followField : jamais dans le mur', !touched);
+    check('followField : sur la cible, pathDirection null', Math.hypot(centerOf(slow).x - 95, centerOf(slow).y - 5) < 1e-6 && slow.pathDirection === null, JSON.stringify(centerOf(slow)));
+    await run(2);
+    check('followField : reste sur la cible, onArrive pas rappelé', Math.hypot(centerOf(slow).x - 95, centerOf(slow).y - 5) < 1e-6 && arrivals.get(slow) === 1);
+    // The target moves: the field follows it, the entities too, onArrive again
+    target.position = { x: 91, y: 31 };
+    for (let i = 0; i < 60 && arrivals.get(fast) < 2; i++) await run();
+    check('followField : la cible bouge, suivie', arrivals.get(fast) === 2 && Math.hypot(centerOf(fast).x - 95, centerOf(fast).y - 35) < 1e-6, JSON.stringify(centerOf(fast)));
+    // Speed changed by the game (assigns), speed 0: no move
+    slow.speed = 0;
+    const still = centerOf(slow);
+    await run(2);
+    check('followField : vitesse 0, immobile', centerOf(slow).x === still.x && centerOf(slow).y === still.y);
+    slow.speed = 2;
+    await run();
+    check('followField : vitesse changée en jeu', Math.abs(Math.hypot(centerOf(slow).x - still.x, centerOf(slow).y - still.y) - 2) < 1e-6);
+    // No way: no move; stopPath
+    const lost = map.flowField({ x: 55, y: 5 });
+    slow.followField(lost);
+    const here = centerOf(slow);
+    await run();
+    check('followField : pas de chemin, immobile', centerOf(slow).x === here.x && centerOf(slow).y === here.y && slow.pathDirection === null);
+    slow.followField(chased, { speed: 3 });
+    slow.stopPath();
+    await run();
+    check('followField : stopPath', centerOf(slow).x === here.x && slow.pathDirection === null);
+    slow.followField(chased);
+    slow.followField(null);
+    await run();
+    check('followField : null arrête', centerOf(slow).x === here.x);
+    // followPath takes a speed function too
+    slow.followPath([{ x: here.x, y: here.y + 6 }], { speed: (e) => e.speed });
+    await run();
+    check('followPath : vitesse en fonction', Math.abs(centerOf(slow).y - here.y - 2) < 1e-6);
+    slow.stopPath();
+    // Entity blocked differently from the field: one warning per field
+    const flyer = Entity.create({ sprite: box, physic: true, blockedAt: 5, position: { x: 1, y: 1 } });
+    const logged = await warnings(() => { flyer.followField(chased); flyer.followField(chased); slow.followField(chased); });
+    check('followField : avertit une fois (blockedAt différent)', logged.length === 1 && logged[0].includes('blockedAt'), logged.join(' | '));
+    check('followField : validé', throws(() => slow.followField({})) && throws(() => slow.followField(chased, { speed: 0 })) &&
+        throws(() => slow.followField(chased, { onArrive: 1 })) && throws(() => slow.followField(chased, { foo: 1 })));
+    cam.deleteCamera(cam);
+});
+
 window.__results = results;
 window.__done = true;

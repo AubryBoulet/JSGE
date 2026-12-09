@@ -5,6 +5,7 @@ import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyStat
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 import { checkAnchor, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
+import { FlowField } from "./pathfinding.js";
 class Entity {
     #sprite;
     #position;
@@ -53,8 +54,8 @@ class Entity {
     #riders = new Set(); // Entities that stood on this one at their last update
     #carriedFrom = null; // Position at the end of the last update: the move of the frame carries the riders
     #lastBlockers = []; // Objects that stopped the last #move
-    #path = null; // {points, speed, onArrive}: way followed (see followPath), null: none
-    #pathDirection = null; // Unit vector {x, y} toward the point aimed at during the last update of followPath, null: none
+    #path = null; // Way followed: {points, speed, onArrive} (followPath) or {field, speed, onArrive, arrived} (followField), null: none
+    #pathDirection = null; // Unit vector {x, y} toward the point aimed at during the last update of followPath / followField, null: none
     static jsonType = 'Entity'; // Type written in the exported scenes
     // Use Entity.create()
     constructor({sprite,position={x:0,y:0},scale=1,physic=false,acceleration={x:0,y:0},velocity={x:0,y:0}}){
@@ -289,36 +290,74 @@ class Entity {
      * Example: enemy.followPath(map.findPath(enemy, player), {speed: 2, onArrive: (e) => e.attack()})
      * @param {object[]|null} path - Points of the world {x, y} to go through in order, null: stop (see stopPath)
      * @param {object} options
-     * @param {number} options.speed - Pixels per frame, > 0 (default 1)
+     * @param {number|Function} options.speed - Pixels per frame, > 0 (default 1), or a function giving it, called on each
+     *   update: speed(entity), e.g. (e) => e.speed for a speed of its assigns (no move while it is not a number > 0)
      * @param {Function} options.onArrive - Called when the last point is reached: onArrive(entity) (default null)
      */
     followPath(path, options){
         if(path === null) return this.stopPath();
         if(!Array.isArray(path) || path.some((point)=>point === null || typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y)))
             throw new Error('Invalid path, must be an array of points {x, y} (see TileMap.findPath)');
-        options = checkOptions(options, 'Entity.followPath');
-        for(const key of Object.keys(options))
-            if(!['speed', 'onArrive'].includes(key)) throw new Error(`Entity.followPath: unknown option "${key}"`);
-        const {speed = 1, onArrive = null} = options;
-        if(typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0) throw new Error('Invalid speed, must be a number > 0');
-        if(onArrive !== null && typeof onArrive !== 'function') throw new Error('Invalid onArrive, must be a function or null');
+        const {speed, onArrive} = Entity.#walkOptions(options, 'Entity.followPath');
         this.#path = {points: path.map(({x, y})=>({x, y})), speed, onArrive};
     }
-    /** Stop following the way of followPath (onArrive is not called) */
+    /**
+     * Walk toward the target of a flow field (see TileMap.flowField), for many entities chasing the same target: the
+     * center of the hitbox goes toward the farthest of the next cells it reaches in a straight line, at the given speed,
+     * replacing the moves of the velocity (the gravity still applies, the obstacles still stop it). The entity keeps
+     * following the target as it moves, until stopPath; onArrive is called each time it reaches the target point (not
+     * when it collides with the target first: use onCollision then). It does not move while no way leads to the target.
+     * Example: for(const enemy of scene.getGroup('enemies')) enemy.followField(field, {speed: (e) => e.speed});
+     * @param {FlowField|null} field - The flow field, null: stop (see stopPath)
+     * @param {object} options
+     * @param {number|Function} options.speed - Pixels per frame, > 0 (default 1), or a function giving it, called on each
+     *   update: speed(entity), e.g. (e) => e.speed for a speed of its assigns (no move while it is not a number > 0)
+     * @param {Function} options.onArrive - Called when the target point is reached: onArrive(entity) (default null)
+     */
+    followField(field, options){
+        if(field === null) return this.stopPath();
+        if(!(field instanceof FlowField)) throw new Error('Invalid field, must be a flow field (see TileMap.flowField)');
+        const {speed, onArrive} = Entity.#walkOptions(options, 'Entity.followField');
+        const settings = field._settings;
+        if(settings.blockedAt !== this.blockedAt || settings.plane !== this.plane)
+            field._warnOnce(`Entity.followField: the field was made for blockedAt ${settings.blockedAt} / plane ${settings.plane}, `+
+                `"${this.name}" has blockedAt ${this.blockedAt} / plane ${this.plane} (give them to TileMap.flowField)`);
+        this.#path = {field, speed, onArrive, arrived: false};
+        this.#pathDirection = null;
+    }
+    // Options of followPath / followField
+    static #walkOptions(options, where){
+        options = checkOptions(options, where);
+        for(const key of Object.keys(options))
+            if(!['speed', 'onArrive'].includes(key)) throw new Error(`${where}: unknown option "${key}"`);
+        const {speed = 1, onArrive = null} = options;
+        if(typeof speed !== 'function' && (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0))
+            throw new Error('Invalid speed, must be a number > 0 or a function');
+        if(onArrive !== null && typeof onArrive !== 'function') throw new Error('Invalid onArrive, must be a function or null');
+        return {speed, onArrive};
+    }
+    // Speed of this update: the number, or the one given by the function (0 when it is not a number > 0)
+    #walkSpeed(){
+        const speed = this.#path.speed;
+        if(typeof speed !== 'function') return speed;
+        const value = FrameStats.script(speed, this);
+        return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+    }
+    /** Stop following the way of followPath or the field of followField (onArrive is not called) */
     stopPath(){
         this.#path = null;
         this.#pathDirection = null;
     }
     /**
-     * Points left on the way followed (a copy, see followPath), null when the entity follows no way
+     * Points left on the way followed (a copy, see followPath), null when the entity follows no way or a flow field
      */
     get followedPath(){
-        return this.#path ? this.#path.points.map(({x, y})=>({x, y})) : null;
+        return this.#path?.points ? this.#path.points.map(({x, y})=>({x, y})) : null;
     }
     /**
-     * Direction of the walk along the way of followPath, for the animations: a unit vector {x, y} toward the point the
-     * entity aimed at during its last update (a copy; kept when an obstacle stops it), null when it follows no way
-     * (arrived, stopped, or before its first update). Example:
+     * Direction of the walk along the way of followPath or the field of followField, for the animations: a unit vector
+     * {x, y} toward the point the entity aimed at during its last update (a copy; kept when an obstacle stops it), null
+     * when it follows no way (arrived, stopped, no way to the target of a field, or before its first update). Example:
      * const d = enemy.pathDirection;
      * if(d) enemy.currentAnimation = Math.abs(d.x) > Math.abs(d.y) ? (d.x > 0 ? 'right' : 'left') : (d.y > 0 ? 'down' : 'up');
      */
@@ -329,7 +368,8 @@ class Entity {
     #followPath(){
         const path = this.#path;
         const REACHED = 1e-3; // Distance under which a point is reached (rounding of the moves)
-        let remaining = path.speed;
+        let remaining = this.#walkSpeed();
+        if(this.#destroyed || this.#path !== path) return; // Destroyed or changed by the speed function
         while(remaining > 0 && path.points.length){
             const box = Entity.#hitBox(this);
             const target = path.points[0];
@@ -349,6 +389,40 @@ class Entity {
         this.#path = null;
         this.#pathDirection = null;
         if(path.onArrive) FrameStats.script(path.onArrive, this);
+    }
+    // Walk toward the target of the field of followField for this update
+    #followField(){
+        const path = this.#path;
+        const REACHED = 1e-3;
+        let remaining = this.#walkSpeed();
+        if(this.#destroyed || this.#path !== path) return;
+        // A few steps at most: up to a waypoint, then toward the next one (or the target point, then arrived)
+        for(let step = 0; step < 4 && remaining > 0; step++){
+            const box = Entity.#hitBox(this);
+            const center = {x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2};
+            const waypoint = path.field._waypoint(center, {width: box.right - box.left, height: box.bottom - box.top});
+            if(!waypoint){
+                path.arrived = false;
+                this.#pathDirection = null;
+                return;
+            }
+            const dx = waypoint.x - center.x, dy = waypoint.y - center.y;
+            const distance = Math.hypot(dx, dy);
+            if(distance <= REACHED){
+                if(!waypoint.final) continue;
+                this.#pathDirection = null;
+                if(path.arrived) return;
+                path.arrived = true;
+                if(path.onArrive) FrameStats.script(path.onArrive, this);
+                return;
+            }
+            path.arrived = false;
+            const ratio = Math.min(1, remaining / distance);
+            this.#pathDirection = {x: dx / distance, y: dy / distance};
+            const blockedX = this.#move('x', dx * ratio), blockedY = this.#move('y', dy * ratio);
+            if(ratio < 1 || blockedX || blockedY) return;
+            remaining -= distance;
+        }
     }
     /**
      * Play the current animation again from its first picture
@@ -406,7 +480,7 @@ class Entity {
             this.#setStandingOn(null);
             this.#grounded = false;
         } else {
-            if(this.#path) this.#followPath();
+            if(this.#path) this.#path.field ? this.#followField() : this.#followPath();
             else {
                 this.#move('x', this.#delta('x'));
                 this.#move('y', this.#delta('y'));
