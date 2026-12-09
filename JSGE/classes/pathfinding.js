@@ -472,23 +472,31 @@ class FlowField {
     #changes = -1;
     #targetIndex = -2; // Cell of the target when computed (-1: out of the map)
     #point = null; // Target point read at the last refresh, moved to the center of its block when the entities do not fit there
-    #distance = null; // Float32Array: distance to the target along the cells (Infinity: no way)
-    #next = null; // Int32Array: next cell toward the target (-1: the target cell, or no way)
-    #closed = null; // Uint8Array: cells done by the search
+    #maxDistance; // Cells farther from the target are not searched (null: no limit)
+    // Search arrays: a cell is reached by the last computation when stamp === generation (distance and next set), done
+    // when stamp === generation + 1; any other stamp: no way. Nothing to clear between two computations, so a computation
+    // costs the cells it reaches only (maxDistance)
+    #distance = null; // Float32Array: distance to the target along the cells
+    #next = null; // Int32Array: next cell toward the target (-1: the target cell)
+    #stamp = null; // Uint32Array
+    #generation = 0;
     #version = 0; // Increased on each computation
     #warned = false;
     /** Made by TileMap.flowField (internal use) */
     constructor(map, navigation, target, options) {
         options = checkOptions(options, 'TileMap.flowField');
         for (const key of Object.keys(options))
-            if (!['blockedAt', 'plane', 'diagonal', 'size'].includes(key)) throw new Error(`TileMap.flowField: unknown option "${key}"`);
-        const { blockedAt = 1, plane = 0, diagonal = true, size = null } = options;
+            if (!['blockedAt', 'plane', 'diagonal', 'size', 'maxDistance'].includes(key)) throw new Error(`TileMap.flowField: unknown option "${key}"`);
+        const { blockedAt = 1, plane = 0, diagonal = true, size = null, maxDistance = null } = options;
         if (blockedAt !== null && !Number.isFinite(blockedAt)) throw new Error('Invalid blockedAt, must be a number or null');
         if (!Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer');
         if (typeof diagonal !== 'boolean') throw new Error('Invalid diagonal, must be a boolean');
         if (size !== null && (typeof size !== 'object' || !(size.width >= 0) || !(size.height >= 0)))
             throw new Error('Invalid size, must be {width, height} or null');
         this.#size = size && { width: size.width, height: size.height };
+        if (maxDistance !== null && !(typeof maxDistance === 'number' && maxDistance >= 0))
+            throw new Error('Invalid maxDistance, must be a number >= 0 or null');
+        this.#maxDistance = maxDistance;
         this.#map = map;
         this.#navigation = navigation;
         this.#blockedAt = blockedAt;
@@ -536,7 +544,7 @@ class FlowField {
     distanceAt(x, y) {
         this.#refresh();
         const index = this.#blocks.at(x, y);
-        return index < 0 ? Infinity : this.#distance[index];
+        return index < 0 ? Infinity : this.#distanceOf(index);
     }
     /** blockedAt, plane and size of the field (internal use: Entity.followField) */
     get _settings() {
@@ -561,7 +569,7 @@ class FlowField {
     _waypoint(point, size) {
         this.#refresh();
         const map = this.#map, blocks = this.#blocks, index = blocks.at(point.x, point.y);
-        if (index < 0 || !(this.#distance[index] < Infinity)) return null;
+        if (index < 0 || this.#distanceOf(index) === Infinity) return null;
         const goal = this.#point, targetIndex = this.#targetIndex, next = this.#next;
         if (index === targetIndex) return { x: goal.x, y: goal.y, final: true };
         const pointOf = (i) => i === targetIndex ? { x: goal.x, y: goal.y, final: true } : { ...blocks.center(i), final: false };
@@ -602,28 +610,36 @@ class FlowField {
         this.#version++;
         return true;
     }
+    // Distance of a place found by the last computation, Infinity when it found none
+    #distanceOf(index) {
+        const stamp = this.#stamp[index];
+        return stamp === this.#generation || stamp === this.#generation + 1 ? this.#distance[index] : Infinity;
+    }
     // Dijkstra from the target, along the moves reversed: a cell gets the neighbour it can move into toward the target
     #compute(mask, targetIndex) {
         const map = this.#map, columns = map.columns, rows = map.rows, count = columns * rows;
         const width = map.cellWidth, height = map.cellHeight, diagonalCost = Math.hypot(width, height);
+        const maxDistance = this.#maxDistance ?? Infinity;
         if (this.#distance?.length !== count) {
             this.#distance = new Float32Array(count);
             this.#next = new Int32Array(count);
-            this.#closed = new Uint8Array(count);
+            this.#stamp = new Uint32Array(count);
+            this.#generation = 0;
         }
-        const distance = this.#distance, next = this.#next, closed = this.#closed;
-        distance.fill(Infinity);
-        next.fill(-1);
-        closed.fill(0);
+        this.#generation += 2;
+        if (this.#generation > 0xFFFFFFF0) { this.#stamp.fill(0); this.#generation = 2; }
+        const distance = this.#distance, next = this.#next, stamp = this.#stamp, reached = this.#generation, done = reached + 1;
         if (targetIndex < 0 || mask[targetIndex] & FULL) return;
         distance[targetIndex] = 0;
+        next[targetIndex] = -1;
+        stamp[targetIndex] = reached;
         work.heapSize = 0;
         heapPush(targetIndex, 0, 0);
         const stepCount = this.#diagonal ? 8 : 4;
         while (work.heapSize) {
             const cell = heapPop();
-            if (closed[cell]) continue;
-            closed[cell] = 1;
+            if (stamp[cell] === done) continue;
+            stamp[cell] = done;
             const column = cell % columns, row = (cell - column) / columns, cellDistance = distance[cell];
             for (let s = 0; s < stepCount; s++) {
                 // The neighbour moving into this cell: its move goes the other way (-dc, -dr)
@@ -631,7 +647,7 @@ class FlowField {
                 const fromColumn = column + dc, fromRow = row + dr;
                 if (fromColumn < 0 || fromRow < 0 || fromColumn >= columns || fromRow >= rows) continue;
                 const from = cell + dr * columns + dc;
-                if (closed[from]) continue;
+                if (stamp[from] === done) continue;
                 // Entering this cell against one of its sides (a one-way cell only blocks from its side); a blocking
                 // neighbour can still leave toward it (an entity inside a wall gets out)
                 const sideX = dc < 0 ? LEFT : RIGHT, sideY = dr < 0 ? TOP : BOTTOM;
@@ -646,9 +662,10 @@ class FlowField {
                     stepCost = dc ? width : height;
                 }
                 const fromDistance = cellDistance + stepCost;
-                if (fromDistance >= distance[from]) continue;
+                if (fromDistance > maxDistance || (stamp[from] === reached && fromDistance >= distance[from])) continue;
                 distance[from] = fromDistance;
                 next[from] = cell;
+                stamp[from] = reached;
                 heapPush(from, fromDistance, 0);
             }
         }

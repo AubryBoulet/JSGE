@@ -4294,5 +4294,62 @@ await test('pathfinding big', async () => {
     cam.deleteCamera(cam);
 });
 
+// ---------------------------------------------------------------- Flow field: maxDistance
+await test('flow field maxDistance', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const tileset = Sprite.create({ name: 'mblocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 1: 1, 2: 3 } } });
+    const map = TileMap.create({ tileset, columns: 20, rows: 20 });
+    const field = map.flowField({ x: 5, y: 5 }, { maxDistance: 50 });
+    check('maxDistance : dans la limite', field.distanceAt(55, 5) === 50 && field.directionAt(45, 5) !== null);
+    check('maxDistance : au-delà, pas de chemin', field.distanceAt(65, 5) === Infinity && field.directionAt(65, 5) === null);
+    // Moved target: nothing left of the previous computation (no clearing between two)
+    field.update({ x: 105, y: 5 });
+    check('maxDistance : cible déplacée, ancienne zone oubliée', field.distanceAt(5, 5) === Infinity && field.distanceAt(65, 5) === 40 && field.directionAt(5, 5) === null);
+    // Same distances as without a limit, up to the limit, over many computations
+    const free = map.flowField({ x: 5, y: 5 });
+    map.fill(2, { column: 7, columns: 1, row: 2, rows: 15 }); map.fill(2, { column: 3, columns: 10, row: 12, rows: 1 });
+    let seed = 3, same = true;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 25; i++) {
+        const target = { x: rnd() * 200, y: rnd() * 200 };
+        field.update(target); free.update(target);
+        for (let column = 0; column < 20; column++) for (let row = 0; row < 20; row++) {
+            const x = column * 10 + 5, y = row * 10 + 5, limited = field.distanceAt(x, y), all = free.distanceAt(x, y);
+            if (limited !== (all <= 50 ? all : Infinity)) same = false;
+        }
+    }
+    check('maxDistance : mêmes distances que sans limite, jusqu\'à la limite', same);
+    // Along the way, not in a straight line: behind the wall, near in a straight line but far around it
+    field.update({ x: 65, y: 55 }); free.update({ x: 65, y: 55 });
+    check('maxDistance : distance le long du chemin', field.distanceAt(85, 55) === Infinity && free.distanceAt(85, 55) > 50);
+    check('maxDistance : validé', throws(() => map.flowField({ x: 5, y: 5 }, { maxDistance: -1 })) && throws(() => map.flowField({ x: 5, y: 5 }, { maxDistance: 'a' })));
+
+    // An entity out of reach waits, then chases when the target comes closer
+    const open = TileMap.create({ tileset, columns: 20, rows: 3 });
+    const c = makeCanvas(200, 30, 'flow field maxDistance');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 30 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    scene.add(open);
+    const target = Entity.create({ sprite: rectSprite(8, 8, 'yellow'), position: { x: 181, y: 11 } });
+    const enemy = Entity.create({ sprite: rectSprite(8, 8, 'blue'), physic: true, blockedAt: 1, position: { x: 1, y: 11 } });
+    enemy.followField(open.flowField(target, { maxDistance: 80 }), { speed: 2 });
+    const run = async (frames) => { for (let i = 0; i < frames; i++) await frame(cam, () => { scene.draw(cam); enemy.draw(cam); }); };
+    await run(3);
+    check('maxDistance : trop loin, attend', enemy.position.x === 1 && enemy.pathDirection === null);
+    target.position = { x: 61, y: 11 };
+    await run(3);
+    check('maxDistance : cible proche, poursuit', enemy.position.x === 7, String(enemy.position.x));
+    cam.deleteCamera(cam);
+
+    // Cost: the cells within the limit only, whatever the size of the map
+    const huge = TileMap.create({ tileset, columns: 2000, rows: 2000 });
+    const near = huge.flowField({ x: 10005, y: 10005 }, { maxDistance: 300 });
+    near.update();
+    const start = performance.now();
+    near.update({ x: 10015, y: 10005 });
+    const time = performance.now() - start;
+    check('maxDistance : coût limité à la zone (2000 x 2000)', time < 20 && near.distanceAt(10315, 10005) === 300 && near.distanceAt(10335, 10005) === Infinity, `${time.toFixed(1)} ms`);
+});
+
 window.__results = results;
 window.__done = true;

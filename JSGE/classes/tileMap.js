@@ -462,9 +462,10 @@ class TileMap {
      * The field follows an entity target by itself: it is computed again only when the target changes cell, or when the
      * blocking cells of the map change (as findPath, a one-way tile is only entered from its open sides, a diagonal
      * never cuts a corner). It suits the entities of the given blockedAt / plane: one field for each kind of entity
-     * (walking, flying...), and the size of the biggest of them (entities bigger than a cell). Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a
-     * findPath crossing the map (random walls: 200x200 cells 9 ms, 500x500 35 ms, 1000x1000 140 ms); reading it then
-     * costs a few microseconds per entity.
+     * (walking, flying...), and the size of the biggest of them (entities bigger than a cell).
+     * Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a findPath crossing the
+     * map (random walls: 200x200 cells 9 ms, 500x500 35 ms, 1000x1000 140 ms), or over the cells within maxDistance only;
+     * reading it then costs a few microseconds per entity.
      * @param {object|Entity} target - Point of the world {x, y}, or an entity (the center of its hitbox), followed as it moves
      * @param {object} options
      * @param {number} options.blockedAt - Cells of elevation >= blockedAt block the way, null: no cell blocks it (default 1)
@@ -472,6 +473,10 @@ class TileMap {
      * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
      * @param {object} options.size - Hitbox size {width, height} of the entities following the field: the ways avoid the
      *   corridors too narrow for it (default null: entities no bigger than a cell)
+     * @param {number} options.maxDistance - Places farther from the target than this distance in pixels, along the way (not
+     *   in a straight line), are left out: no direction, Infinity as distance; their entities wait until the target comes
+     *   closer. A computation then costs the cells within this distance only, whatever the size of the map (default null:
+     *   no limit)
      * @returns {FlowField}
      */
     flowField(target, options) {
