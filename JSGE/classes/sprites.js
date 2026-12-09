@@ -10,6 +10,7 @@ class Sprite {
     #ctx;
     #name = null;
     #src = null; // Path given to Sprite.load() (image.src returns an absolute URL), null for Sprite.create()
+    #tilesVersion = 0; // Increased on each change of tiles (internal use: TileMap pathfinding cache)
     #tiles = null; // Tileset grid {width, height, margin, spacing, elevations}, null when the sprite is not cut into tiles
     // Use Sprite.create() or Sprite.load()
     constructor(imageSrc,animate,width,height) {
@@ -221,7 +222,7 @@ class Sprite {
      * null: the sprite is not a tileset. An animated sprite cannot be cut into tiles.
      */
     set tiles(tiles) {
-        if(tiles === null) { this.#tiles = null; return; }
+        if(tiles === null) { this.#tiles = null; this.#tilesVersion++; return; }
         if(this.#animate) throw new Error('Invalid tiles, an animated sprite cannot be cut into tiles');
         if(typeof tiles !== 'object' || Array.isArray(tiles))
             throw new Error('Invalid tiles, must be {width, height, margin, spacing} or null');
@@ -248,7 +249,9 @@ class Sprite {
             checkOneWay(side, `tiles, oneWay of the tile ${tile}`);
         });
         this.#tiles = {width, height, margin, spacing, elevations: {...elevations}, oneWay: {...oneWay}};
+        this.#tilesVersion++;
     }
+    get _tilesVersion() { return this.#tilesVersion; }
     /**
      * Elevation of a tile (see tiles elevations): 0 when it is not listed
      * @param {number} tile - Number of the tile

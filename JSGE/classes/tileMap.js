@@ -2,6 +2,7 @@ import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity } from "./options.js";
 import { FrameStats } from "./frameStats.js";
+import { findPath, Navigation, FlowField } from "./pathfinding.js";
 
 // Number of a cell without tile
 const EMPTY = -1;
@@ -75,6 +76,7 @@ class TileLayer {
                 throw new Error(`Invalid layer tileset, its tiles (${own.width}x${own.height}) must have the size of the tiles of the map (${map.width}x${map.height})`);
         }
         this.#tileset = tileset;
+        this.#map._blockingChanged();
     }
     get tileset() { return this.#tileset; }
     /** Draw the layer (default true) */
@@ -95,6 +97,7 @@ class TileLayer {
     set blocking(blocking) {
         if (typeof blocking !== 'boolean') throw new Error('Invalid blocking, must be a boolean');
         this.#blocking = blocking;
+        this.#map._blockingChanged();
     }
     get blocking() { return this.#blocking; }
     /**
@@ -104,6 +107,7 @@ class TileLayer {
     set plane(plane) {
         if (plane !== null && !Number.isInteger(plane)) throw new Error('Invalid plane, must be an integer or null');
         this.#plane = plane;
+        this.#map._blockingChanged();
     }
     get plane() { return this.#plane; }
     /**
@@ -119,6 +123,7 @@ class TileLayer {
         const tileset = this.drawnTileset;
         tiles.forEach((tile, i) => checkTile(tile, tileset, `tile (cell ${i})`));
         this.#tiles = Int32Array.from(tiles);
+        this.#map._blockingChanged();
     }
     get tiles() { return Array.from(this.#tiles); }
     /** Tileset the layer is drawn with: its own tileset, or the tileset of the map */
@@ -142,6 +147,7 @@ class TileMap {
     #position = { x: 0, y: 0 };
     #scale = 1;
     #layers = [];
+    #navigation = new Navigation(this, () => this.#layers); // Passability cache of findPath
     #name = null;
     #smoothing = false;
     static jsonType = 'TileMap'; // Type written in the exported scenes
@@ -245,6 +251,7 @@ class TileMap {
         if (layer.name !== null && this.#layers.some((other) => other.name === layer.name))
             throw new Error(`Invalid layer name, the map already has a layer named "${layer.name}"`);
         this.#layers.splice(index, 0, layer);
+        this.#navigation.invalidate();
         return layer;
     }
     /**
@@ -264,6 +271,7 @@ class TileMap {
     removeLayer(layer) {
         const found = this.layer(layer);
         this.#layers.splice(this.#layers.indexOf(found), 1);
+        this.#navigation.invalidate();
     }
     /**
      * Move a layer to another position (0: the bottom one)
@@ -303,7 +311,9 @@ class TileMap {
     setTile(column, row, tile, layer = 0) {
         this.#checkCell(column, row);
         const found = this.layer(layer);
-        found._cells[row * this.#columns + column] = checkTile(tile, found.drawnTileset);
+        const index = row * this.#columns + column;
+        found._cells[index] = checkTile(tile, found.drawnTileset);
+        this.#navigation.cellChanged(index);
     }
     /**
      * Put a tile in a rectangle of cells (the whole map by default)
@@ -325,6 +335,7 @@ class TileMap {
         const cells = found._cells;
         for (let r = row; r < row + rows; r++)
             cells.fill(tile, r * this.#columns + column, r * this.#columns + column + columns);
+        this.#navigation.invalidate();
     }
     /**
      * Change the size of the grid: the cells keep their place from the top left corner, the new cells are empty
@@ -336,6 +347,7 @@ class TileMap {
         this.#layers.forEach((layer) => layer._resize(columns, rows));
         this.#columns = columns;
         this.#rows = rows;
+        this.#navigation.invalidate();
     }
     /**
      * Elevation of a cell: the highest elevation of its tiles in the blocking layers (see Sprite tiles elevations),
@@ -410,6 +422,70 @@ class TileMap {
         this.#checkCell(column, row);
         return { x: this.#position.x + column * this.cellWidth, y: this.#position.y + row * this.cellHeight, width: this.cellWidth, height: this.cellHeight };
     }
+    /**
+     * Shortest way between two points of the map, around the cells that block the entity (A* on the cells, see
+     * blockedAt and plane; a one-way tile is only entered from its open sides). Give an entity as `from` to use its
+     * blockedAt, plane and hitbox size, and start from the center of its hitbox. Then make it walk the way with
+     * entity.followPath(path). Example: enemy.followPath(map.findPath(enemy, player), {speed: 2})
+     * Without smooth, the way goes from cell center to cell center; with diagonal, it never cuts the corner of a
+     * blocking cell. An entity bigger than a cell gets a way where its whole hitbox passes (corridors wide enough), its
+     * center going from block center to block center (blocks of the cells its hitbox needs); when it does not fit
+     * centered on `to` (against a wall), the way ends at the closest place where it fits.
+     * @param {object|Entity} from - Starting point of the world {x, y}, or an entity (the center of its hitbox)
+     * @param {object|Entity} to - Point of the world {x, y} to reach, or an entity (the center of its hitbox)
+     * @param {object} options
+     * @param {number} options.blockedAt - Cells of elevation >= blockedAt block the way, null: no cell blocks it
+     *   (default: the blockedAt of the entity given as from, else 1)
+     * @param {number} options.plane - Only the layers blocking the entities of this plane count (default: the plane of
+     *   the entity given as from, else 0)
+     * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
+     * @param {boolean} options.smooth - Remove the points that can be skipped in a straight line, giving a natural way
+     *   (default true)
+     * @param {object} options.size - Hitbox size {width, height}: the way avoids the corridors too narrow for it, and a corner
+     *   skipped by the smoothing does not catch the entity (default: the hitbox of the entity given as from, else null: a point)
+     * @param {number} options.maxNodes - Most cells explored before giving up (null returned), to keep the time of a
+     *   search bounded on a large map (default null: no limit)
+     * @returns {object[]|null} The points of the world {x, y} to go through, the last one being `to` (the start point not
+     *   included; the center of its place first when the next point cannot be reached in a straight line from it), or null when `from` or `to` is outside the map, no way leads there, or maxNodes is reached.
+     * The cells blocking each blockedAt / plane are cached: the first search after a change of the layers (fill, layer
+     * options, tilesets...) reads the whole map again; setTile only updates its cell. A target out of reach is found at once.
+     */
+    findPath(from, to, options) {
+        return findPath(this, this.#navigation, from, to, options);
+    }
+    /**
+     * Directions toward a target from every cell of the map, for many entities chasing the same target: one search
+     * from the target instead of one findPath per entity. Make the entities walk it with entity.followField(field), or
+     * read field.directionAt(x, y) / field.distanceAt(x, y). Example:
+     * const field = map.flowField(player);
+     * for(const enemy of scene.getGroup('enemies')) enemy.followField(field, {speed: (e) => e.speed});
+     * The field follows an entity target by itself: it is computed again only when the target changes cell, or when the
+     * blocking cells of the map change (as findPath, a one-way tile is only entered from its open sides, a diagonal
+     * never cuts a corner). It suits the entities of the given blockedAt / plane: one field for each kind of entity
+     * (walking, flying...), and the size of the biggest of them (entities bigger than a cell).
+     * Cost: a search over the reachable cells of the map each time it is computed, 1 to 2 times a findPath crossing the
+     * map (random walls: 200x200 cells 9 ms, 500x500 35 ms, 1000x1000 140 ms), or over the cells within maxDistance only;
+     * reading it then costs a few microseconds per entity.
+     * @param {object|Entity} target - Point of the world {x, y}, or an entity (the center of its hitbox), followed as it moves
+     * @param {object} options
+     * @param {number} options.blockedAt - Cells of elevation >= blockedAt block the way, null: no cell blocks it (default 1)
+     * @param {number} options.plane - Only the layers blocking the entities of this plane count (default 0)
+     * @param {boolean} options.diagonal - Also move diagonally (default true), false: only along the rows and columns
+     * @param {object} options.size - Hitbox size {width, height} of the entities following the field: the ways avoid the
+     *   corridors too narrow for it (default null: entities no bigger than a cell)
+     * @param {number} options.maxDistance - Places farther from the target than this distance in pixels, along the way (not
+     *   in a straight line), are left out: no direction, Infinity as distance; their entities wait until the target comes
+     *   closer. A computation then costs the cells within this distance only, whatever the size of the map (default null:
+     *   no limit)
+     * @returns {FlowField}
+     */
+    flowField(target, options) {
+        return new FlowField(this, this.#navigation, target, options);
+    }
+    // A layer changed in a way that changes the cells blocking the entities (internal use: TileLayer)
+    _blockingChanged() {
+        this.#navigation.invalidate();
+    }
 
     // ---- Drawing (called by the camera)
     _processDraw(cam) {
@@ -464,6 +540,7 @@ class TileMap {
         if (this.#layers.some((layer) => layer.tileset && (layer.tileset.tiles.width !== width || layer.tileset.tiles.height !== height)))
             throw new Error('Invalid tileset, its tiles must have the size of the tiles of the layer tilesets');
         this.#tileset = tileset;
+        this.#navigation.invalidate();
     }
     set position(position) {
         if (!(position instanceof Object) || typeof position.x !== 'number' || typeof position.y !== 'number')
