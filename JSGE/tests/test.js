@@ -4351,5 +4351,126 @@ await test('flow field maxDistance', async () => {
     check('maxDistance : coût limité à la zone (2000 x 2000)', time < 20 && near.distanceAt(10315, 10005) === 300 && near.distanceAt(10335, 10005) === Infinity, `${time.toFixed(1)} ms`);
 });
 
+// ---------------------------------------------------------------- Screen space (HUD objects)
+await test('screen space', async () => {
+    const c = makeCanvas(200, 100, 'screen space');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const world = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 10, y: 10 }, elevation: 0 });
+    const hud = Entity.create({ sprite: rectSprite(10, 10, 'blue'), position: { x: 10, y: 10 }, space: 'screen' });
+    const hudElement = GameElement.create({ sprite: rectSprite(10, 10, 'white'), position: { x: 180, y: 80 }, space: 'screen' });
+    scene.add(world); scene.add(hud, 1); scene.add(hudElement);
+    await frame(cam, () => scene.draw(cam));
+    check('space : défaut "world", option "screen"', world.space === 'world' && hud.space === 'screen' && hudElement.space === 'screen');
+    check('space : scroll 0, objet écran à sa position', eq(px(c, 15, 15), BLUE) && eq(px(c, 185, 85), WHITE), px(c, 15, 15));
+    cam.scrollX(1000); cam.scrollY(500);
+    await frame(cam, () => scene.draw(cam));
+    check('space : scrollé, objets écran toujours dessinés en place', eq(px(c, 15, 15), BLUE) && eq(px(c, 185, 85), WHITE), `${px(c, 15, 15)} ${px(c, 185, 85)}`);
+    // Culling in pixels of the camera: out of the camera, not drawn even if the world point is in view
+    hud.position = { x: 1050, y: 520 };
+    await frame(cam, () => scene.draw(cam));
+    check('space : objet écran hors de la caméra non dessiné', eq(px(c, 55, 25), BLACK), px(c, 55, 25));
+    check('space : worldToScreen / screenToWorld', JSON.stringify(cam.worldToScreen({ x: 1010, y: 520 })) === '{"x":10,"y":20}' &&
+        JSON.stringify(cam.screenToWorld({ x: 10, y: 20 })) === '{"x":1010,"y":520}');
+    let thrown = false; try { cam.worldToScreen({ x: 1 }); } catch { thrown = true; }
+    check('space : worldToScreen vérifie le point', thrown);
+    let badSpace = false; try { hud.space = 'camera'; } catch { badSpace = true; }
+    check('space : valeur invalide refusée', badSpace && hud.space === 'screen');
+    // zOrder kept between the two spaces: a world element over a screen one
+    cam.scrollX(0, 'absolute'); cam.scrollY(0, 'absolute');
+    hud.position = { x: 10, y: 10 };
+    const over = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 10, y: 10 }, elevation: 0 });
+    scene.add(over, 2);
+    await frame(cam, () => scene.draw(cam));
+    check('space : zOrder respecté entre monde et écran', eq(px(c, 15, 15), RED), px(c, 15, 15));
+    scene.remove(over);
+    cam.deleteCamera(cam);
+
+    // Physics: a screen entity is not blocked, does not fall, collides with nothing; the world does not see it
+    const c2 = makeCanvas(200, 100, 'screen space physique');
+    const cam2 = Camera.create({ canvas: c2, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const s2 = Scene.create({ bounds: { x: 0, y: 0, width: 200, height: 100 } });
+    const hits = [];
+    const wall = GameElement.create({ sprite: rectSprite(10, 100), position: { x: 50, y: 0 }, space: 'screen' });
+    const coin = GameElement.create({ sprite: rectSprite(8, 8), position: { x: 0, y: 40 }, elevation: 0, group: 'coins', space: 'screen' });
+    const runner = Entity.create({ sprite: rectSprite(8, 8, 'blue'), position: { x: 0, y: 40 }, physic: true, blockedAt: 1, velocity: { x: 10, y: 0 },
+        collidesWith: ['coins'], onCollision: (e, o) => hits.push('runner ' + o.group) });
+    const flyer = Entity.create({ sprite: rectSprite(8, 8, 'blue'), position: { x: 100, y: 10 }, physic: true, blockedAt: 1, gravity: { y: 1 },
+        collidesWith: ['coins'], onCollision: () => hits.push('flyer'), space: 'screen' });
+    const lost = Entity.create({ sprite: rectSprite(8, 8, 'blue'), position: { x: 500, y: 500 }, space: 'screen' });
+    s2.add(wall); s2.add(coin); s2.add(runner); s2.add(flyer); s2.add(lost);
+    for (let i = 0; i < 8; i++) await frame(cam2, () => s2.draw(cam2));
+    check('space : un mur écran ne bloque pas une entité monde', runner.position.x === 80, String(runner.position.x));
+    check('space : pas de collision avec un objet écran', hits.length === 0, hits.join());
+    check('space : pas de gravité en espace écran', flyer.position.y === 10 && !flyer.grounded, String(flyer.position.y));
+    check('space : bounds de la scène ignorées pour un objet écran', s2._items.some(({ el }) => el === lost));
+    // Back to the world: physics again
+    flyer.space = 'world';
+    await frame(cam2, () => s2.draw(cam2));
+    check('space : retour au monde, gravité', flyer.position.y > 10, String(flyer.position.y));
+    cam2.deleteCamera(cam2);
+
+    // Anchors between the spaces: refused with a warning
+    const parent = Entity.create({ sprite: rectSprite(8, 8), name: 'parent' });
+    const screenChild = Entity.create({ sprite: rectSprite(8, 8), space: 'screen' });
+    let w = await warnings(() => { screenChild.attachTo(parent); });
+    check('space : ancre monde / écran refusée', screenChild.anchor === null && w.length === 1 && w[0].includes('anchor ignored'), w.join());
+    const emitter = ParticleEmitter.create({});
+    const light = Light.create({ radius: 10 });
+    const child = Entity.create({ sprite: rectSprite(8, 8) });
+    emitter.attachTo(parent); light.attachTo(parent); child.attachTo(parent);
+    w = await warnings(() => { parent.space = 'screen'; });
+    check('space : changer d\'espace libère les enfants de l\'autre espace', parent.children.length === 0 && emitter.anchor === null &&
+        light.anchor === null && child.anchor === null && w.length === 3, w.join(' | '));
+    w = await warnings(() => { light.attachTo(parent); });
+    check('space : lumière ancrée à une entité écran refusée', light.anchor === null && w.length === 1);
+    w = await warnings(() => { screenChild.attachTo(parent); });
+    check('space : ancre écran / écran acceptée', screenChild.anchor?.to === parent && w.length === 0);
+    w = await warnings(() => { screenChild.space = 'world'; });
+    check('space : l\'enfant changé d\'espace est libéré', screenChild.anchor === null && w.length === 1, w.join());
+
+    // Gadgets: drawn and hovered in pixels of the camera
+    const c3 = makeCanvas(200, 100, 'screen space bouton');
+    const cam3 = Camera.create({ canvas: c3, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const btn = Button.create({ value: '', dimensions: { width: 40, height: 20 }, position: { x: 20, y: 20 }, backgroundColor: 'blue',
+        border: null, borderRadius: [0], hoverStyle: null, activeStyle: null, space: 'screen' });
+    cam3.scrollX(700);
+    const r3 = c3.getBoundingClientRect();
+    document.dispatchEvent(new PointerEvent('pointermove', { clientX: r3.left + 30, clientY: r3.top + 30 }));
+    await frame(cam3, () => btn.draw(cam3));
+    check('space : bouton écran dessiné en place', eq(px(c3, 40, 30), BLUE), px(c3, 40, 30));
+    check('space : bouton écran survolé (coordonnées caméra)', btn.mouseOver);
+    btn.destroy();
+    cam3.deleteCamera(cam3);
+
+    // Hitboxes of the developer tools: drawn where the screen object is
+    const c4 = makeCanvas(100, 60, 'screen space hitboxes');
+    const cam4 = Camera.create({ canvas: c4, dimensions: { width: 100, height: 60 }, backgroundColor: '#000' });
+    const s4 = Scene.create();
+    s4.add(GameElement.create({ sprite: rectSprite(20, 20, '#000'), position: { x: 10, y: 10 }, space: 'screen' }));
+    cam4.scrollX(300);
+    Camera._debug.hitboxes = true;
+    try { await frame(cam4, () => s4.draw(cam4)); } finally { Camera._debug.hitboxes = false; }
+    check('space : hitbox d\'un objet écran à sa place', eq(px(c4, 10, 20), [255, 92, 92, 255]), px(c4, 10, 20));
+    cam4.deleteCamera(cam4);
+
+    // Export / import
+    const json = hud.toJSON();
+    check('space : export (écran seulement)', json.space === 'screen' && !('space' in world.toJSON()) && hudElement.toJSON().space === 'screen');
+    check('space : clone', hud.clone().space === 'screen' && hudElement.clone().space === 'screen');
+    const pc = makeCanvas(60, 40, 'screen space projet');
+    const pcam = Camera.create({ canvas: pc, name: 'main', dimensions: { width: 60, height: 40 } });
+    const pscene = Scene.create({ name: 'hud', camera: pcam });
+    pscene.add(Button.create({ name: 'pause', value: 'II', space: 'screen' }));
+    pscene.add(Button.create({ name: 'sign', value: 'A' }));
+    const projectJSON = Project.create({ scenes: [pscene] }).toJSON();
+    pcam.deleteCamera(pcam);
+    const loaded = await Project.load(projectJSON, { canvas: pc });
+    check('space : projet chargé', loaded.scene('hud').get('pause').space === 'screen' && loaded.scene('hud').get('sign').space === 'world' &&
+        projectJSON.scenes[0].objects[0].space === 'screen' && !('space' in projectJSON.scenes[0].objects[1]));
+    loaded.scene('hud')._items.forEach(({ el }) => el.destroy?.());
+    loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
+});
+
 window.__results = results;
 window.__done = true;

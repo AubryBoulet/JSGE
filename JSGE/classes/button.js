@@ -15,7 +15,7 @@ class Button extends Gadget {
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
         'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
-        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name',
+        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name', 'space',
     ];
 
     // Use Button.create()
@@ -49,6 +49,8 @@ class Button extends Gadget {
      * @param {Function} options.onMouseLeave - Called when the mouse leaves the button: onMouseLeave(camera)
      * @param {Function} options.onMouseOver - Called on each frame while the mouse is over the button: onMouseOver(camera)
      * @param {string} options.name - Name of the button (default null)
+     * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera, the button
+     *   does not move with the scrolling (HUD, see space)
      * @returns {Button}
      */
     static create(options, ...legacy) {

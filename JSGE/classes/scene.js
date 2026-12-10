@@ -39,7 +39,7 @@ class Scene {
      * @param {Function} options.onUpdate - Called on each frame of the camera drawing the scene, after the camera
      *   onUpdate and before the drawing: onUpdate(scene) (default null)
      * @param {object} options.bounds - Limits of the world {x, y, width, height} (default null: no limit). An entity
-     *   whose hitbox gets entirely out of them is destroyed (see onLeaveBounds)
+     *   whose hitbox gets entirely out of them is destroyed (see onLeaveBounds); the objects in screen space are not checked
      * @param {Function} options.onLeaveBounds - Called once when an entity or a GameElement gets entirely out of the
      *   bounds: onLeaveBounds(object, scene). Return false to keep an entity; GameElements are never destroyed (default null)
      * @returns {Scene}
@@ -143,6 +143,7 @@ class Scene {
         this.#elements.map(({el})=>el).forEach((el)=>{
             const box = (el instanceof GameElement || el?.constructor?.jsonType === 'Entity') ? el.hitBox : null;
             if(!box) return; // Gadgets, tile maps, emitters... are not checked
+            if(el.space === 'screen'){ this.#outside.delete(el); return; } // The bounds are in the world
             const out = box.right <= x || box.left >= x + width || box.bottom <= y || box.top >= y + height;
             if(!out){ this.#outside.delete(el); return; }
             if(this.#outside.has(el)) return; // Already reported (kept by onLeaveBounds, or a GameElement)

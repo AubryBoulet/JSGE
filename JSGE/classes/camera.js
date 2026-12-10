@@ -44,6 +44,7 @@ class Camera {
     #updateTime=undefined;
     #newFrame= true;
     #drawList = [];
+    #screenDraw = false; // An object in screen space is being drawn (see #drawObject, _isInView)
     #scenes = [];
     #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
@@ -336,10 +337,10 @@ class Camera {
                             if(item.zOrder > this.#lightEngine.zOrder){
                                 drawAfterLight.push(item.el)
                             } else{
-                                item.el._processDraw(this)
+                                this.#drawObject(item.el)
                             }
                         }else{
-                            item.el._processDraw(this);
+                            this.#drawObject(item.el);
                         }
                     });
                 });
@@ -352,10 +353,10 @@ class Camera {
                             if(item.zOrder > this.#lightEngine.zOrder){
                                 drawAfterLight.push(item.el)
                             } else{
-                                item.el._processDraw(this)
+                                this.#drawObject(item.el)
                             }
                         }else{
-                            item.el._processDraw(this);
+                            this.#drawObject(item.el);
                         }
                 });
             }
@@ -374,7 +375,7 @@ class Camera {
             if(drawAfterLight.length){
                 this.#applyScroll();
                 for(const item of drawAfterLight){
-                    item._processDraw(this);
+                    this.#drawObject(item);
                 }
                 this.#removeScroll();
             }
@@ -545,6 +546,7 @@ class Camera {
         this.#scenes.forEach((scene)=>{
             scene.forEach((item)=>{
                 const el = item.el;
+                if(el?.space === 'screen') return; // Screen space: blocks nothing, collides with nothing
                 addToGroup(el);
                 if(el instanceof GameElement){
                     if(this.#isElementInView(el)) this.#visibleElements.push(el);
@@ -559,6 +561,7 @@ class Camera {
         });
         // Entities drawn directly (entity.draw(camera))
         this.#drawList.forEach(({el})=>{
+            if(el?.space === 'screen') return;
             addToGroup(el);
             if(el?.constructor?.jsonType !== 'Entity') return;
             if(el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
@@ -645,12 +648,52 @@ class Camera {
     #removeScroll(){
         this.cameraCtx.restore();
     }
+    // Draw an object of the scenes or of the draw list (scroll applied): an object in screen space (see Entity space)
+    // is drawn without the scroll, at its position in pixels of the camera
+    #drawObject(el){
+        if(el.space !== 'screen') return el._processDraw(this);
+        const ctx = this.cameraCtx;
+        ctx.save();
+        ctx.translate(Math.round(this.#scroll.x), Math.round(this.#scroll.y)); // Cancel the scroll
+        this.#screenDraw = true;
+        try {
+            el._processDraw(this);
+        } finally {
+            this.#screenDraw = false;
+            ctx.restore();
+        }
+    }
     /**
-     * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included
+     * Point of the world seen by this camera to its position in pixels of the camera (0, 0: top left corner), e.g. to
+     * put an object in screen space where it was in the world (see Entity space)
+     * @param {object} point - {x, y} in the world
+     * @returns {object} {x, y} in pixels of the camera
+     */
+    worldToScreen(point){
+        Camera.#checkPoint(point, 'worldToScreen');
+        return {x: point.x - this.#scroll.x, y: point.y - this.#scroll.y};
+    }
+    /**
+     * Position in pixels of the camera (0, 0: top left corner) to the point of the world seen there
+     * @param {object} point - {x, y} in pixels of the camera
+     * @returns {object} {x, y} in the world
+     */
+    screenToWorld(point){
+        Camera.#checkPoint(point, 'screenToWorld');
+        return {x: point.x + this.#scroll.x, y: point.y + this.#scroll.y};
+    }
+    static #checkPoint(point, where){
+        if(point === null || typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y))
+            throw new Error(`Camera.${where}: point must be {x, y}`);
+    }
+    /**
+     * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included (in pixels of the camera
+     * while an object in screen space is drawn)
      */
     _isInView(x,y,width,height){
-        return((x+width>this.#scroll.x)&&(x<this.#scroll.x+this.dimensions.width)&&
-        (y+height>this.#scroll.y)&&(y<this.#scroll.y+this.dimensions.height));
+        const sx = this.#screenDraw ? 0 : this.#scroll.x, sy = this.#screenDraw ? 0 : this.#scroll.y;
+        return((x+width>sx)&&(x<sx+this.dimensions.width)&&
+        (y+height>sy)&&(y<sy+this.dimensions.height));
     }
     // The frame clock moves by whole frame durations (not to the current time): on a screen whose refresh rate is not a
     // multiple of targetFPS (75 Hz, 144 Hz...) some screen refreshes run a frame and some do not, so the game keeps

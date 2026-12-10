@@ -190,6 +190,15 @@ function checkOneWay(oneWay, what) {
 }
 
 /**
+ * Check a coordinate space: "world" (moves with the scrolling of the camera) or "screen" (stays in place on the
+ * camera, its position is in pixels of the camera: HUD, interface)
+ */
+function checkSpace(space) {
+    if (space !== 'world' && space !== 'screen') throw new Error('Invalid space, must be "world" or "screen"');
+    return space;
+}
+
+/**
  * Copy of a value for a clone: plain objects and arrays are copied (deeply), anything else is kept as it is
  * (functions, entities, sprites, other class instances: a reference to the player stays the same player)
  * @param {*} value
@@ -230,4 +239,4 @@ function compact(object) {
 }
 
 export { deprecate, checkOpacity, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
-    defineObjectMeta, setTemplate, copyMeta, checkOneWay };
+    defineObjectMeta, setTemplate, copyMeta, checkOneWay, checkSpace };

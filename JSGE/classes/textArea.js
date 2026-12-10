@@ -12,7 +12,7 @@ class TextArea extends Gadget {
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
         'framesPerLetter', 'letterByLetter', 'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
-        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name',
+        'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name', 'space',
     ];
 
     // Use TextArea.create()
@@ -48,6 +48,8 @@ class TextArea extends Gadget {
      * @param {Function} options.onMouseLeave - Called when the mouse leaves the text area: onMouseLeave(camera)
      * @param {Function} options.onMouseOver - Called on each frame while the mouse is over the text area: onMouseOver(camera)
      * @param {string} options.name - Name of the text area (default null)
+     * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera, the text
+     *   area does not move with the scrolling (HUD, see space)
      * @returns {TextArea}
      */
     static create(options) {

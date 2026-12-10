@@ -1,6 +1,6 @@
 import {Particle} from "./particle.js";
 import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, defineObjectMeta, copyMeta } from "./options.js";
-import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
+import { checkAnchor, sameSpace, emitterPoint, anchorJSON } from "./anchor.js";
 import { Entity } from "./entity.js";
 import { FrameStats } from "./frameStats.js";
 class ParticleEmitter {
@@ -336,6 +336,7 @@ class ParticleEmitter {
     /** The emitter follows an entity: {to, offset, flip, rotate, destroyWithParent} (see attachTo), null: free */
     set anchor(anchor) {
         const checked = checkAnchor(anchor, this, Entity);
+        if (checked && !sameSpace(this, checked.to, 'ParticleEmitter')) return; // Refused: the anchor stays as it was
         this.#anchor?.to._removeChild(this);
         this.#anchor = checked;
         checked?.to._addChild(this);

@@ -28,6 +28,21 @@ function checkAnchor(anchor, child, EntityClass) {
     return { to, offset: { x: offset.x, y: offset.y }, flip, rotate, destroyWithParent };
 }
 
+/**
+ * An anchor between a world object and a screen object (see Entity space) is refused: warn and return false
+ * @param {object} child - The object being anchored (Entity, ParticleEmitter, Light: no space means "world")
+ * @param {Entity} parent
+ * @param {string} where - Class of the child, for the warning
+ * @returns {boolean} true when both are in the same space
+ */
+function sameSpace(child, parent, where) {
+    const childSpace = child.space ?? 'world', parentSpace = parent.space ?? 'world';
+    if (childSpace === parentSpace) return true;
+    console.warn(`[JSGE] ${where} anchor: a ${childSpace} object cannot be anchored to a ${parentSpace} entity` +
+        `${parent.name ? ` ("${parent.name}")` : ''}, anchor ignored (see space)`);
+    return false;
+}
+
 /** Size of the drawn frame of an Entity, scale included */
 function scaledSize(obj) {
     const size = frameSize(obj);
@@ -96,4 +111,4 @@ function anchorJSON(anchor) {
     return json;
 }
 
-export { checkAnchor, placeEntity, emitterPoint, anchorJSON };
+export { checkAnchor, sameSpace, placeEntity, emitterPoint, anchorJSON };

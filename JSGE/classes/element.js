@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
 import { FrameStats } from "./frameStats.js";
 
@@ -19,6 +19,7 @@ class GameElement {
     #oneWay = null; // Side the element blocks from ("top": a platform crossed from below), null: every side
     #visible = true; // false: not drawn, still blocks and collides (invisible wall, trigger zone)
     #opacity = 1;
+    #space = 'world'; // 'screen': position in pixels of the camera, not moved by its scrolling (see space)
     #scenes = new Set(); // Scenes in which this element has been placed
     #onUpdate = null;
     #group = null; // Kind of object ("spike", "coin"...): the entities list the groups they collide with
@@ -46,6 +47,8 @@ class GameElement {
      *   crossed from below and stood on), "bottom", "left" or "right" (default null: every side, see oneWay)
      * @param {boolean} options.visible - Draw the element (default true). Hidden, it still blocks and collides
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
+     * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera and the
+     *   element does not move with the scrolling (HUD); it blocks nothing and collides with nothing (see space)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
      * @param {number} options.scale - Scale of the sprite (default 1)
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
@@ -65,7 +68,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'space', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -86,7 +89,7 @@ class GameElement {
         options = checkOptions(options, 'GameElement');
         const base = {
             sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
-            visible: this.visible, opacity: this.opacity, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
+            visible: this.visible, opacity: this.opacity, space: this.space, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, script: this.script,
         };
@@ -108,6 +111,7 @@ class GameElement {
             oneWay: this.oneWay,
             visible: this.visible,
             opacity: this.opacity,
+            space: this.#space === 'screen' ? 'screen' : undefined,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,
@@ -259,6 +263,17 @@ class GameElement {
     }
     get opacity() {
         return this.#opacity;
+    }
+    /**
+     * Coordinates of the element: "world" (default), or "screen": its position is in pixels of the camera drawing it
+     * (0, 0: top left corner of the camera) and it stays in place when the camera scrolls (HUD). In screen space it
+     * blocks no entity and collides with nothing. The position is not converted (see Camera.worldToScreen).
+     */
+    set space(space) {
+        this.#space = checkSpace(space);
+    }
+    get space() {
+        return this.#space;
     }
     set position(position) {
         this.#position = position;

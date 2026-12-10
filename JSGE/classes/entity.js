@@ -1,9 +1,9 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
 import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
-import { checkAnchor, placeEntity, anchorJSON } from "./anchor.js";
+import { checkAnchor, sameSpace, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
 import { FlowField } from "./pathfinding.js";
 class Entity {
@@ -34,6 +34,7 @@ class Entity {
     #dropping = []; // One-way obstacles ignored after dropThrough() until the entity leaves them: {owner, cell, rect}
     #visible = true; // false: updated but not drawn
     #opacity = 1;
+    #space = 'world'; // 'screen': position in pixels of the camera, not moved by its scrolling (see space)
     #gravity = null; // {axis, force}: pull added each update to #fallSpeed, null: no gravity
     #maxFallSpeed = null; // Highest #fallSpeed, null: no limit
     #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
@@ -106,6 +107,8 @@ class Entity {
      * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
      * @param {boolean} options.visible - Draw the entity (default true). Hidden, it is still updated (moves, collisions)
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
+     * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera and the
+     *   entity does not move with the scrolling (HUD), without blocking, gravity nor collisions (see space)
      * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
      * @param {string} options.name - Name of the entity (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
@@ -117,7 +120,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name', 'anchor'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name', 'space', 'anchor'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -146,7 +149,7 @@ class Entity {
             gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, onLand: this.onLand, onUpdate: this.onUpdate,
+            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, onLand: this.onLand, onUpdate: this.onUpdate,
             group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
@@ -182,6 +185,7 @@ class Entity {
             autoUpdate: this.autoUpdate,
             visible: this.visible,
             opacity: this.opacity,
+            space: this.#space === 'screen' ? 'screen' : undefined,
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
             anchor: this.#anchorJSON(),
@@ -258,7 +262,7 @@ class Entity {
      * @returns {boolean} true when the entity touches such an obstacle
      */
     dropThrough(){
-        if(!this.physic || this.#blockedAt === null) return false;
+        if(!this.physic || this.#blockedAt === null || this.#space === 'screen') return false;
         const box = Entity.#hitBox(this);
         const touching = (rect) => rect.left <= box.right && rect.right >= box.left && rect.top <= box.bottom && rect.bottom >= box.top;
         let found = false;
@@ -498,7 +502,7 @@ class Entity {
         this.#carryRiders();
         if(this.sprite.animate) this.#updateAnimationFrame();
         this.#movedInGrids();
-        if(this.physic){
+        if(this.physic && this.#space === 'world'){ // No collision in screen space
             this.#checkEntityCollision();
             this.#checkElementCollision();
             this.#checkGroupCollision();
@@ -592,7 +596,7 @@ class Entity {
     }
     // Apply the gravity: a move of its own, after the velocity, on the gravity axis
     #fall(){
-        if(!this.physic || !this.#gravity){
+        if(!this.physic || !this.#gravity || this.#space === 'screen'){
             this.#grounded = false;
             this.#setStandingOn(null);
             return;
@@ -616,7 +620,7 @@ class Entity {
     #move(axis, delta, ignore = null){
         this.#lastBlockers = [];
         if(!delta) return false;
-        if(!this.physic || this.#blockedAt === null){
+        if(!this.physic || this.#blockedAt === null || this.#space === 'screen'){
             this.position[axis] += delta;
             return false;
         }
@@ -666,6 +670,10 @@ class Entity {
     #carryRiders(){
         const from = this.#carriedFrom;
         this.#carriedFrom = {x: this.position.x, y: this.position.y};
+        if(this.#space === 'screen'){ // Carries nothing: the world entities standing on it fall
+            [...this.#riders].forEach((rider)=>rider.#setStandingOn(null));
+            return;
+        }
         if(!from) return;
         const dx = this.position.x - from.x, dy = this.position.y - from.y;
         if(!dx && !dy) return;
@@ -1073,10 +1081,41 @@ class Entity {
     }
     set anchor(anchor){
         const checked = checkAnchor(anchor, this, Entity);
+        if(checked && !sameSpace(this, checked.to, 'Entity')) return; // Refused: the anchor stays as it was
         this.#anchor?.to.#children.delete(this);
         this.#anchor = checked;
         checked?.to.#children.add(this);
         if(checked) this.#setStandingOn(null);
+    }
+    /**
+     * Coordinates of the entity: "world" (default), or "screen": its position is in pixels of the camera drawing it
+     * (0, 0: top left corner of the camera) and it stays in place when the camera scrolls (HUD, a coin flying to the
+     * coin counter). In screen space the entity is not blocked, has no gravity and collides with nothing, and the
+     * world objects do not see it. The position is not converted: give the new one (see Camera.worldToScreen).
+     * The anchors between a world object and a screen object are refused: changing the space sets free the parent
+     * and the children of the other space (warning).
+     */
+    get space(){
+        return this.#space;
+    }
+    set space(space){
+        checkSpace(space);
+        if(space === this.#space) return;
+        this.#space = space;
+        this.#setStandingOn(null);
+        this.#grounded = false;
+        this.#fallSpeed = 0;
+        this.#dropping = [];
+        this.#carriedFrom = null; // The position changes of space: no move to carry
+        if(this.#anchor && (this.#anchor.to.space ?? 'world') !== space){
+            console.warn(`[JSGE] Entity.space: entity${this.name ? ` "${this.name}"` : ''} set free from its parent of the other space`);
+            this.detach();
+        }
+        this.children.forEach((child)=>{
+            if((child.space ?? 'world') === space) return;
+            console.warn(`[JSGE] Entity.space: ${child.constructor.name}${child.name ? ` "${child.name}"` : ''} of the other space set free from entity${this.name ? ` "${this.name}"` : ''}`);
+            child.anchor = null;
+        });
     }
     /** Entities and particle emitters anchored to this entity (read only, a new array each time) */
     get children(){

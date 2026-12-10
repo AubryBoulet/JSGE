@@ -6,7 +6,7 @@
 // With shadows, the objects whose elevation reaches its blockedAt stop it (see shadows.js); it goes a few pixels into
 // them (penetration: the faces turned to the light are lit), never further than the obstacle.
 import { applyOptions, checkOptions, checkName, defineObjectMeta, exportAssigns, compact, cloneState, copyState } from "./options.js";
-import { checkAnchor, emitterPoint, anchorJSON } from "./anchor.js";
+import { checkAnchor, sameSpace, emitterPoint, anchorJSON } from "./anchor.js";
 import { Entity } from "./entity.js";
 import { FrameStats } from "./frameStats.js";
 import { lightObstacles, visibilityPolygon } from "./shadows.js";
@@ -365,6 +365,7 @@ class Light {
     /** The light follows an entity: {to, offset, flip, rotate, destroyWithParent} (see attachTo), null: free */
     set anchor(anchor) {
         const checked = checkAnchor(anchor, this, Entity);
+        if (checked && !sameSpace(this, checked.to, 'Light')) return; // Refused: the anchor stays as it was
         this.#anchor?.to._removeChild(this);
         this.#anchor = checked;
         checked?.to._addChild(this);

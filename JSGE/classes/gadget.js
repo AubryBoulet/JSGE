@@ -1,6 +1,6 @@
 import { Text } from "./text.js";
 import { Camera } from "./camera.js";
-import { deprecatedAlias, checkName, compact, defineObjectMeta } from "./options.js";
+import { deprecatedAlias, checkName, compact, defineObjectMeta, checkSpace } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 
 /* ------------------------------------------------------------------
@@ -148,6 +148,7 @@ class Gadget {
     #onClick;
     #onPress;
     #name = null;
+    #space = 'world';                   // 'screen': position in pixels of the camera, not moved by its scrolling
     #drawInfos;
     #textValue;
     #transitions = [];
@@ -202,6 +203,7 @@ class Gadget {
             name: this.#name,
             value: this.#textValue ? this.#textValue._rawValue : "",
             position: { x: this.#position.x, y: this.#position.y },
+            space: this.#space === 'screen' ? 'screen' : undefined,
             dimensions: { width: this.#dimensions.width, height: this.#dimensions.height },
             backgroundColor: infos.backgroundColor,
             color: infos.color,
@@ -315,7 +317,7 @@ class Gadget {
         );
     }
     #update(cam) {
-        const { x: mouseX, y: mouseY } = cam.worldMousePosition;
+        const { x: mouseX, y: mouseY } = this.#space === 'screen' ? cam.cameraMousePosition : cam.worldMousePosition;
         const over = cam.isMouseOver &&
             mouseX >= this.position.x - this.#hitbox.width &&
             mouseX <= this.position.x + this.dimensions.width + this.#hitbox.width * 2 &&
@@ -549,6 +551,13 @@ class Gadget {
         this.#dirty = true;
     }
     set name(name) { this.#name = checkName(name); }
+    /**
+     * Coordinates of the gadget: "world" (default), or "screen": its position is in pixels of the camera drawing it
+     * (0, 0: top left corner of the camera), it stays in place when the camera scrolls (HUD buttons) and the mouse is
+     * tested in pixels of the camera. The position is not converted (see Camera.worldToScreen).
+     */
+    set space(space) { this.#space = checkSpace(space); }
+    get space() { return this.#space; }
     set onMouseOver(callback) { this.#onMouseOver = assertFunction(callback); }
     set onMouseEnter(callback) { this.#onMouseEnter = assertFunction(callback); }
     set onMouseLeave(callback) { this.#onMouseLeave = assertFunction(callback); }

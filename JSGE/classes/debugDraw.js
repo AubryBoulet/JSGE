@@ -87,11 +87,18 @@ function drawHitboxes(ctx, view, objects, px = 1) {
 }
 
 /**
- * Draw the hitboxes of the objects drawn by a camera (scroll applied by the camera; internal use: Camera)
+ * Draw the hitboxes of the objects drawn by a camera (scroll applied by the camera; internal use: Camera). The objects
+ * in screen space (see Entity space) are drawn without the scroll.
  */
 function drawCameraHitboxes(camera, objects) {
-    const { x, y } = camera.scroll, { width, height } = camera.dimensions;
-    drawHitboxes(camera.cameraCtx, { left: x, top: y, right: x + width, bottom: y + height }, objects);
+    const { x, y } = camera.scroll, { width, height } = camera.dimensions, ctx = camera.cameraCtx;
+    drawHitboxes(ctx, { left: x, top: y, right: x + width, bottom: y + height }, objects.filter((el) => el.space !== 'screen'));
+    const screen = objects.filter((el) => el.space === 'screen');
+    if (!screen.length) return;
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y)); // Cancel the scroll applied by the camera
+    drawHitboxes(ctx, { left: 0, top: 0, right: width, bottom: height }, screen);
+    ctx.restore();
 }
 
 export { drawHitboxes, drawCameraHitboxes, COLORS as HITBOX_COLORS };
