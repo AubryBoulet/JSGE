@@ -203,7 +203,7 @@ class Gadget {
             name: this.#name,
             value: this.#textValue ? this.#textValue._rawValue : "",
             position: { x: this.#position.x, y: this.#position.y },
-            space: this.#space === 'screen' ? 'screen' : undefined,
+            space: this.#space,
             dimensions: { width: this.#dimensions.width, height: this.#dimensions.height },
             backgroundColor: infos.backgroundColor,
             color: infos.color,

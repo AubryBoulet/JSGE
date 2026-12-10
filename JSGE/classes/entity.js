@@ -185,7 +185,7 @@ class Entity {
             autoUpdate: this.autoUpdate,
             visible: this.visible,
             opacity: this.opacity,
-            space: this.#space === 'screen' ? 'screen' : undefined,
+            space: this.#space,
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
             anchor: this.#anchorJSON(),

@@ -111,7 +111,7 @@ class GameElement {
             oneWay: this.oneWay,
             visible: this.visible,
             opacity: this.opacity,
-            space: this.#space === 'screen' ? 'screen' : undefined,
+            space: this.#space,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,

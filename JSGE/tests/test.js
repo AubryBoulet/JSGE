@@ -4456,7 +4456,7 @@ await test('screen space', async () => {
 
     // Export / import
     const json = hud.toJSON();
-    check('space : export (écran seulement)', json.space === 'screen' && !('space' in world.toJSON()) && hudElement.toJSON().space === 'screen');
+    check('space : export', json.space === 'screen' && world.toJSON().space === 'world' && hudElement.toJSON().space === 'screen');
     check('space : clone', hud.clone().space === 'screen' && hudElement.clone().space === 'screen');
     const pc = makeCanvas(60, 40, 'screen space projet');
     const pcam = Camera.create({ canvas: pc, name: 'main', dimensions: { width: 60, height: 40 } });
