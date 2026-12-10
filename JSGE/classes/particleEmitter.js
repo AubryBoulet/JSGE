@@ -25,9 +25,10 @@ class ParticleEmitter {
     #name = null;
     #anchor = null; // {to, offset, flip, rotate, destroyWithParent}: follows an Entity (see attachTo), null: free
     #scenes = new Set(); // Scenes in which this emitter has been placed (see destroy)
+    #tail = null; // {length, width, fade}: each particle draws a trail through its last positions, null: no trail
     // Options applied through the setters by ParticleEmitter.create()
     static #optionKeys = ['position', 'emissionRate', 'particlesPerEmission', 'emissionDuration', 'dimensions', 'lifetime',
-        'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'script', 'name'];
+        'speed', 'acceleration', 'colorRange', 'colorChangeRate', 'angleRange', 'direction', 'tail', 'script', 'name'];
 
     static jsonType = 'ParticleEmitter'; // Type written in the exported scenes
 
@@ -50,6 +51,9 @@ class ParticleEmitter {
      * @param {object} options.colorChangeRate - Added to the particles color on each frame {r,g,b} (default {r:0,g:0,b:0})
      * @param {object} options.angleRange - Emission angle in degrees {min,max} (default {min:45,max:90})
      * @param {object} options.direction - Added to the velocity of each particle {x,y} (default {x:0,y:-1})
+     * @param {object} options.tail - Trail behind each particle, through its last positions (it follows the curves):
+     *   {length (positions kept, default 8), width (px, default null: the smallest side of the particles), fade (default
+     *   true: thinner and more transparent to its end)}, the color of the particle (default null: no trail)
      * @param {string} options.name - Name of the emitter (default null)
      * @param {object} options.anchor - Follow an entity: {to, offset, flip, rotate, destroyWithParent} (default null, see attachTo)
      * @returns {ParticleEmitter}
@@ -151,7 +155,15 @@ class ParticleEmitter {
         this.#updateEmission(cam);
         if (FrameStats.enabled) FrameStats.particles += this.#particles.length;
         const toRemove = new Set(); // A Set avoids removing the same index twice
+        const tail = this.#tail;
+        const halfWidth = this.#dimensions.width / 2, halfHeight = this.#dimensions.height / 2;
         this.#particles.forEach((particle, index) => {
+            // The trail keeps the centers of the last positions: [x0, y0, x1, y1...], oldest first
+            if (tail) {
+                const trail = particle.trail ??= [];
+                trail.push(particle.x + halfWidth, particle.y + halfHeight);
+                if (trail.length > tail.length * 2) trail.splice(0, trail.length - tail.length * 2);
+            } else if (particle.trail) particle.trail = null;
             particle.x += particle.vx;
             particle.y += particle.vy;
             particle.vx += this.#acceleration.x;
@@ -187,10 +199,49 @@ class ParticleEmitter {
     }
     #drawParticles(cam) {
         const ctx = cam.cameraCtx;
+        if (this.#tail) this.#drawTails(ctx); // Under the particles
         this.#particles.forEach((particle) => {
             ctx.fillStyle = particle.color;
             ctx.fillRect(particle.x, particle.y, this.#dimensions.width, this.#dimensions.height);
         });
+    }
+    // The trails of the particles (see tail): from the center of the particle through its last positions
+    #drawTails(ctx) {
+        const { length, fade } = this.#tail;
+        const width = this.#tail.width ?? Math.min(this.#dimensions.width, this.#dimensions.height);
+        const halfWidth = this.#dimensions.width / 2, halfHeight = this.#dimensions.height / 2;
+        ctx.save();
+        const alpha = ctx.globalAlpha;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = width;
+        for (const particle of this.#particles) {
+            const trail = particle.trail;
+            if (!trail?.length) continue;
+            ctx.strokeStyle = particle.color;
+            let x = particle.x + halfWidth, y = particle.y + halfHeight;
+            if (!fade) {
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                for (let i = trail.length - 2; i >= 0; i -= 2) ctx.lineTo(trail[i], trail[i + 1]);
+                ctx.stroke();
+                continue;
+            }
+            // Fade: one segment at a time, thinner and more transparent away from the particle (by the full length,
+            // so that a young particle has the same start of trail as an old one)
+            for (let i = trail.length - 2, step = 0; i >= 0; i -= 2, step++) {
+                const strength = 1 - step / length;
+                ctx.globalAlpha = alpha * strength;
+                ctx.lineWidth = width * strength;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                x = trail[i];
+                y = trail[i + 1];
+                ctx.lineTo(x, y);
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
     }
     #updateEmission(cam) {
         if (!this.#isEmitting) return;
@@ -332,6 +383,25 @@ class ParticleEmitter {
     }
     set name(value) {
         this.#name = checkName(value);
+    }
+    /**
+     * Trail behind each particle: {length (positions kept, integer >= 1, default 8), width (px > 0, null: the smallest
+     * side of the particles), fade (default true)}, missing keys take their default; null: no trail
+     */
+    set tail(value) {
+        if (value === null) { this.#tail = null; return; }
+        if (typeof value !== 'object' || Array.isArray(value))
+            throw new Error("tail must be null or an object {length, width, fade}.");
+        const unknown = Object.keys(value).filter((key) => !['length', 'width', 'fade'].includes(key));
+        if (unknown.length) throw new Error(`tail: unknown option ${unknown.join(', ')} (length, width, fade).`);
+        const { length = 8, width = null, fade = true } = value;
+        if (!Number.isInteger(length) || length < 1) throw new Error("tail.length must be an integer >= 1 (positions kept).");
+        if (width !== null && (typeof width !== 'number' || !(width > 0))) throw new Error("tail.width must be a number > 0, or null (the size of the particles).");
+        if (typeof fade !== 'boolean') throw new Error("tail.fade must be true or false.");
+        this.#tail = { length, width, fade };
+    }
+    get tail() {
+        return this.#tail ? { ...this.#tail } : null;
     }
     /** The emitter follows an entity: {to, offset, flip, rotate, destroyWithParent} (see attachTo), null: free */
     set anchor(anchor) {

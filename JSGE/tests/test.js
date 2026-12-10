@@ -349,6 +349,48 @@ await test('particles', async () => {
     check('émetteur : fin d’émission atteinte sans erreur', ended);
 });
 
+// ---------------------------------------------------------------- Particle tail (trail through the last positions)
+await test('particle tail', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const em = ParticleEmitter.create({ tail: {} });
+    check('tail : défauts', JSON.stringify(em.tail) === '{"length":8,"width":null,"fade":true}' && ParticleEmitter.create({}).tail === null, JSON.stringify(em.tail));
+    em.tail = { length: 3, width: 1.5, fade: false };
+    const copy = em.tail; copy.length = 99;
+    check('tail : getter = copie', em.tail.length === 3);
+    check('tail : valeurs refusées', throws(() => em.tail = { length: 0 }) && throws(() => em.tail = { length: 2.5 }) && throws(() => em.tail = { width: 0 }) &&
+        throws(() => em.tail = { fade: 1 }) && throws(() => em.tail = { lenght: 3 }) && throws(() => em.tail = 5) && throws(() => em.tail = []) && em.tail.length === 3);
+    check('tail : export, clone, aller-retour', JSON.stringify(em.toJSON().tail) === '{"length":3,"width":1.5,"fade":false}' &&
+        JSON.stringify(em.clone().tail) === '{"length":3,"width":1.5,"fade":false}' && ParticleEmitter.create(em.toJSON()).tail.width === 1.5 &&
+        ParticleEmitter.create({}).toJSON().tail === null);
+    // Drawn: one white particle 2x2 going right at 3 px a frame on each row
+    const c = makeCanvas(200, 60, 'traînée des particules (sans, pleine, fondue)');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 60 }, backgroundColor: '#000' });
+    const make = (y, tail) => ParticleEmitter.create({ position: { x: 20, y }, dimensions: { width: 2, height: 2 }, speed: { min: 3, max: 3 }, angleRange: { min: 0, max: 0 },
+        direction: { x: 0, y: 0 }, colorRange: { startColor: '#ffffff', endColor: '#ffffff' }, lifetime: { min: 10, max: 10 }, emissionRate: 100, emissionDuration: 0, tail });
+    const emitters = [make(10, null), make(30, { length: 5, width: 2, fade: false }), make(50, { length: 5, width: 2 })];
+    emitters.forEach((e) => e.startEmission());
+    for (let i = 0; i < 10; i++) {
+        await frame(cam, () => emitters.forEach((e) => e.draw(cam, 0)));
+        if (i === 0) emitters.forEach((e) => e.stopEmission()); // One particle each
+    }
+    // Lit pixels of the middle row of each particle
+    const lit = (y) => { const xs = []; for (let x = 0; x < 200; x++) if (px(c, x, y)[0] > 40) xs.push(x); return xs; };
+    const plain = lit(11), full = lit(31), faded = lit(51);
+    const span = (xs) => xs.length ? xs[xs.length - 1] - xs[0] : -1;
+    check('tail : sans traînée, la particule seule', span(plain) >= 0 && span(plain) <= 2, plain.join());
+    check('tail : traînée derrière la particule (5 positions de 3 px)', full.length && full[full.length - 1] === plain[plain.length - 1] && span(full) >= 15 && span(full) <= 18 &&
+        full.length === span(full) + 1, full.join());
+    const head = full[full.length - 1];
+    check('tail : pleine = couleur de la particule', px(c, head - 13, 31)[0] > 240, px(c, head - 13, 31));
+    check('tail : fondue, plus pâle vers sa fin', faded.length && px(c, head - 13, 51)[0] < px(c, head - 4, 51)[0] - 60 && px(c, head - 4, 51)[0] > 150,
+        [px(c, head - 13, 51), px(c, head - 4, 51)].join(' | '));
+    // tail removed: the particle alone again
+    emitters[1].tail = null;
+    await frame(cam, () => emitters.forEach((e) => e.draw(cam, 0)));
+    check('tail : retirée à chaud', span(lit(31)) <= 2, lit(31).join());
+    cam.deleteCamera(cam);
+});
+
 // ---------------------------------------------------------------- GameElement / Entity
 await test('entity', async () => {
     const el = GameElement.create({ sprite: rectSprite(10, 10) }, [{ hp: 3 }]);

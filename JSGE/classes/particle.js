@@ -6,6 +6,7 @@ class Particle {
     #size
     #color
     #lifetime
+    trail = null // Centers of the last positions [x0, y0, x1, y1...] when the emitter has a tail (see ParticleEmitter.tail)
     constructor(x, y, vx, vy, size, color, lifetime) {
         this.#x = x;
         this.#y = y;
