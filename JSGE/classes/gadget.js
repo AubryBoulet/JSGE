@@ -4,9 +4,9 @@ import { deprecatedAlias, checkName, compact, defineObjectMeta, checkSpace } fro
 import { FrameStats } from "./frameStats.js";
 
 /* ------------------------------------------------------------------
-   Normalisation des valeurs de style.
-   Utilisées par les setters ET par hoverStyle / activeStyle, pour que
-   les deux acceptent exactement les mêmes formats.
+   Normalization of the style values.
+   Used by the setters AND by hoverStyle / activeStyle, so that both
+   accept exactly the same formats.
 ------------------------------------------------------------------ */
 function normalizeBorder(value, fallbackColor) {
     if (value === null) return null;
