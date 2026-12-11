@@ -162,7 +162,7 @@ class Light {
     // Called by the camera on each frame: behaviour, anchor, then the light is given to the light engine of the camera
     _processDraw(cam) {
         if (this.#destroyed) return;
-        if (this.#onUpdate) {
+        if (this.#onUpdate && !cam._frozen) {
             FrameStats.script(this.#onUpdate, this);
             if (this.#destroyed) return;
         }

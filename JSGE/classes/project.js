@@ -327,6 +327,7 @@ class Project {
             const scenesJSON = this.#scenes.map((scene) => {
                 const json = this.#exportObject('Scene', scene, scene.toJSON());
                 if (blanks) ['name', 'camera', 'script', 'bounds'].forEach((key) => { if (json[key] === null) delete json[key]; });
+                if (blanks && json.pauseMode === 'pause') delete json.pauseMode;
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
                 json.objects = json.objects.map((obj, i) => {
@@ -582,7 +583,8 @@ class Project {
         try {
             const handlers = this.#importObject('Scene', { onEnter: sceneJSON.onEnter, onLeave: sceneJSON.onLeave, onUpdate: sceneJSON.onUpdate,
                 onLeaveBounds: sceneJSON.onLeaveBounds }, where);
-            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null, ...handlers });
+            scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null,
+                pauseMode: sceneJSON.pauseMode ?? 'pause', ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }

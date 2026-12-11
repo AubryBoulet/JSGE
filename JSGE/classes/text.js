@@ -22,6 +22,7 @@ class Text {
         duration:0, // Duration of the effect in seconds, 0 for infinite
     };
     #forceUpdate=false; // Force the_update() function to return true, useful for internal call like gadget class.
+    #clock = 0; // Time of the text effects in ms: the frames of its updates (stopped by the pause, see Time.pause)
     #gradientRegistry = new Map() // Registry for gradient effects
     static effectList=[
         "wave",
@@ -128,7 +129,8 @@ class Text {
         this.#value = this.#originalValue
         this.#updateCanvas();
     }
-    _update(){ // Check if the text effects need to be updated, useful for animations
+    _update(frameDuration = 1000 / 60){ // Check if the text effects need to be updated, useful for animations
+        this.#clock += frameDuration;
         this.#updateReveal();
         if(this.#forceUpdate){ // Useful for internal call only, like gadget class, to force the update of the canvas
             this.#forceUpdate = false;
@@ -301,10 +303,10 @@ class Text {
     // Process effects
     #updateCondition(effect){
         if(effect.duration>0){
-            if(effect.startTime===0){
-                effect.startTime = performance.now();
+            if(effect.startTime===null){
+                effect.startTime = this.#clock;
             }else{
-                const elapsedTime = (performance.now() - effect.startTime) / 1000; // Convert to seconds
+                const elapsedTime = (this.#clock - effect.startTime) / 1000; // Convert to seconds
                 if(elapsedTime >= effect.duration){
                     this.#disableEffect(effect);
                     return false; // Effect duration has passed
@@ -361,8 +363,8 @@ class Text {
         }
     }
     #processWaveEffect(effect,word){
-        if(effect.startTime === 0){
-            effect.startTime = performance.now(); // Force the start time to be use ase frequency
+        if(effect.startTime === null){
+            effect.startTime = this.#clock; // Force the start time to be use ase frequency
         }
         if(effect.framePassed < effect.frequency){
             if(effect.data.letters){ // Find the next word in the wave effect
@@ -378,7 +380,7 @@ class Text {
             return;
         }
         if(this.#updateCondition(effect)){
-            const elapsedTime = (performance.now() - effect.startTime) / 1000; // Convert to seconds
+            const elapsedTime = (this.#clock - effect.startTime) / 1000; // Convert to seconds
             // Get all the words that are affected by the wave effect
             const waveWords = this.#value.split(' ').slice(effect.startIndex, effect.endIndex + 1).join(' '); // Join the words into a single string
             // Make an array of every letter in the waveWords string
@@ -559,7 +561,7 @@ class Text {
                 duration:effectParams[3] ? parseFloat(effectParams[3]) : this.#effectInfos.duration,
                 framePassed:0,
                 effectOffset:{x:0, y:0},
-                startTime:0,
+                startTime:null,
                 color:color?color:null,
                 active:true,
                 data:{},
@@ -575,7 +577,7 @@ class Text {
                 duration:this.#effectInfos.duration,
                 framePassed:0,
                 effectOffset:{x:0, y:0},
-                startTime:0,
+                startTime:null,
                 color:color?string:null,
                 active:true,
                 data:{},
