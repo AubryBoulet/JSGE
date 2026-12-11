@@ -650,7 +650,7 @@ class Input {
             const x = (e.clientX - rect.left) * (cam.canvas.width / rect.width) - origin.x;
             const y = (e.clientY - rect.top) * (cam.canvas.height / rect.height) - origin.y;
             if (x < 0 || y < 0 || x > cam.dimensions.width || y > cam.dimensions.height) continue;
-            return { camera: cam, x: x + cam.scroll.x, y: y + cam.scroll.y };
+            return { camera: cam, ...cam.screenToWorld({ x, y }) };
         }
         return null;
     }
@@ -658,10 +658,10 @@ class Input {
     static #worldPoint(camera, e) {
         const rect = camera.canvas.getBoundingClientRect();
         const origin = camera.canvasPosition;
-        return {
-            x: (e.clientX - rect.left) * (camera.canvas.width / (rect.width || 1)) - origin.x + camera.scroll.x,
-            y: (e.clientY - rect.top) * (camera.canvas.height / (rect.height || 1)) - origin.y + camera.scroll.y,
-        };
+        return camera.screenToWorld({
+            x: (e.clientX - rect.left) * (camera.canvas.width / (rect.width || 1)) - origin.x,
+            y: (e.clientY - rect.top) * (camera.canvas.height / (rect.height || 1)) - origin.y,
+        });
     }
     static #gesturePointer(e) {
         const options = Input.#gestureOptions;

@@ -41,6 +41,8 @@ class Camera {
     #frameDuration; // Duration of a frame in ms (1000 / targetFPS)
     #follow = null; // {entity, deadZone, lerp, bounds, snap}: entity followed by the scroll (see follow())
     #smoothing = true; // Smooth the images drawn scaled or rotated (false: sharp pixels, for pixel art)
+    #zoom = 1; // Scale of the world: 2 shows it twice bigger (half of it), see zoom
+    #backgroundImageZoom = false; // The background image is zoomed with the world (around the center of the camera)
     #name = null;
     #updateTime=undefined;
     #newFrame= true;
@@ -119,9 +121,13 @@ class Camera {
      * @param {object} options.backgroundImageVelocity - Scrolling of the background image in pixels per frame {x,y} (default none)
      * @param {number} options.targetFPS - Number of frames per second the camera will try to stabilize (default 60, inherited from the parent for a child camera)
      * @param {boolean} options.smoothing - Smooth the images drawn scaled or rotated, false to keep sharp pixels (pixel art)
+     *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
+     * @param {number} options.zoom - Scale of the world, > 0: 2 shows it twice bigger (default 1). The scroll stays the
+     *   top left point of the world seen. See zoom.
+     * @param {boolean} options.backgroundImageZoom - The background image is zoomed with the world, around the center of
+     *   the camera (default false: it keeps its size)
      * @param {object} options.light - The night: {color, zOrder} (default null: no night), the Light objects of the scenes are cut in it (see light)
      * @param {object} options.touchControls - Touch buttons and sticks drawn over the camera: {visible, opacity, controls} (default null, see touchControls)
-     *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
      * @param {Function} options.onUpdate - Called on every new frame, before drawing (also while the game is paused, see Time), null: none
      * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera), null: none
      * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition), null: none
@@ -148,9 +154,11 @@ class Camera {
             parent.#childCameras.push(camera);
             camera.smoothing = parent.smoothing;
         }
+        // The zoom of the creation keeps the scroll at (0, 0) (the setter keeps the center of the view)
+        if(options.zoom !== undefined) camera.#zoom = Camera.#checkZoom(options.zoom);
         return applyOptions(camera, options,
-            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'smoothing', 'light', 'touchControls', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
-            ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS']);
+            ['backgroundImageFillStyle', 'backgroundImageLoop', 'backgroundImageVelocity', 'backgroundImageZoom', 'smoothing', 'light', 'touchControls', 'onUpdate', 'postProcess', 'onMouseMove', 'name'], 'Camera',
+            ['canvas', 'parent', 'position', 'dimensions', 'backgroundColor', 'backgroundImage', 'targetFPS', 'zoom']);
     }
     /** @deprecated use Camera.create({parent, position, dimensions, backgroundColor, backgroundImage}) */
     static createChildCamera(parentCamera, position, dimensions, backgroundColor=null, backgroundImage=null) {
@@ -176,6 +184,8 @@ class Camera {
             backgroundImageVelocity: velocity ? {x: velocity.x, y: velocity.y} : undefined,
             targetFPS: this.#childCamera ? undefined : this.targetFPS, // A child camera uses the parent targetFPS
             smoothing: this.#smoothing,
+            zoom: this.#zoom,
+            backgroundImageZoom: this.#backgroundImageZoom,
             light: this.light ?? undefined,
             touchControls: this.#touchControls ? this.#touchControls.toJSON() : undefined,
             follow: this.#follow ? {
@@ -230,7 +240,7 @@ class Camera {
         const follow = this.#follow;
         if(!follow) return;
         const box = follow.entity.hitBox;
-        const {width, height} = this.#dimensions;
+        const width = this.#dimensions.width / this.#zoom, height = this.#dimensions.height / this.#zoom; // Part of the world seen
         const axis = (scroll, size, center, zone, start, length) => {
             // Smallest move keeping the center in the dead zone
             const viewCenter = scroll + size / 2;
@@ -787,17 +797,25 @@ class Camera {
     get _frameId(){
         return this.#frameId;
     }
+    // Drawing of the world: a point of the world is at zoom * point - offset in the camera. The offset is in whole pixels
+    // of the camera (the scroll rounded), moved by the shake (pixels of the camera whatever the zoom)
+    #drawOffset(){
+        return {x: Math.round(this.#scroll.x * this.#zoom) - this.#shakeOffset.x, y: Math.round(this.#scroll.y * this.#zoom) - this.#shakeOffset.y};
+    }
     #applyScroll(){
         this.cameraCtx.save();
-        const {x, y} = this._drawScroll;
+        const {x, y} = this.#drawOffset();
         this.cameraCtx.translate(-x, -y);
+        if(this.#zoom !== 1) this.cameraCtx.scale(this.#zoom, this.#zoom);
     }
     /**
-     * Scroll used to draw the world in this frame (internal use: the drawing of the tile maps, the light mask...): the
-     * scroll in whole pixels, moved by the shake
+     * The part of the world drawn in this frame (internal use: the drawing of the tile maps, the light mask, the hitboxes...):
+     * {x, y, width, height, zoom}, the scroll rounded and moved by the shake. A point p of the world is drawn at
+     * (p - x) * zoom in the camera.
      */
-    get _drawScroll(){
-        return {x: Math.round(this.#scroll.x) - this.#shakeOffset.x, y: Math.round(this.#scroll.y) - this.#shakeOffset.y};
+    get _view(){
+        const {x, y} = this.#drawOffset(), z = this.#zoom;
+        return {x: x / z, y: y / z, width: this.#dimensions.width / z, height: this.#dimensions.height / z, zoom: z};
     }
     #removeScroll(){
         this.cameraCtx.restore();
@@ -814,8 +832,9 @@ class Camera {
             if(el.space !== 'screen') return el._processDraw(this);
             const ctx = this.cameraCtx;
             ctx.save();
-            const {x, y} = this._drawScroll;
-            ctx.translate(x, y); // Cancel the scroll (and the shake)
+            const {x, y} = this.#drawOffset();
+            if(this.#zoom !== 1) ctx.scale(1 / this.#zoom, 1 / this.#zoom); // Cancel the zoom, the scroll and the shake
+            ctx.translate(x, y);
             this.#screenDraw = true;
             try {
                 el._processDraw(this);
@@ -842,7 +861,7 @@ class Camera {
      */
     worldToScreen(point){
         Camera.#checkPoint(point, 'worldToScreen');
-        return {x: point.x - this.#scroll.x, y: point.y - this.#scroll.y};
+        return {x: (point.x - this.#scroll.x) * this.#zoom, y: (point.y - this.#scroll.y) * this.#zoom};
     }
     /**
      * Position in pixels of the camera (0, 0: top left corner) to the point of the world seen there
@@ -851,21 +870,20 @@ class Camera {
      */
     screenToWorld(point){
         Camera.#checkPoint(point, 'screenToWorld');
-        return {x: point.x + this.#scroll.x, y: point.y + this.#scroll.y};
+        return {x: point.x / this.#zoom + this.#scroll.x, y: point.y / this.#zoom + this.#scroll.y};
     }
     static #checkPoint(point, where){
         if(point === null || typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y))
             throw new Error(`Camera.${where}: point must be {x, y}`);
     }
     /**
-     * Check if a rectangle (in world coordinates) is visible in the camera, scrolling included (in pixels of the camera
-     * while an object in screen space is drawn)
+     * Check if a rectangle (in world coordinates) is visible in the camera, scrolling and zoom included (in pixels of the
+     * camera while an object in screen space is drawn)
      */
     _isInView(x,y,width,height){
-        const drawn = this._drawScroll; // The shake moves the part of the world seen
-        const sx = this.#screenDraw ? 0 : drawn.x, sy = this.#screenDraw ? 0 : drawn.y;
-        return((x+width>sx)&&(x<sx+this.dimensions.width)&&
-        (y+height>sy)&&(y<sy+this.dimensions.height));
+        const view = this.#screenDraw ? {x: 0, y: 0, ...this.#dimensions} : this._view; // The shake moves the part of the world seen
+        return((x+width>view.x)&&(x<view.x+view.width)&&
+        (y+height>view.y)&&(y<view.y+view.height));
     }
     // The frame clock moves by whole frame durations (not to the current time): on a screen whose refresh rate is not a
     // multiple of targetFPS (75 Hz, 144 Hz...) some screen refreshes run a frame and some do not, so the game keeps
@@ -891,20 +909,29 @@ class Camera {
         const {width, height} = this.backgroundImageDimension;
         if(!width || !height) return; // Avoid an infinite tiling loop with an empty image
         const pos = this.backgroundImagePosition || {x:0, y:0};
-        if(!this.backgroundImageLoop){ // Single image drawn at its position (fill: camera size, imageSize: image size)
-            this.cameraCtx.drawImage(this.cacheCanvas, Math.round(pos.x), Math.round(pos.y));
-            return;
+        const ctx = this.cameraCtx, cam = this.#dimensions;
+        // backgroundImageZoom: the image zoomed around the center of the camera; the part to cover is then smaller
+        const zoom = this.#backgroundImageZoom ? this.#zoom : 1;
+        const area = {left: cam.width / 2 * (1 - 1 / zoom), top: cam.height / 2 * (1 - 1 / zoom), right: cam.width / 2 * (1 + 1 / zoom), bottom: cam.height / 2 * (1 + 1 / zoom)};
+        ctx.save();
+        if(zoom !== 1){
+            ctx.translate(cam.width / 2, cam.height / 2);
+            ctx.scale(zoom, zoom);
+            ctx.translate(-cam.width / 2, -cam.height / 2);
         }
-        // Loop: tile the image over the whole camera, the first tile starts at (pos mod tile) - tile
-        let startX = ((Math.round(pos.x) % width) + width) % width;
-        let startY = ((Math.round(pos.y) % height) + height) % height;
-        if(startX > 0) startX -= width;
-        if(startY > 0) startY -= height;
-        for(let x = startX; x < this.dimensions.width; x += width){
-            for(let y = startY; y < this.dimensions.height; y += height){
-                this.cameraCtx.drawImage(this.cacheCanvas, x, y); // Parts outside the camera canvas are clipped by the canvas itself
+        const x0 = Math.round(pos.x), y0 = Math.round(pos.y);
+        if(!this.backgroundImageLoop){ // Single image drawn at its position (fill: camera size, imageSize: image size)
+            ctx.drawImage(this.cacheCanvas, x0, y0);
+        } else { // Loop: tile the image over the part to cover, from the tile holding its top left corner
+            const startX = x0 + Math.floor((area.left - x0) / width) * width;
+            const startY = y0 + Math.floor((area.top - y0) / height) * height;
+            for(let x = startX; x < area.right; x += width){
+                for(let y = startY; y < area.bottom; y += height){
+                    ctx.drawImage(this.cacheCanvas, x, y); // Parts outside the camera canvas are clipped by the canvas itself
+                }
             }
         }
+        ctx.restore();
     }
     #updateCacheCanvas() {
         if(this.cacheCanvas) {
@@ -1132,6 +1159,58 @@ class Camera {
     get smoothing() {
         return this.#smoothing;
     }
+    /**
+     * Scale of the world, a number > 0: 2 shows the world twice bigger (half of it), 0.5 twice smaller. Changing it keeps
+     * the center of the view in place. The objects in screen space (HUD), the background image (see
+     * backgroundImageZoom), postProcess and the touch controls are not zoomed. A whole zoom (2, 3...) with smoothing
+     * false keeps sharp pixels.
+     */
+    get zoom() {
+        return this.#zoom;
+    }
+    set zoom(zoom) {
+        zoom = Camera.#checkZoom(zoom);
+        const {width, height} = this.#dimensions;
+        this.#scroll.x += (width / this.#zoom - width / zoom) / 2;
+        this.#scroll.y += (height / this.#zoom - height / zoom) / 2;
+        this.#zoom = zoom;
+    }
+    /**
+     * Change the zoom keeping a point of the world at its place in the camera (zoom under the mouse:
+     * cam.zoomAt(cam.zoom * 1.1, cam.worldMousePosition))
+     * @param {number} zoom - The new zoom (> 0)
+     * @param {object} point - {x, y} in the world
+     */
+    zoomAt(zoom, point){
+        zoom = Camera.#checkZoom(zoom);
+        Camera.#checkPoint(point, 'zoomAt');
+        // The point stays at (point - scroll) * zoom in the camera
+        this.#scroll.x = point.x - (point.x - this.#scroll.x) * this.#zoom / zoom;
+        this.#scroll.y = point.y - (point.y - this.#scroll.y) * this.#zoom / zoom;
+        this.#zoom = zoom;
+    }
+    /**
+     * Scroll the camera so that a point of the world is at its center (the zoom counted). A followed entity (see follow())
+     * takes the scroll back on the next frame.
+     * @param {object} point - {x, y} in the world
+     */
+    centerOn(point){
+        Camera.#checkPoint(point, 'centerOn');
+        this.#scroll.x = point.x - this.#dimensions.width / this.#zoom / 2;
+        this.#scroll.y = point.y - this.#dimensions.height / this.#zoom / 2;
+    }
+    /** The background image is zoomed with the world, around the center of the camera (boolean, default false) */
+    get backgroundImageZoom() {
+        return this.#backgroundImageZoom;
+    }
+    set backgroundImageZoom(zoom) {
+        if(typeof zoom !== 'boolean') throw new Error('Invalid backgroundImageZoom, must be a boolean');
+        this.#backgroundImageZoom = zoom;
+    }
+    static #checkZoom(zoom) {
+        if(typeof zoom !== 'number' || !Number.isFinite(zoom) || zoom <= 0) throw new Error('Invalid zoom, must be a number > 0');
+        return zoom;
+    }
     set smoothing(smoothing) {
         if(typeof smoothing !== 'boolean') throw new Error('Invalid smoothing, must be a boolean');
         this.#smoothing = smoothing;
@@ -1160,7 +1239,7 @@ class Camera {
         return {x: parent.x + this.position.x, y: parent.y + this.position.y};
     }
     get worldMousePosition(){
-        return {x: this.#cameraMousePosition.x + this.#scroll.x, y: this.#cameraMousePosition.y + this.#scroll.y};
+        return {x: this.#cameraMousePosition.x / this.#zoom + this.#scroll.x, y: this.#cameraMousePosition.y / this.#zoom + this.#scroll.y};
     }
     get onUpdate(){
         return this.#onUpdate;

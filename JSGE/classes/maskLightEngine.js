@@ -12,7 +12,7 @@ class maskLightEngine {
     #maskCanvas = document.createElement('canvas');
     #RenderCanvas = document.createElement('canvas');
     _renderCanvasUpToDate = false;
-    #lastScroll = {x:0,y:0};
+    #lastView = {x: 0, y: 0, zoom: 1}; // Part of the world the mask was drawn for (see Camera _view)
     #sceneLights = []; // Lights of the scenes drawn during the current frame (see Light)
     constructor(mask) {
         this.#mask = {...this.#mask, ...mask}; // Keep default values (ex: color) for missing properties
@@ -45,11 +45,11 @@ class maskLightEngine {
     _drawLightEmitters(cam, sceneLights = []) {
         if(sceneLights.length || this.#sceneLights.length) this._renderCanvasUpToDate = false;
         this.#sceneLights = sceneLights;
-        // The mask stays fixed on screen, emitters are in world coordinates and follow the camera scrolling
-        const { x: scrollX, y: scrollY } = cam._drawScroll; // Whole pixels, moved by the shake
-        if(scrollX !== this.#lastScroll.x || scrollY !== this.#lastScroll.y){
-            this.#lastScroll.x = scrollX;
-            this.#lastScroll.y = scrollY;
+        // The mask stays fixed on screen, emitters are in world coordinates and follow the camera scrolling and zoom
+        const { x, y, zoom } = cam._view; // Scroll in whole pixels of the camera, moved by the shake
+        const last = this.#lastView;
+        if(x !== last.x || y !== last.y || zoom !== last.zoom){
+            this.#lastView = { x, y, zoom };
             this._renderCanvasUpToDate = false;
         }
         this.#updateRenderCanvas(cam);
@@ -65,8 +65,9 @@ class maskLightEngine {
     }
     #updateRenderCanvas(cam) {
         if(this._renderCanvasUpToDate) return;
-        const offsetX = this.#mask.x + this.#lastScroll.x;
-        const offsetY = this.#mask.y + this.#lastScroll.y;
+        // The lights are drawn in world coordinates: a point p of the world is at (p - view) * zoom - mask in the canvas
+        const { x, y, zoom } = this.#lastView;
+        const offsetX = 0, offsetY = 0;
         // Only keep emitters visible in the camera (scrolling included)
         const visibleEmitters = this.#lightEmitters.filter(emitter =>
             cam._isInView(emitter.x-emitter.radius, emitter.y-emitter.radius, emitter.radius*2, emitter.radius*2));
@@ -77,6 +78,8 @@ class maskLightEngine {
             const box = light._box;
             return cam._isInView(box.x, box.y, box.width, box.height);
         });
+        renderCtx.save();
+        renderCtx.setTransform(zoom, 0, 0, zoom, -x * zoom - this.#mask.x, -y * zoom - this.#mask.y);
         renderCtx.globalCompositeOperation = 'destination-out';
         for (const emitter of visibleEmitters)  { // Make a 'hole' in the mask
             renderCtx.drawImage(emitter._cachCanvas,0,0,emitter.radius*2,emitter.radius*2,
@@ -91,6 +94,7 @@ class maskLightEngine {
             }
         }
         for (const light of visibleLights) light._drawInMask(renderCtx, offsetX, offsetY, 'tint', cam);
+        renderCtx.restore();
         renderCtx.globalCompositeOperation = 'source-over';
         this._renderCanvasUpToDate = true;
     }

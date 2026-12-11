@@ -1155,7 +1155,7 @@ await test('toJSON', async () => {
     const child = Camera.create({ parent: cam, name: 'mini', position: { x: 10, y: 10 }, dimensions: { width: 50, height: 50 },
         backgroundImage: src, backgroundImageFillStyle: 'imageSize', backgroundImageLoop: true, backgroundImageVelocity: { x: 1, y: 0 } });
     const camJSON = cam.toJSON(), childJSON = child.toJSON();
-    check('Camera.toJSON', same(camJSON, { name: 'main', position: { x: 0, y: 0 }, dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30, smoothing: true }), JSON.stringify(camJSON));
+    check('Camera.toJSON', same(camJSON, { name: 'main', position: { x: 0, y: 0 }, dimensions: { width: 200, height: 100 }, backgroundColor: '#123456', targetFPS: 30, smoothing: true, zoom: 1, backgroundImageZoom: false }), JSON.stringify(camJSON));
     check('Camera.toJSON : caméra enfant', childJSON.parent === 'main' && childJSON.targetFPS === undefined && childJSON.backgroundImage === src &&
         childJSON.backgroundImageFillStyle === 'imageSize' && childJSON.backgroundImageLoop === true && same(childJSON.backgroundImageVelocity, { x: 1, y: 0 }), JSON.stringify(childJSON));
     const cam2 = Camera.create({ ...roundTrip(camJSON), canvas: c });
@@ -4666,7 +4666,7 @@ await test('camera effects', async () => {
     await draw();
     check('effets : rien par défaut', !cam.shaking && !cam.fading && cam.fadeOpacity === 0 && redLeft() === 40 && eq(px(c, 5, 5), BLUE));
     // Shake: the world picture moves, not the scroll, the HUD or the mouse conversion
-    cam.shake({ intensity: 6, duration: 0.2 });
+    cam.shake({ intensity: 4, duration: 0.2 }); // Less than half the square: its row 25 stays red
     const lefts = [];
     let hudSteady = true;
     for (let i = 0; i < 5; i++) {
@@ -4674,7 +4674,7 @@ await test('camera effects', async () => {
         lefts.push(redLeft());
         hudSteady &&= eq(px(c, 1, 1), BLUE) && eq(px(c, 8, 8), BLUE);
     }
-    check('shake : le monde bouge', cam.shaking && lefts.some((x) => x !== 40) && lefts.every((x) => x >= 34 && x <= 46), lefts.join());
+    check('shake : le monde bouge', cam.shaking && lefts.some((x) => x !== 40) && lefts.every((x) => x >= 36 && x <= 44), lefts.join());
     check('shake : HUD, scroll et worldToScreen inchangés', hudSteady && cam.scroll.x === 0 && cam.scroll.y === 0 &&
         JSON.stringify(cam.worldToScreen({ x: 40, y: 20 })) === '{"x":40,"y":20}');
     for (let i = 0; i < 12; i++) await draw();
@@ -4745,6 +4745,95 @@ await test('camera effects', async () => {
         throws(() => cam.fadeOut({ color: 3 })).includes('fadeOut color') &&
         throws(() => cam.fadeIn({ onEnd: 1 })).includes('fadeIn onEnd') &&
         throws(() => cam.flash({ duration: -1 })).includes('flash duration') && !cam.fading);
+});
+
+// ---------------------------------------------------------------- Camera zoom
+await test('camera zoom', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(100, 50, 'camera zoom');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 50 }, backgroundColor: '#000', zoom: 2 });
+    const scene = Scene.create();
+    const wall = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 20, y: 10 }, elevation: 0 });
+    const far = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 60, y: 10 }, elevation: 0 });
+    const hud = Entity.create({ sprite: rectSprite(10, 10, 'blue'), position: { x: 80, y: 0 }, space: 'screen' });
+    scene.add(wall); scene.add(far); scene.add(hud, 1);
+    const draw = () => frame(cam, () => scene.draw(cam));
+    await draw();
+    check('zoom : option, scroll gardé à (0, 0)', cam.zoom === 2 && cam.scroll.x === 0 && cam.scroll.y === 0);
+    check('zoom : monde dessiné deux fois plus grand', eq(px(c, 41, 21), RED) && eq(px(c, 58, 38), RED) && eq(px(c, 39, 21), BLACK) && eq(px(c, 61, 21), BLACK),
+        `${px(c, 41, 21)} ${px(c, 58, 38)} ${px(c, 61, 21)}`);
+    check('zoom : HUD (espace écran) pas zoomé', eq(px(c, 89, 5), BLUE) && eq(px(c, 91, 5), BLACK));
+    check('zoom : objet hors de la partie vue non dessiné', !cam._isInView(60, 10, 10, 10) && cam._isInView(45, 10, 10, 10));
+    check('zoom : worldToScreen / screenToWorld', JSON.stringify(cam.worldToScreen({ x: 20, y: 10 })) === '{"x":40,"y":20}' &&
+        JSON.stringify(cam.screenToWorld({ x: 40, y: 20 })) === '{"x":20,"y":10}');
+    // Mouse: the world point under the pointer
+    const rect = c.getBoundingClientRect();
+    document.dispatchEvent(new PointerEvent('pointermove', { clientX: rect.left + 40, clientY: rect.top + 20 }));
+    check('zoom : worldMousePosition', cam.worldMousePosition.x === 20 && cam.worldMousePosition.y === 10 && cam.cameraMousePosition.x === 40, JSON.stringify(cam.worldMousePosition));
+    // The setter keeps the center of the view (25, 12.5)
+    cam.zoom = 1;
+    check('zoom : le setter garde le centre', cam.scroll.x === -25 && cam.scroll.y === -12.5, JSON.stringify(cam.scroll));
+    await draw();
+    check('zoom : 1, taille normale', eq(px(c, 46, 24), RED) && eq(px(c, 56, 24), BLACK) && eq(px(c, 86, 24), RED), `${px(c, 46, 24)} ${px(c, 56, 24)}`);
+    cam.zoom = 0.5;
+    check('zoom : dézoom autour du centre', cam.scroll.x === -75 && cam.scroll.y === -37.5, JSON.stringify(cam.scroll));
+    // zoomAt: the point stays at its place in the camera
+    cam.zoom = 1; cam.scrollX(0, 'absolute'); cam.scrollY(0, 'absolute');
+    cam.zoomAt(4, { x: 30, y: 20 });
+    check('zoomAt : le point garde sa place', cam.zoom === 4 && JSON.stringify(cam.worldToScreen({ x: 30, y: 20 })) === '{"x":30,"y":20}', JSON.stringify(cam.scroll));
+    // centerOn: the point at the center, zoom counted
+    cam.centerOn({ x: 100, y: 60 });
+    check('centerOn : le point au centre', JSON.stringify(cam.worldToScreen({ x: 100, y: 60 })) === '{"x":50,"y":25}' && cam.zoom === 4, JSON.stringify(cam.scroll));
+    check('zoomAt / centerOn : vérifiés', throws(() => cam.zoomAt(0, { x: 0, y: 0 })).includes('zoom') && throws(() => cam.zoomAt(2, { x: 1 })).includes('zoomAt') &&
+        throws(() => cam.centerOn(null)).includes('centerOn') && cam.zoom === 4);
+    // Follow: the view size is the part of the world seen
+    cam.zoom = 2;
+    const hero = Entity.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 200, y: 100 } });
+    cam.follow(hero);
+    await draw();
+    check('zoom : follow centre l\'entité', cam.scroll.x === 205 - 25 && cam.scroll.y === 105 - 12.5, JSON.stringify(cam.scroll));
+    cam.follow(hero, { bounds: { x: 0, y: 0, width: 210, height: 110 } });
+    await draw();
+    check('zoom : follow et bounds avec la vue zoomée', cam.scroll.x === 210 - 50 && cam.scroll.y === 110 - 25, JSON.stringify(cam.scroll));
+    cam.follow(null);
+    // Tile map: the cells of the part seen, zoomed
+    const tiles = Sprite.create({ dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10 } });
+    tiles.ctx.fillStyle = '#f00'; tiles.ctx.fillRect(0, 0, 10, 10);
+    tiles.ctx.fillStyle = '#00f'; tiles.ctx.fillRect(10, 0, 10, 10);
+    const map = TileMap.create({ tileset: tiles, columns: 10, rows: 5 });
+    map.fill(0); map.setTile(9, 4, 1);
+    const c2 = makeCanvas(100, 50, 'camera zoom : tilemap');
+    const cam2 = Camera.create({ canvas: c2, dimensions: { width: 100, height: 50 }, backgroundColor: '#000', zoom: 2 });
+    cam2.scrollX(50); cam2.scrollY(25);
+    const mapScene = Scene.create(); mapScene.add(map);
+    await frame(cam2, () => mapScene.draw(cam2));
+    check('zoom : tilemap, cellules vues zoomées', eq(px(c2, 85, 35), BLUE) && eq(px(c2, 75, 35), RED) && eq(px(c2, 5, 5), RED), `${px(c2, 85, 35)} ${px(c2, 75, 35)}`);
+    // Night: the lights follow the zoom
+    const c3 = makeCanvas(100, 50, 'camera zoom : lumière');
+    const cam3 = Camera.create({ canvas: c3, dimensions: { width: 100, height: 50 }, backgroundColor: '#fff', light: { color: 'rgb(0, 0, 0)' }, zoom: 2 });
+    const lit = Scene.create();
+    lit.add(Light.create({ position: { x: 25, y: 12 }, radius: 10 }));
+    await frame(cam3, () => lit.draw(cam3));
+    check('zoom : lumière zoomée', eq(px(c3, 50, 24), WHITE) && eq(px(c3, 64, 24), WHITE) && eq(px(c3, 74, 24), BLACK) && eq(px(c3, 5, 5), BLACK),
+        `${px(c3, 64, 24)} ${px(c3, 74, 24)}`);
+    // Background image: kept by default, zoomed around the center with backgroundImageZoom
+    const bg = await bgCam('camera zoom : fond', 120, 60, (cam) => { cam.backgroundImageFillStyle = 'imageSize'; cam.backgroundImageLoop = true; });
+    const before = [px(bg.c, 2, 2), px(bg.c, 31, 2)];
+    bg.cam.zoom = 2;
+    await frame(bg.cam);
+    check('zoom : fond pas zoomé par défaut', eq(px(bg.c, 2, 2), before[0]) && eq(px(bg.c, 31, 2), before[1]) && !bg.cam.backgroundImageZoom);
+    bg.cam.backgroundImageZoom = true;
+    await frame(bg.cam);
+    // Around the center (60, 30): the point s of the camera shows the point 60 + (s - 60) / 2 of the pattern (tiles 30 x 30).
+    // s = (66, 36): pattern (63, 33), tile pixel (3, 3) red (not zoomed: (6, 6), white); s = (80, 46): tile pixel (10, 8) white
+    const RED_TILE = [238, 34, 34, 255];
+    check('zoom : backgroundImageZoom zoome le fond autour du centre', eq(px(bg.c, 66, 36), RED_TILE) && eq(px(bg.c, 80, 46), WHITE) &&
+        eq(before[0], RED_TILE) && px(bg.c, 0, 0)[3] > 0 && px(bg.c, 119, 59)[3] > 0, `${px(bg.c, 66, 36)} ${px(bg.c, 80, 46)}`);
+    // Options checked, exported
+    check('zoom : valeurs vérifiées', throws(() => { cam.zoom = 0; }).includes('zoom') && throws(() => { cam.zoom = '2'; }).includes('zoom') &&
+        throws(() => Camera.create({ canvas: c, zoom: -1 })).includes('zoom') && throws(() => { cam.backgroundImageZoom = 1; }).includes('backgroundImageZoom') && cam.zoom === 2);
+    const json = Camera.create({ canvas: c, zoom: 3, backgroundImageZoom: true }).toJSON();
+    check('zoom : exporté', json.zoom === 3 && json.backgroundImageZoom === true && Camera.create({ ...json, canvas: c }).zoom === 3);
 });
 
 // ---------------------------------------------------------------- Display (the game in the window)

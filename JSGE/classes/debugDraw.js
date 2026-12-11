@@ -157,13 +157,16 @@ function drawHitboxes(ctx, view, objects, px = 1) {
  * in screen space (see Entity space) are drawn without the scroll.
  */
 function drawCameraHitboxes(camera, objects) {
-    const { x, y } = camera._drawScroll, { width, height } = camera.dimensions, ctx = camera.cameraCtx;
-    drawHitboxes(ctx, { left: x, top: y, right: x + width, bottom: y + height }, objects.filter((el) => el.space !== 'screen'));
+    const { x, y, width, height, zoom } = camera._view, ctx = camera.cameraCtx;
+    // Lines of one pixel of the camera whatever the zoom
+    drawHitboxes(ctx, { left: x, top: y, right: x + width, bottom: y + height }, objects.filter((el) => el.space !== 'screen'), 1 / zoom);
     const screen = objects.filter((el) => el.space === 'screen');
     if (!screen.length) return;
     ctx.save();
-    ctx.translate(Math.round(x), Math.round(y)); // Cancel the scroll applied by the camera
-    drawHitboxes(ctx, { left: 0, top: 0, right: width, bottom: height }, screen);
+    ctx.translate(x, y); // Cancel the scroll and the zoom applied by the camera
+    ctx.scale(1 / zoom, 1 / zoom);
+    const { width: w, height: h } = camera.dimensions;
+    drawHitboxes(ctx, { left: 0, top: 0, right: w, bottom: h }, screen);
     ctx.restore();
 }
 
