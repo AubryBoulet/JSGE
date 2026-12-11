@@ -3080,6 +3080,105 @@ await test('sound', async () => {
     check('son : fichier manquant signalé', failure.includes('sounds[0] ("gone")') && failure.includes('Failed to load sound'), failure);
 });
 
+// ---------------------------------------------------------------- Sound groups, fades, music
+await test('sound groups', async () => {
+    const wav = (seconds, frequency = 440) => {
+        const rate = 8000, count = Math.round(seconds * rate);
+        const view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+        view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        for (let i = 0; i < count; i++) view.setInt16(44 + i * 2, Math.round(Math.sin(i / rate * frequency * 2 * Math.PI) * 8000), true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const throws = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const tone = wav(1), other = wav(1, 330);
+    const click = await Sound.load({ src: wav(0.3), name: 'click' });
+    const theme = await Sound.load({ src: tone, name: 'theme', group: 'music' });
+    const boss = await Sound.load({ src: other, name: 'boss', group: 'music' });
+    // Groups
+    check('groupes : "sfx" par défaut, option group', click.group === 'sfx' && theme.group === 'music' && Sound.group('music') === Sound.group('music') &&
+        Sound.groups.some((group) => group.name === 'music') && Sound.group('music').volume === 1 && !Sound.group('music').muted);
+    check('groupes : valeurs vérifiées', (await throws(() => Sound.group(''))).includes('group') && (await throws(() => { Sound.group('music').volume = -1; })).includes('volume') &&
+        (await throws(() => { Sound.group('music').muted = 1; })).includes('muted') && (await throws(() => Sound.load({ src: tone, group: 3 }))).includes('group') &&
+        (await throws(() => { click.group = ''; })).includes('group'));
+    // The volume heard: an analyser after the master gain would need more; the groups are checked through their state
+    const a = theme.play({ loop: true }), b = click.play({ loop: true });
+    check('groupes : sons du groupe', JSON.stringify(Sound.group('music').sounds.map((sound) => sound.name)) === '["theme"]' &&
+        JSON.stringify(Sound.group('sfx').sounds.map((sound) => sound.name)) === '["click"]');
+    Sound.group('music').volume = 0.4; Sound.group('sfx').muted = true;
+    check('groupes : volume et muet', Sound.group('music').volume === 0.4 && Sound.group('sfx').muted && a.playing && b.playing);
+    Sound.group('music').pause();
+    check('groupes : pause du groupe seulement', a.paused && b.playing);
+    Sound.group('music').resume();
+    check('groupes : reprise', a.playing);
+    click.group = 'ui';
+    check('groupes : son changé de groupe', click.group === 'ui' && Sound.group('ui').sounds[0] === click && b.playing && !Sound.group('sfx').sounds.length);
+    Sound.group('ui').stop();
+    check('groupes : stop du groupe', b.ended && a.playing);
+    a.stop();
+    Sound.group('music').volume = 1; Sound.group('sfx').muted = false;
+    click.group = 'sfx';
+    // Fades of a playback
+    const up = theme.play({ loop: true, volume: 0.8, fadeIn: 0.3 });
+    check('fondus : fadeIn part de 0', up._gainValue < 0.2 && up.fading && up.volume === 0.8, up._gainValue);
+    await sleep(450);
+    check('fondus : fadeIn atteint le volume', Math.abs(up._gainValue - 0.8) < 0.01 && !up.fading, up._gainValue);
+    up.fadeTo(0.2, 0.3);
+    await sleep(150);
+    const middle = up._gainValue;
+    await sleep(300);
+    check('fondus : fadeTo', middle < 0.75 && middle > 0.25 && Math.abs(up._gainValue - 0.2) < 0.01 && up.volume === 0.2, `${middle} ${up._gainValue}`);
+    up.fadeTo(1, 5);
+    up.volume = 0.5;
+    check('fondus : volume donné, le fondu s\'arrête', up._gainValue === 0.5 && !up.fading);
+    let stopped = null;
+    const down = theme.play({ loop: true, onEnd: (sound, wasStopped) => { stopped = wasStopped; } });
+    down.fadeOut(0.25);
+    check('fondus : fadeOut en cours', down.playing && down.fading);
+    await sleep(500);
+    check('fondus : fadeOut arrête la lecture (stopped true)', down.ended && stopped === true, `${down.ended} ${stopped}`);
+    const cut = theme.play({ loop: true });
+    cut.fadeTo(0, 2);
+    cut.pause();
+    check('fondus : pause pendant un fondu, valeur finale', cut.paused && cut._gainValue === 0 && cut.volume === 0);
+    cut.stop();
+    const cut2 = theme.play({ loop: true });
+    cut2.fadeOut(2);
+    cut2.pause();
+    check('fondus : pause pendant un fadeOut, arrêtée', cut2.ended);
+    check('fondus : valeurs vérifiées', (await throws(() => up.fadeTo(-1, 1))).includes('volume') && (await throws(() => up.fadeOut(-1))).includes('fadeOut') &&
+        (await throws(() => theme.play({ fadeIn: 'x' }))).includes('fadeIn'));
+    up.stop();
+    // Music: crossfade
+    check('musique : aucune au départ', Sound.music === null);
+    const m1 = Sound.playMusic(theme, { fade: 0.3 });
+    check('musique : jouée en boucle avec un fondu', Sound.music === m1 && m1.loop && m1.fading && m1.sound === theme);
+    check('musique : la même ne recommence pas', Sound.playMusic(theme) === m1);
+    await sleep(400);
+    const m2 = Sound.playMusic(boss, { fade: 0.3 });
+    await sleep(150);
+    check('musique : fondu enchaîné', Sound.music === m2 && m1.playing && m1.fading && m2.fading && m1._gainValue < 0.9 && m2._gainValue > 0.1, `${m1._gainValue} ${m2._gainValue}`);
+    await sleep(350);
+    check('musique : l\'ancienne arrêtée', m1.ended && m2.playing && Math.abs(m2._gainValue - 1) < 0.01);
+    Sound.stopMusic({ fade: 0 });
+    check('musique : stopMusic', m2.ended && Sound.music === null);
+    const m3 = Sound.playMusic(theme, { fade: 0, loop: false, volume: 0.5 });
+    check('musique : options', !m3.loop && m3.volume === 0.5 && m3._gainValue === 0.5 && !m3.fading);
+    Sound.stopMusic({ fade: 0.1 });
+    await sleep(300);
+    check('musique : stopMusic avec fondu', m3.ended && Sound.music === null);
+    check('musique : valeurs vérifiées', (await throws(() => Sound.playMusic('theme'))).includes('Sound') && (await throws(() => Sound.playMusic(theme, { fade: -1 }))).includes('fade'));
+    // Export: the group, "sfx" left out
+    const json = Project.create({ sounds: [click, theme] }).toJSON();
+    check('groupes : exportés ("sfx" omis)', !('group' in json.sounds[0]) && json.sounds[1].group === 'music' && theme.toJSON().group === 'music');
+    const loaded = await Project.load({ format: 'jsge', version: 1, sounds: [{ name: 'song', src: tone, group: 'music' }], scenes: [] });
+    check('groupes : chargés par Project.load', loaded.sound('song').group === 'music');
+});
+
 await test('templates', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

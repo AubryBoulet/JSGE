@@ -355,6 +355,7 @@ class Project {
             if (this.#sounds.length || !blanks) json.sounds = this.#sounds.map((sound) => {
                 const soundJSON = this.#exportPaths('Sound', sound.toJSON());
                 if (blanks && soundJSON.volume === 1) delete soundJSON.volume;
+                if (blanks && soundJSON.group === 'sfx') delete soundJSON.group;
                 return soundJSON;
             });
             if (Object.keys(this.#inputs).length || !blanks) json.inputs = this.inputs;
