@@ -2,6 +2,7 @@ import { Camera } from "./camera.js";
 import { Sprite } from "./sprites.js";
 import { Sound } from "./sound.js";
 import { Input } from "./input.js";
+import { Display } from "./display.js";
 import { Light } from "./light.js";
 import { Scene } from "./scene.js";
 import { Entity } from "./entity.js";
@@ -206,6 +207,7 @@ class Project {
     #sprites = [];
     #sounds = [];
     #inputs = {}; // Actions and their keys {action: [codes]}, bound by Project.load (see Input.bind)
+    #display = null; // Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
     #cameras = [];
     #scenes = [];
     #startScene = null;
@@ -227,6 +229,7 @@ class Project {
      * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
      * @param {Sound[]} options.sounds - Sounds to export (see Sound.load)
      * @param {object} options.inputs - Actions and their keys {action: [codes]} to export (see Input.bind)
+     * @param {object|null} options.display - Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
      * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
      * @param {Scene} options.startScene - Scene the game starts with, one of the scenes (default: the first scene)
@@ -238,7 +241,7 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'sounds', 'inputs', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'sounds', 'inputs', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
@@ -277,7 +280,7 @@ class Project {
     }
 
     /**
-     * Export the project: {format, version, startScene, sprites, sounds, inputs, cameras, scenes}, ready for JSON.stringify
+     * Export the project: {format, version, startScene, sprites, sounds, inputs, display, cameras, scenes}, ready for JSON.stringify
      * (sounds and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
      * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
@@ -354,6 +357,7 @@ class Project {
                 return soundJSON;
             });
             if (Object.keys(this.#inputs).length || !blanks) json.inputs = this.inputs;
+            if (this.#display) json.display = this.display;
             return Object.assign(json, { cameras: camerasJSON, scenes: scenesJSON });
         } finally {
             blanks?.destroy();
@@ -500,6 +504,7 @@ class Project {
             this.#inputs = Input._checkBindings(json.inputs, 'Project.load: inputs');
             Object.entries(this.#inputs).forEach(([action, codes]) => Input.bind(action, codes));
         }
+        if (json.display !== undefined && json.display !== null) this.#display = { ...Display._checkOptions(json.display, 'Project.load: display') };
 
         // Cameras: a parent must be created before its children
         const pending = camerasJSON.map((camJSON, i) => ({ camJSON, i }));
@@ -799,6 +804,9 @@ class Project {
     set inputs(inputs) {
         this.#inputs = Input._checkBindings(inputs, 'Invalid inputs');
     }
+    set display(display) {
+        this.#display = display === null ? null : { ...Display._checkOptions(display, 'Invalid display') };
+    }
     set cameras(cameras) {
         if (!Array.isArray(cameras) || !cameras.every((cam) => cam instanceof Camera))
             throw new Error('Invalid cameras, must be an array of Camera');
@@ -836,6 +844,8 @@ class Project {
     get sounds() { return [...this.#sounds]; }
     /** Actions of the project and their keys (a copy): {action: [codes]}, bound by Project.load */
     get inputs() { return Object.fromEntries(Object.entries(this.#inputs).map(([action, codes]) => [action, [...codes]])); }
+    /** Display settings of the game {mode, background, smoothing} (a copy), null: none. Not applied by the project: give them to Display.fit(canvas, project.display) */
+    get display() { return this.#display ? { ...this.#display } : null; }
     get cameras() { return [...this.#cameras]; }
     get scenes() { return [...this.#scenes]; }
     /** Scene the game starts with (default: the first scene, null if there is none) */

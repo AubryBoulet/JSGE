@@ -4641,5 +4641,119 @@ await test('screen space', async () => {
     loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
 });
 
+// ---------------------------------------------------------------- Display (the game in the window)
+await test('display', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    // In an iframe: its window is the window of the game, its own engine (Display places the canvas on the page)
+    const frameEl = document.createElement('iframe');
+    frameEl.style.cssText = 'width:500px;height:300px;border:0;display:block';
+    const engineUrl = new URL('../jsge.js', import.meta.url).href;
+    frameEl.srcdoc = `<!DOCTYPE html><body style="margin:0"><canvas id="c" width="160" height="90"></canvas><script type="module">
+        import * as JSGE from ${JSON.stringify(engineUrl)}; window.JSGE = JSGE; window.__ready = true;<\/script>`;
+    zone.append(frameEl);
+    const win = await new Promise((resolve, reject) => {
+        const started = performance.now();
+        const wait = () => frameEl.contentWindow?.__ready ? resolve(frameEl.contentWindow)
+            : performance.now() - started > 5000 ? reject(new Error('iframe not ready')) : setTimeout(wait, 20);
+        wait();
+    });
+    try {
+        const { Display, Camera, Project } = win.JSGE;
+        const o = (value) => win.JSON.parse(JSON.stringify(value)); // Objects of the iframe (the engine checks their prototype)
+        const canvas = win.document.getElementById('c');
+        const cam = Camera.create(Object.assign(o({ name: 'main', dimensions: { width: 160, height: 90 } }), { canvas }));
+        const rectOf = () => { const r = canvas.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 100) / 100); };
+        const same = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.02);
+
+        check('display : options invalides refusées', throws(() => Display.fit({})).includes('invalid canvas') &&
+            throws(() => Display.fit(canvas, { mode: 'zoom' })).includes('Invalid display mode') && throws(() => Display.fit(canvas, { size: 2 })).includes('unknown option size') &&
+            throws(() => Display.fit(canvas, { smoothing: 'yes' })).includes('smoothing') && throws(() => Display.fit(canvas, { background: 3 })).includes('background') &&
+            Display.canvas === null);
+
+        // fit: as big as possible, ratio kept, centered (500 x 300 window, 160 x 90 game: scale 3.125)
+        let resized = 0;
+        Display.onResize = () => resized++;
+        Display.fit(canvas);
+        check('display : fit, ratio gardé, centré', same(rectOf(), [0, 10, 500, 281]) && same(Object.values(Display.rect), [0, 10, 500, 281]) &&
+            Math.abs(Display.scale - 500 / 160) < 1e-9 && Display.mode === 'fit' && Display.canvas === canvas && resized === 1, JSON.stringify([rectOf(), Display.rect, resized]));
+        check('display : fond de la page, canvas lissé (caméra lissée)', win.getComputedStyle(win.document.documentElement).backgroundColor === 'rgb(0, 0, 0)' &&
+            canvas.style.imageRendering === 'auto' && canvas.width === 160 && canvas.height === 90);
+        cam.smoothing = false;
+        Display.update();
+        check('display : fit pixelisé quand la caméra n’est pas lissée', canvas.style.imageRendering === 'pixelated');
+        cam.smoothing = true;
+
+        // pixel: whole scale only (3), centered
+        Display.mode = 'pixel';
+        check('display : pixel, échelle entière', same(rectOf(), [10, 15, 480, 270]) && Display.scale === 3 && canvas.style.imageRendering === 'pixelated', JSON.stringify(rectOf()));
+        // Mouse: a point of the page to the pixel of the game
+        win.dispatchEvent(new win.PointerEvent('pointermove', { clientX: 10 + 3 * 40 + 1, clientY: 15 + 3 * 20 + 1 }));
+        check('display : position de la souris convertie', Math.abs(cam.cameraMousePosition.x - (40 + 1 / 3)) < 1e-9 && Math.abs(cam.cameraMousePosition.y - (20 + 1 / 3)) < 1e-9,
+            JSON.stringify(cam.cameraMousePosition));
+        // stretch
+        Display.mode = 'stretch';
+        check('display : stretch, toute la fenêtre', same(rectOf(), [0, 0, 500, 300]) && Display.smoothing === null);
+        Display.smoothing = false;
+        check('display : lissage forcé', canvas.style.imageRendering === 'pixelated');
+        Display.smoothing = null;
+
+        // Resized window: done by itself, onResize called
+        Display.mode = 'fit';
+        resized = 0;
+        frameEl.style.width = '200px';
+        await sleep(150);
+        check('display : fenêtre redimensionnée, recalculé', same(rectOf(), [0, 94, 200, 113]) && resized === 1, JSON.stringify([rectOf(), resized]));
+        // Game bigger than the window in pixel mode: fit
+        Display.mode = 'pixel';
+        frameEl.style.width = '100px';
+        await sleep(150);
+        check('display : pixel plus grand que la fenêtre = fit', same(rectOf(), [0, 122, 100, 56]), JSON.stringify(rectOf()));
+        frameEl.style.width = '500px';
+        await sleep(150);
+        // Size of the canvas changed
+        canvas.width = 100; canvas.height = 100;
+        await sleep(50);
+        check('display : taille du canvas changée, recalculé', same(rectOf(), [100, 0, 300, 300]), JSON.stringify(rectOf()));
+        canvas.width = 160; canvas.height = 90;
+        await sleep(50);
+        // devicePixelRatio 1.5: a whole number of pixels of the screen per pixel of the game, placed on screen pixels
+        Object.defineProperty(win, 'devicePixelRatio', { configurable: true, value: 1.5 });
+        Display.update();
+        const r = Display.rect;
+        check('display : devicePixelRatio, échelle entière en pixels de l’écran', Math.abs(r.width * 1.5 - 640) < 1e-9 && Math.abs(r.height * 1.5 - 360) < 1e-9 &&
+            Math.abs(r.x * 1.5 - Math.round(r.x * 1.5)) < 1e-9 && Math.abs(r.y * 1.5 - Math.round(r.y * 1.5)) < 1e-9, JSON.stringify(r));
+        delete win.devicePixelRatio;
+
+        // Fullscreen: refused without an action of the player
+        check('display : plein écran refusé sans geste', await Display.fullscreen() === false && Display.isFullscreen === false && typeof Display.fullscreenEnabled === 'boolean');
+
+        // none and release: the page is restored
+        Display.mode = 'none';
+        check('display : none, canvas rendu à la page', canvas.style.cssText === '' && win.document.documentElement.style.background === '' && same(rectOf(), [0, 0, 160, 90]));
+        Display.mode = 'fit';
+        Display.release();
+        check('display : release restaure la page', canvas.style.cssText === '' && Display.canvas === null && win.document.documentElement.style.background === '');
+        frameEl.style.width = '300px';
+        await sleep(100);
+        check('display : release, plus d’écoute', canvas.style.cssText === '');
+        Display.onResize = null;
+
+        // Project: display settings read, exported, checked; not applied
+        const scene = win.JSGE.Scene.create(Object.assign(o({ name: 's' }), { camera: cam }));
+        const json = Project.create(Object.assign(o({ display: { mode: 'pixel', background: '#123' } }), { scenes: win.Array.of(scene) })).toJSON();
+        check('display : exporté par le projet', JSON.stringify(json.display) === '{"mode":"pixel","background":"#123"}' &&
+            !('display' in Project.create(Object.assign(o({}), { scenes: win.Array.of(scene) })).toJSON()), JSON.stringify(json.display));
+        cam.deleteCamera(cam);
+        const loaded = await Project.load(json, Object.assign(o({}), { canvas }));
+        check('display : lu par le projet, pas appliqué', JSON.stringify(loaded.display) === '{"mode":"pixel","background":"#123"}' && Display.canvas === null &&
+            canvas.style.cssText === '');
+        loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
+        const bad = await Project.load(Object.assign(o(json), o({ display: { mode: 'big' } })), Object.assign(o({}), { canvas })).then(() => '', (e) => e.message);
+        check('display : réglage invalide du projet refusé', bad.includes('Project.load: display') && bad.includes('Invalid display mode'), bad);
+    } finally {
+        frameEl.remove();
+    }
+});
+
 window.__results = results;
 window.__done = true;
