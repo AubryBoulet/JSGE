@@ -4651,6 +4651,102 @@ await test('screen space', async () => {
     loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
 });
 
+// ---------------------------------------------------------------- Camera effects: shake, fades, flash
+await test('camera effects', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(100, 50, 'camera effects');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 50 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const wall = GameElement.create({ sprite: rectSprite(10, 10, 'red'), position: { x: 40, y: 20 }, elevation: 0 });
+    const hud = Entity.create({ sprite: rectSprite(10, 10, 'blue'), position: { x: 0, y: 0 }, space: 'screen' });
+    scene.add(wall); scene.add(hud, 1);
+    const draw = () => frame(cam, () => scene.draw(cam));
+    // Left side of the red square on its row (-1: none)
+    const redLeft = () => { for (let x = 0; x < 100; x++) if (eq(px(c, x, 25), RED)) return x; return -1; };
+    await draw();
+    check('effets : rien par défaut', !cam.shaking && !cam.fading && cam.fadeOpacity === 0 && redLeft() === 40 && eq(px(c, 5, 5), BLUE));
+    // Shake: the world picture moves, not the scroll, the HUD or the mouse conversion
+    cam.shake({ intensity: 6, duration: 0.2 });
+    const lefts = [];
+    let hudSteady = true;
+    for (let i = 0; i < 5; i++) {
+        await draw();
+        lefts.push(redLeft());
+        hudSteady &&= eq(px(c, 1, 1), BLUE) && eq(px(c, 8, 8), BLUE);
+    }
+    check('shake : le monde bouge', cam.shaking && lefts.some((x) => x !== 40) && lefts.every((x) => x >= 34 && x <= 46), lefts.join());
+    check('shake : HUD, scroll et worldToScreen inchangés', hudSteady && cam.scroll.x === 0 && cam.scroll.y === 0 &&
+        JSON.stringify(cam.worldToScreen({ x: 40, y: 20 })) === '{"x":40,"y":20}');
+    for (let i = 0; i < 12; i++) await draw();
+    check('shake : fini après sa durée, image en place', !cam.shaking && redLeft() === 40, redLeft());
+    cam.shake({ intensity: 10, duration: 0.1 });
+    cam.shake({ intensity: 2, duration: 1 });
+    for (let i = 0; i < 9; i++) await draw();
+    check('shake : un plus faible est ignoré', !cam.shaking);
+    cam.shake({ intensity: 2, duration: 0.05 });
+    cam.shake({ intensity: 10, duration: 0.3 });
+    for (let i = 0; i < 6; i++) await draw();
+    check('shake : un plus fort remplace', cam.shaking);
+    cam.stopShake();
+    await draw();
+    check('shake : stopShake', !cam.shaking && redLeft() === 40);
+    // Fade out: covers everything, HUD included, then stays covered
+    let ends = 0, result;
+    cam.fadeOut({ duration: 0.1, color: '#fff', onEnd: () => ends++ }).then((r) => { result = r; });
+    await draw();
+    const half = px(c, 5, 5);
+    check('fadeOut : en cours, couvre peu à peu le HUD', cam.fading && cam.fadeOpacity > 0 && cam.fadeOpacity < 1 && half[0] > 0 && half[0] < 255 && half[2] === 255, `${cam.fadeOpacity} ${half}`);
+    for (let i = 0; i < 7; i++) await draw();
+    await sleep(0);
+    check('fadeOut : couvert, onEnd une fois, Promise true', !cam.fading && cam.fadeOpacity === 1 && eq(px(c, 5, 5), WHITE) && eq(px(c, 45, 25), WHITE) && ends === 1 && result === true,
+        `${cam.fadeOpacity} ${px(c, 5, 5)} ${ends} ${result}`);
+    for (let i = 0; i < 3; i++) await draw();
+    check('fadeOut : reste couvert', eq(px(c, 45, 25), WHITE) && ends === 1);
+    // Fade in: from the color of the fade out
+    cam.fadeIn({ duration: 0.1 });
+    await draw();
+    const back = px(c, 45, 25);
+    check('fadeIn : repart de la couleur du fadeOut', cam.fadeOpacity < 1 && cam.fadeOpacity > 0.5 && back[1] > 128, `${cam.fadeOpacity} ${back}`);
+    for (let i = 0; i < 7; i++) await draw();
+    check('fadeIn : découvert', !cam.fading && cam.fadeOpacity === 0 && redLeft() === 40 && eq(px(c, 5, 5), BLUE));
+    // Fade in with nothing covering the camera: from the full color (opening a scene)
+    cam.fadeIn({ duration: 0.1, color: '#0f0' });
+    check('fadeIn : sans voile, part de la couleur pleine', cam.fadeOpacity === 1);
+    await draw();
+    const green = px(c, 45, 25);
+    check('fadeIn : couleur donnée', green[1] > 128 && green[0] < 128, green);
+    // A fade replaced by another one: false, no onEnd
+    let replaced, replacedEnd = false;
+    cam.fadeOut({ duration: 1, onEnd: () => { replacedEnd = true; } }).then((r) => { replaced = r; });
+    cam.fadeIn({ duration: 0 });
+    await sleep(0);
+    check('fade : remplacée, Promise false sans onEnd, durée 0 immédiate', replaced === false && !replacedEnd && !cam.fading && cam.fadeOpacity === 0);
+    // Flash: fades out by itself
+    cam.flash({ duration: 0.1, color: '#fff', opacity: 1 });
+    await draw();
+    const lit = px(c, 80, 40);
+    check('flash : éclaire', lit[0] > 100 && lit[0] === lit[1] && lit[1] === lit[2], lit);
+    for (let i = 0; i < 7; i++) await draw();
+    check('flash : s\'efface', eq(px(c, 80, 40), BLACK), px(c, 80, 40));
+    // The effects go on while the game is paused
+    Time.pause();
+    try {
+        cam.fadeOut({ duration: 0.05, color: '#fff' });
+        cam.shake({ intensity: 4, duration: 0.05 });
+        for (let i = 0; i < 6; i++) await draw();
+        check('effets : continuent pendant la pause', cam.fadeOpacity === 1 && !cam.shaking && eq(px(c, 80, 40), WHITE));
+    } finally {
+        Time.resume();
+    }
+    cam.fadeIn({ duration: 0 });
+    // Options checked
+    check('effets : options vérifiées', throws(() => cam.shake({ intensity: -1 })).includes('shake intensity') &&
+        throws(() => cam.shake({ duration: NaN })).includes('shake duration') &&
+        throws(() => cam.fadeOut({ color: 3 })).includes('fadeOut color') &&
+        throws(() => cam.fadeIn({ onEnd: 1 })).includes('fadeIn onEnd') &&
+        throws(() => cam.flash({ duration: -1 })).includes('flash duration') && !cam.fading);
+});
+
 // ---------------------------------------------------------------- Display (the game in the window)
 await test('display', async () => {
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

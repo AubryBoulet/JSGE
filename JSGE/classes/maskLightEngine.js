@@ -46,7 +46,7 @@ class maskLightEngine {
         if(sceneLights.length || this.#sceneLights.length) this._renderCanvasUpToDate = false;
         this.#sceneLights = sceneLights;
         // The mask stays fixed on screen, emitters are in world coordinates and follow the camera scrolling
-        const scrollX = Math.round(cam.scroll.x), scrollY = Math.round(cam.scroll.y);
+        const { x: scrollX, y: scrollY } = cam._drawScroll; // Whole pixels, moved by the shake
         if(scrollX !== this.#lastScroll.x || scrollY !== this.#lastScroll.y){
             this.#lastScroll.x = scrollX;
             this.#lastScroll.y = scrollY;

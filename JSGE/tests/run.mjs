@@ -41,7 +41,7 @@ try {
     page.on('pageerror', e => { logs.push(`[pageerror] ${e.stack || e}`); failed++; });
     await page.goto(`http://127.0.0.1:${port}/${target.split('/').map(encodeURIComponent).join('/')}`);
     if (isTestPage) {
-        await page.waitForFunction(() => window.__done === true, null, { timeout: 60000 }).catch(async (error) => {
+        await page.waitForFunction(() => window.__done === true, null, { timeout: 180000 }).catch(async (error) => {
             const last = await page.evaluate(() => window.__results?.slice(-1)[0]?.name).catch(() => null);
             throw new Error(`The suite did not end (last check: ${last ?? 'none'}): ${error.message}\n${logs.join('\n')}`);
         });

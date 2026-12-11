@@ -501,7 +501,7 @@ class TileMap {
         const cellWidth = this.cellWidth, cellHeight = this.cellHeight;
         if (!(cellWidth > 0) || !(cellHeight > 0)) return;
         // Cells in view only
-        const { x: scrollX, y: scrollY } = cam.scroll, { width, height } = cam.dimensions;
+        const { x: scrollX, y: scrollY } = cam._drawScroll, { width, height } = cam.dimensions;
         const left = Math.max(0, Math.floor((scrollX - this.#position.x) / cellWidth));
         const top = Math.max(0, Math.floor((scrollY - this.#position.y) / cellHeight));
         const right = Math.min(this.#columns - 1, Math.floor((scrollX + width - this.#position.x) / cellWidth));

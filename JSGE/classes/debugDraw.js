@@ -157,7 +157,7 @@ function drawHitboxes(ctx, view, objects, px = 1) {
  * in screen space (see Entity space) are drawn without the scroll.
  */
 function drawCameraHitboxes(camera, objects) {
-    const { x, y } = camera.scroll, { width, height } = camera.dimensions, ctx = camera.cameraCtx;
+    const { x, y } = camera._drawScroll, { width, height } = camera.dimensions, ctx = camera.cameraCtx;
     drawHitboxes(ctx, { left: x, top: y, right: x + width, bottom: y + height }, objects.filter((el) => el.space !== 'screen'));
     const screen = objects.filter((el) => el.space === 'screen');
     if (!screen.length) return;

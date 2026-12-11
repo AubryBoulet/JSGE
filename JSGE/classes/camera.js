@@ -1,6 +1,6 @@
 import { maskLightEngine } from "./maskLightEngine.js";
 import { GameElement } from "./element.js";
-import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact } from "./options.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact, checkOpacity } from "./options.js";
 import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
 import { Input } from "./input.js";
@@ -64,6 +64,12 @@ class Camera {
     #lightOption = null; // {color, zOrder}: the night made by the light option (see light), null: none
     #frameLights = []; // Light objects drawn during the current frame (given to the light engine)
     #touchControls = null; // TouchControls drawn over the camera (see touchControls), null: none
+    // Effects (see shake, fadeOut, fadeIn, flash): they move on each frame of the camera, also while the game is paused
+    #shake = null;          // {intensity, duration, elapsed} (ms), null: no shake
+    #shakeOffset = {x: 0, y: 0}; // Offset of the world image in this frame (whole pixels)
+    #fade = null;           // {from, to, duration, elapsed, onEnd, resolve} (ms), null: no fade running
+    #veil = {color: '#000', opacity: 0}; // Color over the whole camera, left by the fades
+    #flash = null;          // {color, opacity, duration, elapsed} (ms), null: no flash
     #onMouseMove;
     #onUpdate;
     #postProcess;
@@ -242,6 +248,137 @@ class Camera {
         this.#scroll.y = axis(this.#scroll.y, height, (box.top + box.bottom) / 2, follow.deadZone.height, b?.y, b?.height);
         follow.snap = false;
     }
+    /**
+     * Shake the picture of the world (the HUD in screen space stays still; the scroll, the collisions and the mouse are
+     * not moved). A shake weaker than the one running is ignored.
+     * @param {object} options
+     * @param {number} options.intensity - Largest offset in pixels at the start, going down to 0 (default 8)
+     * @param {number} options.duration - Duration in seconds (default 0.3)
+     */
+    shake({ intensity = 8, duration = 0.3 } = {}) {
+        Camera.#checkAmount(intensity, 'shake intensity');
+        Camera.#checkAmount(duration, 'shake duration');
+        if(this.#shake && this.#shakeAmplitude() > intensity) return;
+        this.#shake = duration > 0 && intensity > 0 ? {intensity, duration: duration * 1000, elapsed: 0} : null;
+        if(!this.#shake) this.#shakeOffset = {x: 0, y: 0};
+    }
+    /** Stop the shake at once */
+    stopShake() {
+        this.#shake = null;
+        this.#shakeOffset = {x: 0, y: 0};
+    }
+    /** A shake is running (see shake()) */
+    get shaking() {
+        return this.#shake !== null;
+    }
+    /**
+     * Cover the camera with a color, little by little (to leave a scene, before a game over...). The color stays once
+     * covered, until fadeIn().
+     * @param {object} options
+     * @param {number} options.duration - Duration in seconds (default 0.5)
+     * @param {string} options.color - CSS color (default "#000")
+     * @param {Function} options.onEnd - Called once covered (default null)
+     * @returns {Promise<boolean>} Resolved at the end: true, or false when another fade replaced this one
+     */
+    fadeOut({ duration = 0.5, color = '#000', onEnd = null } = {}) {
+        return this.#startFade(this.#veil.opacity, 1, duration, color, onEnd, 'fadeOut');
+    }
+    /**
+     * Uncover the camera little by little, from the color of fadeOut() (or from a full color when nothing covers it:
+     * to open a scene)
+     * @param {object} options
+     * @param {number} options.duration - Duration in seconds (default 0.5)
+     * @param {string} options.color - CSS color (default: the color of the last fade, "#000" at first)
+     * @param {Function} options.onEnd - Called once uncovered (default null)
+     * @returns {Promise<boolean>} Resolved at the end: true, or false when another fade replaced this one
+     */
+    fadeIn({ duration = 0.5, color = this.#veil.color, onEnd = null } = {}) {
+        // Nothing covers the camera and no fade runs: start from the full color
+        const from = this.#fade || this.#veil.opacity > 0 ? this.#veil.opacity : 1;
+        return this.#startFade(from, 0, duration, color, onEnd, 'fadeIn');
+    }
+    /** A fade is running (see fadeOut(), fadeIn()) */
+    get fading() {
+        return this.#fade !== null;
+    }
+    /** Opacity of the color left over the camera by the fades, from 0 (uncovered) to 1 (covered) */
+    get fadeOpacity() {
+        return this.#veil.opacity;
+    }
+    /**
+     * A flash of color over the camera, fading out by itself (a hit, a lightning...)
+     * @param {object} options
+     * @param {number} options.duration - Duration in seconds (default 0.2)
+     * @param {string} options.color - CSS color (default "#fff")
+     * @param {number} options.opacity - Opacity at the start, from 0 to 1 (default 0.8)
+     */
+    flash({ duration = 0.2, color = '#fff', opacity = 0.8 } = {}) {
+        Camera.#checkAmount(duration, 'flash duration');
+        Camera.#checkColor(color, 'flash');
+        opacity = checkOpacity(opacity, 'Camera flash');
+        this.#flash = duration > 0 && opacity > 0 ? {color, opacity, duration: duration * 1000, elapsed: 0} : null;
+    }
+    #startFade(from, to, duration, color, onEnd, where) {
+        Camera.#checkAmount(duration, `${where} duration`);
+        Camera.#checkColor(color, where);
+        if(onEnd !== null && typeof onEnd !== 'function') throw new Error(`Invalid ${where} onEnd, must be a function or null`);
+        this.#fade?.resolve(false); // Replaced: its onEnd is not called
+        this.#veil = {color, opacity: from};
+        return new Promise((resolve) => {
+            this.#fade = {from, to, duration: duration * 1000, elapsed: 0, onEnd, resolve};
+            if(duration === 0) this.#endFade();
+        });
+    }
+    #endFade() {
+        const fade = this.#fade;
+        this.#veil.opacity = fade.to;
+        this.#fade = null;
+        fade.resolve(true);
+        fade.onEnd?.();
+    }
+    #shakeAmplitude() {
+        const shake = this.#shake;
+        return shake ? shake.intensity * Math.max(0, 1 - shake.elapsed / shake.duration) : 0;
+    }
+    // Move the effects by one frame of the camera (start of the frame, before the scripts)
+    #stepEffects() {
+        const dt = this.#frameDuration;
+        if(this.#shake){
+            const amplitude = this.#shakeAmplitude();
+            this.#shakeOffset = {x: Math.round((Math.random() * 2 - 1) * amplitude), y: Math.round((Math.random() * 2 - 1) * amplitude)};
+            this.#shake.elapsed += dt;
+            if(this.#shake.elapsed > this.#shake.duration) this.#shake = null;
+        } else if(this.#shakeOffset.x || this.#shakeOffset.y) this.#shakeOffset = {x: 0, y: 0};
+        if(this.#flash){
+            this.#flash.elapsed += dt;
+            if(this.#flash.elapsed >= this.#flash.duration) this.#flash = null;
+        }
+        if(this.#fade){
+            const fade = this.#fade;
+            fade.elapsed += dt;
+            if(fade.elapsed >= fade.duration) this.#endFade();
+            else this.#veil.opacity = fade.from + (fade.to - fade.from) * fade.elapsed / fade.duration;
+        }
+    }
+    // The fade color and the flash over the camera
+    #drawVeils() {
+        const ctx = this.cameraCtx, {width, height} = this.#dimensions;
+        const layers = [this.#veil, this.#flash && {color: this.#flash.color, opacity: this.#flash.opacity * (1 - this.#flash.elapsed / this.#flash.duration)}];
+        for(const layer of layers){
+            if(!layer || !(layer.opacity > 0)) continue;
+            ctx.save();
+            ctx.globalAlpha = layer.opacity;
+            ctx.fillStyle = layer.color;
+            ctx.fillRect(0, 0, width, height);
+            ctx.restore();
+        }
+    }
+    static #checkAmount(value, what) {
+        if(typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error(`Invalid ${what}, must be a number >= 0`);
+    }
+    static #checkColor(color, where) {
+        if(typeof color !== 'string' || !color) throw new Error(`Invalid ${where} color, must be a CSS color string`);
+    }
     deleteCamera(camera){
         Camera.cameras = Camera.cameras.filter((cam) => cam !== camera);
     }
@@ -322,6 +459,7 @@ class Camera {
                 Input._frame(this);
             if(!this.#childCamera) // The game clock: transitions and timers of this frame
                 Time._tick(this, this.#frameDuration);
+            this.#stepEffects(); // Shake, fades, flash: also while the game is paused
             if(!this.#childCamera)
                 this.#updateVisibleElements();
             // Process onUpdate function
@@ -402,6 +540,8 @@ class Camera {
             if(this.#postProcess && typeof this.#postProcess === 'function'){
                 this.#postProcess(this);
             }
+            // Fades and flash: over the whole picture, HUD included
+            this.#drawVeils();
             // Touch controls: over everything
             if(this.#touchControls){
                 if(this.#touchControls._shown) this.#touchControls._draw(this.cameraCtx);
@@ -649,7 +789,15 @@ class Camera {
     }
     #applyScroll(){
         this.cameraCtx.save();
-        this.cameraCtx.translate(-Math.round(this.#scroll.x), -Math.round(this.#scroll.y));
+        const {x, y} = this._drawScroll;
+        this.cameraCtx.translate(-x, -y);
+    }
+    /**
+     * Scroll used to draw the world in this frame (internal use: the drawing of the tile maps, the light mask...): the
+     * scroll in whole pixels, moved by the shake
+     */
+    get _drawScroll(){
+        return {x: Math.round(this.#scroll.x) - this.#shakeOffset.x, y: Math.round(this.#scroll.y) - this.#shakeOffset.y};
     }
     #removeScroll(){
         this.cameraCtx.restore();
@@ -666,7 +814,8 @@ class Camera {
             if(el.space !== 'screen') return el._processDraw(this);
             const ctx = this.cameraCtx;
             ctx.save();
-            ctx.translate(Math.round(this.#scroll.x), Math.round(this.#scroll.y)); // Cancel the scroll
+            const {x, y} = this._drawScroll;
+            ctx.translate(x, y); // Cancel the scroll (and the shake)
             this.#screenDraw = true;
             try {
                 el._processDraw(this);
@@ -713,7 +862,8 @@ class Camera {
      * while an object in screen space is drawn)
      */
     _isInView(x,y,width,height){
-        const sx = this.#screenDraw ? 0 : this.#scroll.x, sy = this.#screenDraw ? 0 : this.#scroll.y;
+        const drawn = this._drawScroll; // The shake moves the part of the world seen
+        const sx = this.#screenDraw ? 0 : drawn.x, sy = this.#screenDraw ? 0 : drawn.y;
         return((x+width>sx)&&(x<sx+this.dimensions.width)&&
         (y+height>sy)&&(y<sy+this.dimensions.height));
     }
