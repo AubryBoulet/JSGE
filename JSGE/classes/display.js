@@ -1,10 +1,12 @@
 import { Camera } from "./camera.js";
+import { Input } from "./input.js";
+import { Time } from "./time.js";
 
 // The game in the window: the canvas keeps its resolution (the size of the game), Display sets its size on the page
 // (CSS) to fill the window, and handles the fullscreen. Only the CSS size changes: the mouse, touch and input
 // conversions of the cameras use the size of the canvas on the page, they stay right in every mode.
 const MODES = ['fit', 'pixel', 'stretch', 'none'];
-const OPTIONS = ['mode', 'background', 'smoothing'];
+const OPTIONS = ['mode', 'background', 'smoothing', 'fullscreenKey'];
 
 class Display {
     static #canvas = null;
@@ -14,6 +16,7 @@ class Display {
     static #saved = null;          // Styles of the page before fit(), restored by release() / mode "none"
     static #rect = { x: 0, y: 0, width: 0, height: 0 };
     static #onResize = null;
+    static #fullscreenKey = null; // Key, button or action that toggles the fullscreen (checked once per game frame)
     static #observer = null;       // Watches the width / height attributes of the canvas
     static #media = null;          // Media query of the current devicePixelRatio (its change: zoom, other screen)
     static #listening = false;
@@ -28,17 +31,21 @@ class Display {
      * @param {string|null} options.background - Color of the page around the game (default "#000"), null: unchanged
      * @param {boolean|null} options.smoothing - Smooth the game when it is scaled (default null: false in "pixel" mode,
      *   else the smoothing of the main camera of the canvas)
+     * @param {string|null} options.fullscreenKey - A key, a button or an action (see Input.wasPressed) that enters / leaves
+     *   the fullscreen when it is pressed (default null: none)
      */
     static fit(canvas, options = {}) {
         if (typeof HTMLCanvasElement === 'undefined' || !(canvas instanceof HTMLCanvasElement)) throw new Error('Display.fit: invalid canvas');
         Display._checkOptions(options ?? {}, 'Display.fit');
-        const { mode = 'fit', background = '#000', smoothing = null } = options ?? {};
+        const { mode = 'fit', background = '#000', smoothing = null, fullscreenKey = null } = options ?? {};
         if (Display.#canvas !== canvas) Display.release();
         if (!Display.#saved) Display.#saved = { canvas: canvas.style.cssText, background: document.documentElement.style.background };
         Display.#canvas = canvas;
         Display.#mode = mode;
         Display.#background = background;
         Display.#smoothing = smoothing;
+        Display.#fullscreenKey = fullscreenKey;
+        Time._addSystem(Display.#checkKey);
         Display.#listen();
         Display.update();
     }
@@ -146,6 +153,13 @@ class Display {
         Display.#smoothing = smoothing;
         Display.update();
     }
+    /** Key, button or action that toggles the fullscreen, null: none (see fit()) */
+    static get fullscreenKey() { return Display.#fullscreenKey; }
+    static set fullscreenKey(key) {
+        Display.#checkKey(key, true);
+        Display.#fullscreenKey = key;
+        Time._addSystem(Display.#checkKey);
+    }
     /** Place and size of the canvas on the page, in CSS pixels {x, y, width, height} (a copy) */
     static get rect() { return { ...Display.#rect }; }
     /** Size of a pixel of the game on the page, in CSS pixels (horizontally; 1: not scaled) */
@@ -171,6 +185,7 @@ class Display {
             if (options.mode !== undefined) Display.#checkMode(options.mode);
             if (options.background !== undefined) Display.#checkBackground(options.background);
             if (options.smoothing !== undefined) Display.#checkSmoothing(options.smoothing);
+            if (options.fullscreenKey !== undefined) Display.#checkKey(options.fullscreenKey, true);
         } catch (error) {
             throw new Error(`${where}: ${error.message}`);
         }
@@ -185,6 +200,16 @@ class Display {
     static #checkSmoothing(smoothing) {
         if (smoothing !== null && typeof smoothing !== 'boolean') throw new Error('Invalid display smoothing, must be a boolean or null');
     }
+    // Checks a fullscreenKey value (check), or toggles the fullscreen when it was pressed in this game frame (Time system:
+    // after the inputs of the frame, once per game frame, also while paused). A key press is an action of the player:
+    // the browser allows the fullscreen for a moment after it.
+    static #checkKey = (key, check = false) => {
+        if (check) {
+            if (key !== null && (typeof key !== 'string' || key === '')) throw new Error('Invalid fullscreenKey, must be a key, a button, an action name or null');
+            return;
+        }
+        if (Display.#canvas && Display.#fullscreenKey && Input.wasPressed(Display.#fullscreenKey)) Display.toggleFullscreen();
+    };
     // Sharp pixels when scaled
     static #sharp() {
         if (Display.#smoothing !== null) return !Display.#smoothing;

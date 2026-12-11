@@ -4667,7 +4667,7 @@ await test('display', async () => {
 
         check('display : options invalides refusées', throws(() => Display.fit({})).includes('invalid canvas') &&
             throws(() => Display.fit(canvas, { mode: 'zoom' })).includes('Invalid display mode') && throws(() => Display.fit(canvas, { size: 2 })).includes('unknown option size') &&
-            throws(() => Display.fit(canvas, { smoothing: 'yes' })).includes('smoothing') && throws(() => Display.fit(canvas, { background: 3 })).includes('background') &&
+            throws(() => Display.fit(canvas, { smoothing: 'yes' })).includes('smoothing') && throws(() => Display.fit(canvas, { background: 3 })).includes('background') && throws(() => Display.fit(canvas, { fullscreenKey: '' })).includes('fullscreenKey') &&
             Display.canvas === null);
 
         // fit: as big as possible, ratio kept, centered (500 x 300 window, 160 x 90 game: scale 3.125)
@@ -4725,6 +4725,9 @@ await test('display', async () => {
         delete win.devicePixelRatio;
 
         // Fullscreen: refused without an action of the player
+        Display.fullscreenKey = 'KeyF';
+        check('display : fullscreenKey', Display.fullscreenKey === 'KeyF' && throws(() => { Display.fullscreenKey = 3; }).includes('fullscreenKey'));
+        Display.fullscreenKey = null;
         check('display : plein écran refusé sans geste', await Display.fullscreen() === false && Display.isFullscreen === false && typeof Display.fullscreenEnabled === 'boolean');
 
         // none and release: the page is restored
@@ -4740,12 +4743,12 @@ await test('display', async () => {
 
         // Project: display settings read, exported, checked; not applied
         const scene = win.JSGE.Scene.create(Object.assign(o({ name: 's' }), { camera: cam }));
-        const json = Project.create(Object.assign(o({ display: { mode: 'pixel', background: '#123' } }), { scenes: win.Array.of(scene) })).toJSON();
-        check('display : exporté par le projet', JSON.stringify(json.display) === '{"mode":"pixel","background":"#123"}' &&
+        const json = Project.create(Object.assign(o({ display: { mode: 'pixel', background: '#123', fullscreenKey: 'fullscreen' } }), { scenes: win.Array.of(scene) })).toJSON();
+        check('display : exporté par le projet', JSON.stringify(json.display) === '{"mode":"pixel","background":"#123","fullscreenKey":"fullscreen"}' &&
             !('display' in Project.create(Object.assign(o({}), { scenes: win.Array.of(scene) })).toJSON()), JSON.stringify(json.display));
         cam.deleteCamera(cam);
         const loaded = await Project.load(json, Object.assign(o({}), { canvas }));
-        check('display : lu par le projet, pas appliqué', JSON.stringify(loaded.display) === '{"mode":"pixel","background":"#123"}' && Display.canvas === null &&
+        check('display : lu par le projet, pas appliqué', JSON.stringify(loaded.display) === '{"mode":"pixel","background":"#123","fullscreenKey":"fullscreen"}' && Display.canvas === null &&
             canvas.style.cssText === '');
         loaded.cameras.forEach((camera) => camera.deleteCamera(camera));
         const bad = await Project.load(Object.assign(o(json), o({ display: { mode: 'big' } })), Object.assign(o({}), { canvas })).then(() => '', (e) => e.message);
