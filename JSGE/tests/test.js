@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save } from "../jsge.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
@@ -4756,6 +4756,247 @@ await test('display', async () => {
     } finally {
         frameEl.remove();
     }
+});
+
+// ---------------------------------------------------------------- Save (saved data of the game)
+await test('save', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const rejects = (promise) => promise.then(() => '', (e) => e.message);
+    const tick = () => sleep(0); // The automatic write is done after the current task
+    // A memory storage that logs its writes
+    const logged = (inner = Save.memoryStorage()) => {
+        const log = [];
+        return { log, inner, get: (k) => inner.get(k), set: (k, t) => { log.push('set ' + k); inner.set(k, t); }, remove: (k) => { log.push('remove ' + k); inner.remove(k); } };
+    };
+    const stored = (storage, key) => { const text = storage.get(key); return text === null ? null : JSON.parse(text); };
+    const errors = [];
+
+    check('save : utilisé avant load refusé', !Save.loaded && Save.gameName === null && throws(() => Save.get('a')).includes('Save.load') &&
+        throws(() => Save.set('a', 1)).includes('Save.load') && throws(() => Save.slot(1)).includes('Save.load') && throws(() => Save.slots).includes('Save.load') &&
+        throws(() => Save.data).includes('Save.load'));
+    const invalid = await Promise.all([rejects(Save.load()), rejects(Save.load({})), rejects(Save.load({ name: ' ' })), rejects(Save.load({ name: 'g', size: 1 })),
+        rejects(Save.load({ name: 'g', version: 0 })), rejects(Save.load({ name: 'g', version: 1.5 })), rejects(Save.load({ name: 'g', migrate: 'x' })),
+        rejects(Save.load({ name: 'g', storage: { get() {} } })), rejects(Save.load({ name: 'g', persist: 'yes' }))]);
+    check('save : options invalides refusées', invalid[0].includes('invalid options') && invalid[1].includes('invalid name') && invalid[2].includes('invalid name') &&
+        invalid[3].includes('unknown option size') && invalid[4].includes('invalid version') && invalid[5].includes('invalid version') && invalid[6].includes('invalid migrate') &&
+        invalid[7].includes('invalid storage') && invalid[8].includes('invalid persist') && !Save.loaded, JSON.stringify(invalid));
+    check('save : onError invalide refusé', throws(() => { Save.onError = 'x'; }).includes('onError'));
+    Save.onError = (e) => errors.push(e.message);
+
+    // ---- Global data
+    let s = logged();
+    await Save.load({ name: 'g', storage: s });
+    check('save : chargé, vide', Save.loaded && Save.gameName === 'g' && Save.version === 1 && Save.available && JSON.stringify(Save.data) === '{}' &&
+        Save.slots.length === 0 && Save.get('a') === undefined && Save.get('a', 5) === 5 && !Save.has('a'));
+    const options = { volume: 0.5, keys: ['KeyA'] };
+    Save.set('options', options);
+    Save.set('name', 'Zoe');
+    Save.set('empty', null);
+    options.keys.push('KeyB');
+    const read = Save.get('options');
+    read.volume = 1;
+    check('save : valeurs copiées à l’écriture et à la lecture', Save.get('options').keys.length === 1 && Save.get('options').volume === 0.5 && Save.get('empty', 3) === null && Save.has('empty'));
+    const data = Save.data; data.name = 'x';
+    check('save : data est une copie', Save.get('name') === 'Zoe' && JSON.stringify(Object.keys(Save.data)) === '["options","name","empty"]');
+    check('save : écriture groupée, après la tâche en cours', s.log.length === 0);
+    await tick();
+    check('save : une seule écriture pour plusieurs changements', JSON.stringify(s.log) === '["set g:global"]', JSON.stringify(s.log));
+    const rec = stored(s.inner, 'g:global');
+    check('save : enregistrement {version, savedAt, data}', rec.version === 1 && Number.isFinite(rec.savedAt) && Math.abs(rec.savedAt - Date.now()) < 5000 &&
+        rec.data.name === 'Zoe' && rec.data.options.keys.length === 1, JSON.stringify(rec));
+    Save.remove('name'); Save.remove('nothing');
+    await Save.flush();
+    check('save : remove', !Save.has('name') && !('name' in stored(s.inner, 'g:global').data));
+    s.log.length = 0;
+    Save.remove('nothing');
+    await tick();
+    check('save : remove sans valeur, rien écrit', s.log.length === 0);
+    const bad = [() => Save.set('f', () => 1), () => Save.set('n', NaN), () => Save.set('i', Infinity), () => Save.set('d', new Date()), () => Save.set('m', new Map()),
+        () => Save.set('u', undefined), () => { const o = {}; o.self = o; Save.set('c', o); }, () => Save.set('deep', { list: [1, { f: Symbol('s') }] }),
+        () => Save.set('', 1), () => Save.get(3)].map(throws);
+    check('save : seulement des valeurs JSON', bad[0].includes('function') && bad[1].includes('NaN') && bad[2].includes('Infinity') && bad[3].includes('Date object') &&
+        bad[4].includes('Map object') && bad[5].includes('("u"): undefined cannot be saved') && bad[6].includes('containing itself') && bad[7].includes('("deep").list[1].f') &&
+        bad[8].includes('invalid key') && bad[9].includes('invalid key') && !Save.has('f') && !Save.has('deep'), JSON.stringify(bad));
+    const shared = { x: 1 };
+    Save.set('twice', [shared, shared]);
+    check('save : même objet deux fois accepté', JSON.stringify(Save.get('twice')) === '[{"x":1},{"x":1}]');
+    Save.clear();
+    await Save.flush();
+    check('save : clear', JSON.stringify(Save.data) === '{}' && JSON.stringify(stored(s.inner, 'g:global').data) === '{}');
+
+    // ---- best
+    check('save : best, plus haut', Save.best('score', 10) && !Save.best('score', 5) && !Save.best('score', 10) && Save.best('score', 12) && Save.get('score') === 12);
+    check('save : best, plus bas', Save.best('time', 30, { lower: true }) && Save.best('time', 20, { lower: true }) && !Save.best('time', 25, { lower: true }) && Save.get('time') === 20);
+    Save.set('text', 'abc');
+    check('save : best remplace une valeur qui n’est pas un nombre', Save.best('text', 1) && Save.get('text') === 1);
+    check('save : best, valeur invalide refusée', throws(() => Save.best('score', '3')).includes('Save.best') && throws(() => Save.best('score', NaN)).includes('Save.best'));
+
+    // ---- Slots
+    await Save.flush();
+    s.log.length = 0;
+    const one = Save.slot(1);
+    check('save : slot pas encore créé', one === Save.slot(1) && one === Save.slot('1') && one.id === 1 && !one.exists && one.savedAt === null &&
+        one.get('level', 0) === 0 && !one.has('level') && JSON.stringify(one.data) === '{}' && Save.slots.length === 0);
+    one.remove('level'); one.clear();
+    await tick();
+    check('save : remove / clear d’un slot vide ne le crée pas', !one.exists && s.log.length === 0);
+    check('save : id invalide refusé', throws(() => Save.slot(1.5)).includes('invalid id') && throws(() => Save.slot('')).includes('invalid id') &&
+        throws(() => Save.slot(null)).includes('invalid id') && throws(() => one.copyTo({})).includes('invalid id'));
+    check('save : set chaîné, slot créé', one.set('level', 3).set('items', ['key']) === one && one.exists && one.savedAt instanceof Date && one.get('level') === 3);
+    const items = one.get('items'); items.push('sword');
+    check('save : slot, copie à la lecture', one.get('items').length === 1 && one.data.items.length === 1);
+    Save.slot('auto').set('x', 1);
+    await tick();
+    check('save : slots écrits avec l’index', JSON.stringify(stored(s.inner, 'g:index')) === '[1,"auto"]' && stored(s.inner, 'g:slot:1').data.level === 3 &&
+        stored(s.inner, 'g:slot:auto').data.x === 1 && !s.log.includes('set g:global'), JSON.stringify(s.log));
+    check('save : Save.slots', JSON.stringify(Save.slots.map((x) => x.id)) === '[1,"auto"]' && Save.slots.every((x) => x.savedAt instanceof Date));
+    check('save : données globales séparées des slots', !Save.has('level') && !one.has('score'));
+    const two = one.copyTo(2);
+    one.set('level', 4);
+    check('save : copyTo, copie indépendante', two === Save.slot(2) && two.get('level') === 3 && two.get('items').length === 1 && one.copyTo(1) === one);
+    Save.slot(7).copyTo(8);
+    check('save : copyTo depuis un slot vide', Save.slot(8).exists && JSON.stringify(Save.slot(8).data) === '{}' && !Save.slot(7).exists);
+    Save.slot(8).delete();
+    Save.slot('auto').delete();
+    Save.slot('none').delete();
+    await Save.flush();
+    check('save : delete', !Save.slot('auto').exists && s.inner.get('g:slot:auto') === null && JSON.stringify(stored(s.inner, 'g:index')) === '[1,2]' &&
+        s.log.includes('remove g:slot:auto'), JSON.stringify(s.log));
+    two.clear();
+    await Save.flush();
+    check('save : clear d’un slot, il existe encore', two.exists && JSON.stringify(stored(s.inner, 'g:slot:2').data) === '{}' && JSON.stringify(stored(s.inner, 'g:index')) === '[1,2]');
+    two.set('level', 1);
+
+    // ---- Load again: the pending changes are written first, ids kept as given
+    Save.set('pending', true);
+    Save.slot('named').set('y', 2);
+    await Save.load({ name: 'g', storage: s });
+    check('save : rechargé, changements en attente écrits avant', Save.get('pending') === true && Save.get('score') === 12 && Save.slot(1).get('level') === 4 &&
+        Save.slot('named').get('y') === 2 && JSON.stringify(Save.slots.map((x) => x.id)) === '[1,2,"named"]' && Save.slot(1).id === 1 && Save.slot('1') === Save.slot(1));
+    check('save : nouveaux objets Slot après un rechargement', Save.slot(1) !== one);
+    check('save : savedAt relu', Save.slot(1).savedAt.getTime() === stored(s.inner, 'g:slot:1').savedAt);
+    s.log.length = 0;
+    await tick();
+    check('save : rien réécrit après un chargement normal', s.log.length === 0, JSON.stringify(s.log));
+    await Save.load({ name: 'other', storage: s });
+    check('save : autre nom, autres données', !Save.has('score') && Save.slots.length === 0 && Save.gameName === 'other');
+
+    // ---- Versions: migrate, newer saves, broken saves
+    const old = Save.memoryStorage();
+    old.set('m:global', JSON.stringify({ version: 1, savedAt: 1000, data: { music: 1 } }));
+    old.set('m:index', JSON.stringify([1, 'b']));
+    old.set('m:slot:1', JSON.stringify({ version: 1, savedAt: 2000, data: { lvl: 2 } }));
+    old.set('m:slot:b', JSON.stringify({ version: 2, savedAt: 3000, data: { lvl: 5 } }));
+    const calls = [];
+    await Save.load({ name: 'm', storage: old, version: 2, migrate: (d, from, slot) => { calls.push([from, slot]); return { ...d, from }; } });
+    check('save : migrate appelé pour les données plus anciennes', JSON.stringify(calls) === '[[1,null],[1,1]]' && Save.get('from') === 1 && Save.slot(1).get('from') === 1 &&
+        Save.slot('b').get('lvl') === 5 && !Save.slot('b').has('from') && Save.slot(1).savedAt.getTime() === 2000, JSON.stringify(calls));
+    await Save.flush();
+    check('save : données migrées réécrites avec la version actuelle', stored(old, 'm:global').version === 2 && stored(old, 'm:global').data.from === 1 &&
+        stored(old, 'm:slot:1').version === 2 && stored(old, 'm:global').savedAt === 1000);
+    await Save.load({ name: 'm', storage: old, version: 3 });
+    await Save.flush();
+    check('save : sans migrate, données gardées telles quelles', Save.get('music') === 1 && Save.slot('b').get('lvl') === 5 && stored(old, 'm:slot:b').version === 3);
+
+    errors.length = 0;
+    const newer = stored(old, 'm:global');
+    const newerText = old.get('m:global');
+    await Save.load({ name: 'm', storage: old, version: 2 });
+    await Save.flush();
+    check('save : sauvegarde plus récente gardée à part, pas écrasée', !Save.has('music') && !Save.slot(1).exists && old.get('m:global:backup') === newerText &&
+        old.get('m:global') === newerText && old.get('m:slot:1:backup') !== null && errors.some((m) => m.includes('newer version')) && newer.version === 3, JSON.stringify(errors));
+    check('save : index réécrit sans les slots illisibles', JSON.stringify(stored(old, 'm:index')) === '[]');
+
+    errors.length = 0;
+    const broken = Save.memoryStorage();
+    broken.set('b:global', '{oops');
+    broken.set('b:index', JSON.stringify([1, 2, 3, 4, 5, 6, 2.5, '', null]));
+    broken.set('b:slot:1', JSON.stringify({ a: 1 }));
+    broken.set('b:slot:2', JSON.stringify({ version: 1, data: [1] }));
+    broken.set('b:slot:3', JSON.stringify({ version: 1, data: { ok: true } }));
+    broken.set('b:slot:4', JSON.stringify({ version: 1, data: { m: 1 } }));
+    broken.set('b:slot:5', JSON.stringify({ version: 1, data: { m: 1 } }));
+    let migrations = 0;
+    await Save.load({ name: 'b', storage: broken, version: 2, migrate: (d, from, slot) => {
+        migrations++;
+        if (slot === 4) throw new Error('no way');
+        if (slot === 5) return [1];
+        return d;
+    } });
+    await Save.flush();
+    check('save : sauvegardes cassées gardées à part', broken.get('b:global:backup') === '{oops' && broken.get('b:slot:1:backup') !== null &&
+        broken.get('b:slot:2:backup') !== null && broken.get('b:slot:4:backup') !== null && broken.get('b:slot:5:backup') !== null &&
+        JSON.stringify(Save.slots.map((x) => x.id)) === '[3]' && Save.slot(3).get('ok') === true && Save.slot(3).savedAt === null && migrations === 3 &&
+        JSON.stringify(stored(broken, 'b:index')) === '[3]', JSON.stringify(Save.slots));
+    check('save : erreurs signalées', errors.some((m) => m.includes('not readable')) && errors.some((m) => m.includes('not a save of JSGE')) &&
+        errors.some((m) => m.includes('could not be migrated (no way)')) && errors.some((m) => m.includes('migrate must return')), JSON.stringify(errors));
+    broken.set('b:index', 'nope');
+    errors.length = 0;
+    await Save.load({ name: 'b', storage: broken, version: 2 });
+    check('save : index illisible, signalé', Save.slots.length === 0 && errors.some((m) => m.includes('list of the slots')), JSON.stringify(errors));
+
+    // ---- Storage errors never stop the game
+    errors.length = 0;
+    let full = true;
+    const failing = logged();
+    const setInner = failing.set;
+    failing.set = (k, t) => { if (full) throw new Error('quota'); setInner(k, t); };
+    await Save.load({ name: 'f', storage: failing });
+    Save.set('a', 1);
+    await Save.flush();
+    check('save : écriture impossible, onError, données en mémoire', Save.get('a') === 1 && errors.some((m) => m.includes('"f:global"') && m.includes('quota')) &&
+        failing.inner.get('f:global') === null, JSON.stringify(errors));
+    full = false;
+    Save.slot(1).set('b', 2);
+    await Save.flush();
+    check('save : réessayé avec le changement suivant', stored(failing.inner, 'f:global').data.a === 1 && stored(failing.inner, 'f:slot:1').data.b === 2);
+    errors.length = 0;
+    await Save.load({ name: 'r', storage: { get: () => { throw new Error('denied'); }, set() {}, remove() {} } });
+    check('save : lecture impossible, le jeu démarre sans', Save.loaded && Save.slots.length === 0 && errors.some((m) => m.includes('cannot be read (denied)')), JSON.stringify(errors));
+    Save.onError = () => { throw new Error('bad handler'); };
+    const consoleError = console.error;
+    let logged2 = 0;
+    console.error = () => logged2++;
+    await Save.load({ name: 'r', storage: { get: () => { throw new Error('denied'); }, set() {}, remove() {} } });
+    console.error = consoleError;
+    check('save : erreur de onError attrapée', Save.loaded && logged2 > 0);
+    Save.onError = null;
+    const warn = console.warn;
+    const warned = [];
+    console.warn = (m) => warned.push(m);
+    await Save.load({ name: 'r', storage: { get: () => { throw new Error('denied'); }, set() {}, remove() {} } });
+    console.warn = warn;
+    check('save : sans onError, un avertissement', warned.some((m) => String(m).startsWith('[JSGE] Save:')), JSON.stringify(warned));
+    Save.onError = (e) => errors.push(e.message);
+
+    // ---- Async storage (native storage of a mobile app)
+    const map = new Map();
+    const slow = { get: async (k) => { await sleep(2); return map.get(k) ?? null; }, set: async (k, t) => { await sleep(2); map.set(k, t); }, remove: async (k) => { await sleep(2); map.delete(k); } };
+    await Save.load({ name: 'a', storage: slow });
+    Save.slot(1).set('l', 1);
+    Save.set('g', 1);
+    Save.slot(1).delete();
+    Save.slot(1).set('l', 2);
+    await Save.flush();
+    await Save.load({ name: 'a', storage: slow });
+    check('save : adaptateur asynchrone, écritures dans l’ordre', Save.slot(1).get('l') === 2 && Save.get('g') === 1 && JSON.stringify(Save.slots.map((x) => x.id)) === '[1]');
+
+    // ---- localStorage by default
+    const name = 'jsge-test-' + Date.now();
+    errors.length = 0;
+    await Save.load({ name });
+    Save.set('hi', 'there');
+    Save.slot(1).set('l', 1);
+    await Save.flush();
+    const local = JSON.parse(localStorage.getItem(name + ':global'));
+    await Save.load({ name });
+    check('save : localStorage par défaut', Save.available && local?.data?.hi === 'there' && Save.get('hi') === 'there' && Save.slot(1).get('l') === 1 && errors.length === 0,
+        JSON.stringify([local, errors]));
+    Save.slot(1).delete();
+    Save.clear();
+    await Save.flush();
+    for (const key of [':global', ':index', ':slot:1']) localStorage.removeItem(name + key);
+    Save.onError = null;
 });
 
 window.__results = results;
