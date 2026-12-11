@@ -3,7 +3,7 @@
 //   Entities: physic blue, obstacle (elevation set) orange, others grey; filled when they touched an object of their
 //     groups (onCollision) or an element with an onCollision this frame; the sides that stopped them in yellow.
 //   GameElements: obstacle (elevation > 0) red, decor grey dashed.
-//   TileMaps: the blocking cells in view, red.
+//   TileMaps: the blocking cells in view, red; a slope (Sprite tiles slopes) as its solid part.
 //   One way objects (oneWay): dashed, the blocking side drawn thick.
 //   A collision shape other than the hitBox (a circle, a turned box) is drawn as it is; the hitBox, used for the
 //     blocking, is then also drawn dotted for the objects that block or are blocked.
@@ -33,6 +33,30 @@ function shape(ctx, px, el, color, { fill = false } = {}) {
         ctx.globalAlpha = 1;
     }
     return true;
+}
+// Solid part of a slope cell: the slanted line and the sides (dashed for a one way slope, the line thick)
+function slope(ctx, px, cell, color, oneWay) {
+    const { kind, left, right } = cell.slope, h = cell.bottom - cell.top;
+    const inset = px / 2;
+    const l = cell.left + inset, r = cell.right - inset;
+    const points = kind === 'floor'
+        ? [[l, cell.bottom - inset], [l, cell.bottom - left * h + inset], [r, cell.bottom - right * h + inset], [r, cell.bottom - inset]]
+        : [[l, cell.top + inset], [l, cell.top + left * h - inset], [r, cell.top + right * h - inset], [r, cell.top + inset]];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = px;
+    ctx.setLineDash(oneWay ? [4 * px, 3 * px] : []);
+    ctx.beginPath();
+    points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (oneWay) {
+        ctx.lineWidth = 3 * px;
+        ctx.beginPath();
+        ctx.moveTo(...points[1]);
+        ctx.lineTo(...points[2]);
+        ctx.stroke();
+    }
 }
 // The hitBox dotted (blocking box under a collision shape)
 function dotted(ctx, px, rect, color) {
@@ -119,8 +143,10 @@ function drawHitboxes(ctx, view, objects, px = 1) {
             }
         } else if (kind === 'TileMap') {
             // Blocking cells of every plane (elevation > 0)
-            for (const cell of el._obstaclesIn(view.left, view.top, view.right, view.bottom, Number.MIN_VALUE, undefined))
-                box(ctx, px, cell, COLORS.tile, { oneWay: cell.oneWay });
+            for (const cell of el._obstaclesIn(view.left, view.top, view.right, view.bottom, Number.MIN_VALUE, undefined)) {
+                if (cell.slope) slope(ctx, px, cell, COLORS.tile, cell.oneWay);
+                else box(ctx, px, cell, COLORS.tile, { oneWay: cell.oneWay });
+            }
         }
     }
     ctx.restore();

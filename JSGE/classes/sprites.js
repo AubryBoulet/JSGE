@@ -11,7 +11,8 @@ class Sprite {
     #name = null;
     #src = null; // Path given to Sprite.load() (image.src returns an absolute URL), null for Sprite.create()
     #tilesVersion = 0; // Increased on each change of tiles (internal use: TileMap pathfinding cache)
-    #tiles = null; // Tileset grid {width, height, margin, spacing, elevations}, null when the sprite is not cut into tiles
+    #tiles = null; // Tileset grid {width, height, margin, spacing, elevations, oneWay, slopes}, null when the sprite is not cut into tiles
+    #slopes = {}; // Slopes of the tiles {tile: {kind: 'floor' | 'ceiling', left, right}} (see tiles slopes)
     // Use Sprite.create() or Sprite.load()
     constructor(imageSrc,animate,width,height) {
         if(!imageSrc) {
@@ -218,11 +219,16 @@ class Sprite {
      * margin being the space around the grid and spacing the space between two tiles (both default 0),
      * elevations the height of the tiles {tile number: elevation} (default {}: every tile at 0, see Entity blockedAt),
      * oneWay the tiles that block from one side only {tile number: "top" | "bottom" | "left" | "right"} (default {}: every
-     * tile blocks from every side; "top": a platform the entities jump through from below and land on, see Entity dropThrough).
+     * tile blocks from every side; "top": a platform the entities jump through from below and land on, see Entity dropThrough),
+     * slopes the tiles whose solid part is under a slanted line {tile number: [leftHeight, rightHeight]} (heights of the
+     * ground at the left and right sides of the tile, from 0 to 1 of its height: [0, 1] a 45 degree slope going up to the
+     * right, [0, 0.5] and [0.5, 1] a gentle slope on two tiles) or {tile number: {ceiling: [leftHeight, rightHeight]}}
+     * (a slanted ceiling: the solid part is above the line, the heights are taken from the top) (default {}: every tile is
+     * a full square). A slope still blocks only with its elevation; an entity with a gravity walks on it.
      * null: the sprite is not a tileset. An animated sprite cannot be cut into tiles.
      */
     set tiles(tiles) {
-        if(tiles === null) { this.#tiles = null; this.#tilesVersion++; return; }
+        if(tiles === null) { this.#tiles = null; this.#slopes = {}; this.#tilesVersion++; return; }
         if(this.#animate) throw new Error('Invalid tiles, an animated sprite cannot be cut into tiles');
         if(typeof tiles !== 'object' || Array.isArray(tiles))
             throw new Error('Invalid tiles, must be {width, height, margin, spacing} or null');
@@ -248,7 +254,17 @@ class Sprite {
                 throw new Error(`Invalid tiles, oneWay: "${tile}" is not a tile number`);
             checkOneWay(side, `tiles, oneWay of the tile ${tile}`);
         });
-        this.#tiles = {width, height, margin, spacing, elevations: {...elevations}, oneWay: {...oneWay}};
+        const slopes = tiles.slopes ?? {};
+        if(typeof slopes !== 'object' || slopes === null || Array.isArray(slopes))
+            throw new Error('Invalid tiles, slopes must be an object {tile number: [leftHeight, rightHeight] or {ceiling: [leftHeight, rightHeight]}}');
+        const parsed = {};
+        Object.entries(slopes).forEach(([tile, slope]) => {
+            if(!/^(0|[1-9][0-9]*)$/.test(tile))
+                throw new Error(`Invalid tiles, slopes: "${tile}" is not a tile number`);
+            parsed[tile] = Sprite.#parseSlope(slope, `Invalid tiles, slopes of the tile ${tile}`);
+        });
+        this.#tiles = {width, height, margin, spacing, elevations: {...elevations}, oneWay: {...oneWay}, slopes: Sprite.#copySlopes(slopes)};
+        this.#slopes = parsed;
         this.#tilesVersion++;
     }
     get _tilesVersion() { return this.#tilesVersion; }
@@ -265,6 +281,41 @@ class Sprite {
      */
     tileOneWay(tile) {
         return this.#tiles?.oneWay[tile] ?? null;
+    }
+    /**
+     * Slope of a tile (see tiles slopes): {kind: "floor" | "ceiling", left, right} (heights from 0 to 1), or null when the
+     * tile is a full square
+     * @param {number} tile - Number of the tile
+     */
+    tileSlope(tile) {
+        const slope = this.#slopes[tile];
+        return slope ? {...slope} : null;
+    }
+    // Internal (TileMap): the parsed slope, not copied
+    _tileSlope(tile) {
+        return this.#slopes[tile] ?? null;
+    }
+    // Internal (Entity): some tiles are slopes
+    get _hasSlopes() {
+        return this.#tiles !== null && Object.keys(this.#tiles.slopes).length > 0;
+    }
+    // A slope of tiles.slopes: [left, right] (floor) or {ceiling: [left, right]} -> {kind, left, right}
+    static #parseSlope(slope, where) {
+        let kind = 'floor', heights = slope;
+        if(slope !== null && typeof slope === 'object' && !Array.isArray(slope)) {
+            const keys = Object.keys(slope);
+            if(keys.length !== 1 || keys[0] !== 'ceiling') throw new Error(`${where}: must be [leftHeight, rightHeight] or {ceiling: [leftHeight, rightHeight]}`);
+            kind = 'ceiling';
+            heights = slope.ceiling;
+        }
+        if(!Array.isArray(heights) || heights.length !== 2 || !heights.every((h) => typeof h === 'number' && h >= 0 && h <= 1))
+            throw new Error(`${where}: the heights must be [leftHeight, rightHeight], numbers from 0 to 1`);
+        if(heights[0] === 0 && heights[1] === 0) throw new Error(`${where}: at least one height must be above 0`);
+        return {kind, left: heights[0], right: heights[1]};
+    }
+    static #copySlopes(slopes) {
+        return Object.fromEntries(Object.entries(slopes).map(([tile, slope]) =>
+            [tile, Array.isArray(slope) ? [...slope] : {ceiling: [...slope.ceiling]}]));
     }
     set animations(animations) {
         this.#animations = animations;
@@ -289,9 +340,9 @@ class Sprite {
     get animate() {
         return this.#animate;
     }
-    /** Tileset grid {width, height, margin, spacing, elevations, oneWay}, null when the sprite is not cut into tiles */
+    /** Tileset grid {width, height, margin, spacing, elevations, oneWay, slopes}, null when the sprite is not cut into tiles */
     get tiles() {
-        return this.#tiles ? {...this.#tiles, elevations: {...this.#tiles.elevations}, oneWay: {...this.#tiles.oneWay}} : null;
+        return this.#tiles ? {...this.#tiles, elevations: {...this.#tiles.elevations}, oneWay: {...this.#tiles.oneWay}, slopes: Sprite.#copySlopes(this.#tiles.slopes)} : null;
     }
     /** Number of tile columns of the image (0 when not a tileset or not loaded yet) */
     get tileColumns() {

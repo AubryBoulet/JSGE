@@ -95,6 +95,7 @@ function removeSpriteDefaults(json) {
         ['margin', 'spacing'].forEach((key) => { if (json.tiles[key] === 0) delete json.tiles[key]; });
         if (json.tiles.elevations && Object.keys(json.tiles.elevations).length === 0) delete json.tiles.elevations;
         if (json.tiles.oneWay && Object.keys(json.tiles.oneWay).length === 0) delete json.tiles.oneWay;
+        if (json.tiles.slopes && Object.keys(json.tiles.slopes).length === 0) delete json.tiles.slopes;
     }
     return json;
 }

@@ -1523,8 +1523,8 @@ await test('tiles', async () => {
     check('Sprite tiles : incompatible avec animate', throws(() => Sprite.create({ dimensions: { width: 4, height: 4 }, animate: true, tiles: { width: 2, height: 2 } })) &&
         throws(() => { const s = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } }); s.animate = true; }));
     const plain = Sprite.create({ dimensions: { width: 4, height: 4 }, tiles: { width: 2, height: 2 } });
-    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0, elevations: {}, oneWay: {} }) && plain.tileCount === 4 &&
-        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2, elevations: {}, oneWay: {} }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
+    check('Sprite tiles : défauts margin / spacing 0, toJSON', same(plain.tiles, { width: 2, height: 2, margin: 0, spacing: 0, elevations: {}, oneWay: {}, slopes: {} }) && plain.tileCount === 4 &&
+        same(tileset.toJSON().tiles, { width: 10, height: 10, margin: 1, spacing: 2, elevations: {}, oneWay: {}, slopes: {} }) && rectSprite(4, 4).tiles === null && !('tiles' in rectSprite(4, 4).toJSON()));
     plain.tiles = null;
     check('Sprite tiles : null retire la grille', plain.tiles === null && plain.tileCount === 0);
 
@@ -4902,6 +4902,156 @@ await test('collision shapes', async () => {
         try {
             await frame(cam, () => scene4.draw(cam));
             check('formes : debug dessine le cercle', !eq(px(c, 40, 20), BLACK) && eq(px(c, 21, 21), BLACK), `${px(c, 40, 20)} ${px(c, 21, 21)}`);
+        } finally {
+            Camera._debug.hitboxes = false;
+        }
+    } finally {
+        cam.deleteCamera(cam);
+    }
+});
+
+// ---------------------------------------------------------------- Slopes of the tile maps (Sprite tiles slopes)
+await test('slopes', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const EPS = 0.01;
+    // Tiles: 0 full, 1 ◢ [0,1], 2 ◣ [1,0], 3 [0,0.5], 4 [0.5,1], 5 ceiling ◤ [1,0], 6 ceiling [0,1], 7 one-way ◢
+    const slopes = { 1: [0, 1], 2: [1, 0], 3: [0, 0.5], 4: [0.5, 1], 5: { ceiling: [1, 0] }, 6: { ceiling: [0, 1] }, 7: [0, 1] };
+    const elevations = Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((t) => [t, 1]));
+    const tileset = Sprite.create({ dimensions: { width: 128, height: 16 }, tiles: { width: 16, height: 16, elevations, slopes, oneWay: { 7: 'top' } } });
+    const CHARS = { '#': 0, '/': 1, '\\': 2, a: 3, b: 4, v: 5, w: 6, o: 7 };
+    const c = makeCanvas(320, 128, 'pentes');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 320, height: 128 }, backgroundColor: '#000' });
+    // A map from rows of characters (8 rows of 20 cells of 16 pixels), an entity, n frames: the states of the entity
+    const level = (rows) => {
+        const map = TileMap.create({ tileset, columns: 20, rows: 8 });
+        rows.forEach((line, row) => [...line].forEach((ch, column) => { if (ch in CHARS) map.setTile(column, row, CHARS[ch]); }));
+        return map;
+    };
+    const play = async (rows, options, frames, each = null) => {
+        const scene = Scene.create();
+        const map = level(rows);
+        const entity = Entity.create({ sprite: rectSprite(8, 8), physic: true, blockedAt: 1, ...options });
+        scene.add(map); scene.add(entity);
+        const states = [];
+        for (let i = 0; i < frames; i++) {
+            each?.(entity, i);
+            await frame(cam, () => scene.draw(cam));
+            const box = entity.hitBox;
+            states.push({ ...box, foot: (box.left + box.right) / 2, grounded: entity.grounded, blocked: entity.blocked });
+        }
+        scene.remove(entity);
+        return { states, entity, map };
+    };
+    const ground = '####################';
+    try {
+        // ---- Tileset option
+        check('pentes : valeurs invalides refusées', throws(() => Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16, slopes: { 0: [0, 2] } } })).includes('from 0 to 1') &&
+            throws(() => Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16, slopes: { 0: [0, 0] } } })).includes('above 0') &&
+            throws(() => Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16, slopes: { 0: { floor: [0, 1] } } } })).includes('ceiling') &&
+            throws(() => Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16, slopes: { x: [0, 1] } } })).includes('not a tile number') &&
+            throws(() => Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16, slopes: [] } })).includes('slopes must be'));
+        check('pentes : tileSlope', JSON.stringify(tileset.tileSlope(1)) === '{"kind":"floor","left":0,"right":1}' && JSON.stringify(tileset.tileSlope(5)) === '{"kind":"ceiling","left":1,"right":0}' &&
+            tileset.tileSlope(0) === null && tileset.tileSlope(1) !== tileset.tileSlope(1));
+        const copy = tileset.tiles;
+        copy.slopes[5].ceiling[0] = 0.2;
+        check('pentes : tiles copié, export', tileset.tiles.slopes[5].ceiling[0] === 1 && JSON.stringify(tileset.toJSON().tiles.slopes) === JSON.stringify(slopes));
+        tileset.name = 'slopes';
+        const json = Project.create({ sprites: [tileset, (() => { const p = Sprite.create({ dimensions: { width: 16, height: 16 }, tiles: { width: 16, height: 16 } }); p.name = 'plain'; return p; })()] }).toJSON();
+        check('pentes : projet (vide retiré)', JSON.stringify(json.sprites[0].tiles.slopes) === JSON.stringify(slopes) && !('slopes' in json.sprites[1].tiles), JSON.stringify(json.sprites[1].tiles));
+
+        // ---- Walking up a 45° slope onto a plateau: grounded all along, the foot on the line, never stopped
+        const up = ['', '', '', '', '', '', '......./##########', ground];
+        let { states } = await play(up, { position: { x: 60, y: 104 }, gravity: { y: 1 }, velocity: { x: 2, y: 0 } }, 55);
+        const onLine = (st) => st.foot < 112 || st.foot > 128 || Math.abs(st.bottom - (112 - (st.foot - 112))) < EPS;
+        check('pentes : monter, pied sur la pente, toujours au sol', states.slice(1).every((st) => st.grounded && !st.blocked.right) && states.every(onLine) &&
+            states.some((st) => st.foot > 113 && st.foot < 127), JSON.stringify(states.filter((st) => !onLine(st) || !st.grounded).slice(0, 3)));
+        const last = states.at(-1);
+        check('pentes : monter, arrive sur le plateau', last.bottom === 96 && last.left > 150, JSON.stringify(last));
+
+        // ---- Walking down: no frame in the air
+        ({ states } = await play(up, { position: { x: 150, y: 88 }, gravity: { y: 1 }, velocity: { x: -2, y: 0 } }, 55));
+        check('pentes : descendre sans décoller', states.slice(1).every((st) => st.grounded) && states.every(onLine) && states.at(-1).bottom === 112 && states.at(-1).left < 90,
+            JSON.stringify(states.filter((st) => !st.grounded || !onLine(st)).slice(0, 3)));
+
+        // ---- A gentle slope on two tiles
+        const gentle = ['', '', '', '', '', '', '......ab##########', ground];
+        ({ states } = await play(gentle, { position: { x: 60, y: 104 }, gravity: { y: 1 }, velocity: { x: 2, y: 0 } }, 55));
+        const onGentle = (st) => st.foot < 96 || st.foot > 128 || Math.abs(st.bottom - (112 - (st.foot - 96) / 2)) < EPS;
+        check('pentes : pente douce sur deux tuiles', states.slice(1).every((st) => st.grounded && !st.blocked.right) && states.every(onGentle) && states.at(-1).bottom === 96,
+            JSON.stringify(states.filter((st) => !st.grounded || !onGentle(st)).slice(0, 3)));
+        ({ states } = await play(gentle, { position: { x: 150, y: 88 }, gravity: { y: 1 }, velocity: { x: -2, y: 0 } }, 55));
+        check('pentes : pente douce, descendre', states.slice(1).every((st) => st.grounded) && states.every(onGentle) && states.at(-1).bottom === 112,
+            JSON.stringify(states.filter((st) => !st.grounded || !onGentle(st)).slice(0, 3)));
+
+        // ---- The vertical side of a lone triangle is a wall
+        const lone = ['', '', '', '', '', '', '......\\.....', ground];
+        ({ states } = await play(lone, { position: { x: 70, y: 104 }, gravity: { y: 1 }, velocity: { x: 2, y: 0 } }, 20));
+        check('pentes : côté vertical = mur', states.at(-1).right === 96 && states.at(-1).blocked.right && states.at(-1).bottom === 112, JSON.stringify(states.at(-1)));
+        // ... and the other side is a slope (◣ going up to the left)
+        ({ states } = await play(lone, { position: { x: 130, y: 104 }, gravity: { y: 1 }, velocity: { x: -2, y: 0 } }, 30));
+        check('pentes : l\'autre côté se monte', states.some((st) => st.bottom < 108) && states.slice(1).every((st) => st.grounded || st.foot < 96), JSON.stringify(states.slice(-3)));
+
+        // ---- Standing on a slope: it does not slide
+        ({ states } = await play(up, { position: { x: 116, y: 100 - 8 }, gravity: { y: 1 } }, 15));
+        check('pentes : immobile sur la pente', states.slice(2).every((st) => st.left === 116 && Math.abs(st.bottom - 104) < EPS && st.grounded), JSON.stringify(states.slice(-2)));
+
+        // ---- Landing on a slope (onLand once)
+        let landed = 0;
+        ({ states } = await play(up, { position: { x: 116, y: 40 }, gravity: { y: 1 }, onLand: () => landed++ }, 25));
+        check('pentes : atterrir sur la pente', landed === 1 && Math.abs(states.at(-1).bottom - 104) < EPS && states.at(-1).grounded, JSON.stringify([landed, states.at(-1)]));
+
+        // ---- A slanted ceiling stops the head under its middle
+        const ceiling = ['', '', '', '', '.......v', '', '', ground]; // Its line at y 72 under the middle of the entity
+        ({ states } = await play(ceiling, { position: { x: 116, y: 104 }, gravity: { y: 1 } }, 30, (e, i) => { if (i === 2) e.jump(9); }));
+        const highest = Math.min(...states.map((st) => st.top));
+        check('pentes : plafond en pente arrête la tête', Math.abs(highest - 72) < EPS && states.at(-1).bottom === 112, JSON.stringify([highest, states.at(-1)]));
+        // Walking under it from its low side: a grounded entity is stopped where its head touches the line
+        const low = ['', '', '', '', '', '', '.......v', ground]; // Line from y 112 (x 112) to y 96 (x 128)
+        ({ states } = await play(low, { position: { x: 150, y: 104 }, gravity: { y: 1 }, velocity: { x: -2, y: 0 } }, 30));
+        const under = (st) => st.foot < 112 || st.foot > 128 || st.top >= 96 + (128 - st.foot) - EPS;
+        check('pentes : sous un plafond en pente, arrêté', states.at(-1).left >= 116 && states.at(-1).left <= 118 && states.at(-1).bottom === 112 && states.every(under) &&
+            states.at(-1).blocked.left, JSON.stringify(states.slice(-2)));
+
+        // ---- Gravity up: the slanted ceilings are the ground
+        const upside = ['####################', '.......w##########', '', '', '', '', '', ''];
+        ({ states } = await play(upside, { position: { x: 60, y: 16 }, gravity: { y: -1 }, velocity: { x: 2, y: 0 } }, 55));
+        const onCeiling = (st) => st.foot < 112 || st.foot > 128 || Math.abs(st.top - (16 + (st.foot - 112))) < EPS;
+        check('pentes : gravité vers le haut', states.slice(1).every((st) => st.grounded && !st.blocked.right) && states.every(onCeiling) && states.at(-1).top === 32,
+            JSON.stringify(states.filter((st) => !st.grounded || !onCeiling(st)).slice(0, 3)));
+
+        // ---- One-way slope: jumped through from below, stood on, dropped through
+        const oneWay = ['', '', '', '', '.......o', '', '', ground];
+        let dropAt = -1;
+        ({ states } = await play(oneWay, { position: { x: 116, y: 104 }, gravity: { y: 1 }, maxFallSpeed: 6 }, 70, (e, i) => {
+            if (i === 2) e.jump(12);
+            if (i === 45 && e.grounded) { dropAt = i; e.dropThrough(); }
+        }));
+        const onIt = states.slice(30, 45);
+        check('pentes : sens unique, traversée par dessous et posée dessus', Math.min(...states.map((st) => st.bottom)) < 64 && onIt.every((st) => Math.abs(st.bottom - 72) < EPS && st.grounded),
+            JSON.stringify(onIt.slice(-2)));
+        check('pentes : sens unique, dropThrough', dropAt === 45 && states.at(-1).bottom === 112, JSON.stringify([dropAt, states.at(-1)]));
+
+        // ---- Top-down (no gravity): sliding along a diagonal, out of the solid part at every frame
+        const field = ['', '', '', '', '........../', '', '', ''];
+        const outside = (st) => st.right <= 160 || st.left >= 176 || st.bottom <= 64 || st.top >= 80 || st.bottom <= 80 - (Math.min(st.right, 176) - 160) + EPS;
+        ({ states } = await play(field, { position: { x: 140, y: 72 }, velocity: { x: 2, y: 0 } }, 40));
+        const sliding = states.filter((st, i) => i && st.right > 160 && st.bottom > 64);
+        check('pentes : vue de dessus, glisse le long de la diagonale', states.every(outside) && sliding.length > 3 && states.at(-1).left > 176 && states.at(-1).bottom <= 64,
+            JSON.stringify(states.filter((st) => !outside(st)).slice(0, 2)));
+        const steps = sliding.slice(1).map((st, i) => [st.left - sliding[i].left, st.top - sliding[i].top]);
+        check('pentes : vue de dessus, vitesse projetée sur la pente', steps.length > 1 && steps.every(([dx, dy]) => Math.abs(dx - 1) < EPS && Math.abs(dy + 1) < EPS), JSON.stringify(steps.slice(0, 3)));
+        ({ states } = await play(field, { position: { x: 166, y: 40 }, velocity: { x: 0, y: 2 } }, 30));
+        check('pentes : vue de dessus, en descendant glisse sur le côté', states.every(outside) && states.at(-1).right <= 160 && states.at(-1).top > 72, JSON.stringify(states.slice(-2)));
+        ({ states } = await play(field, { position: { x: 190, y: 72 }, velocity: { x: -2, y: 0 } }, 15));
+        check('pentes : vue de dessus, côté vertical = mur', states.at(-1).left === 176 && states.at(-1).top === 72 && states.at(-1).blocked.left, JSON.stringify(states.at(-1)));
+
+        // ---- Debug drawing: the slanted line, not the whole cell
+        const debugScene = Scene.create();
+        debugScene.add(level(['', '', '', '', '', '', '......./', '']));
+        Camera._debug.hitboxes = true;
+        try {
+            await frame(cam, () => debugScene.draw(cam));
+            check('pentes : debug dessine la pente', !eq(px(c, 120, 104), BLACK) && eq(px(c, 113, 97), BLACK), `${px(c, 120, 104)} ${px(c, 113, 97)}`);
         } finally {
             Camera._debug.hitboxes = false;
         }

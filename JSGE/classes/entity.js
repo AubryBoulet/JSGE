@@ -7,6 +7,7 @@ import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf, blo
 import { checkAnchor, sameSpace, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
 import { FlowField } from "./pathfinding.js";
+import { surfaceAt, gradientOf, footRect, boxRect, slideAlong, mirrored } from "./slopes.js";
 class Entity {
     #sprite;
     #position;
@@ -41,6 +42,7 @@ class Entity {
     #maxFallSpeed = null; // Highest #fallSpeed, null: no limit
     #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
     #grounded = null; // Stopped on the gravity side during the last update, null before the first update
+    #onSlope = false; // Grounded on a slope of a tile map (see Sprite tiles slopes) at its last move toward the gravity
     #onLand = null;
     #onUpdate = null;
     #group = null; // Kind of object ("slime", "coin"...): the entities list the groups they collide with
@@ -621,8 +623,11 @@ class Entity {
     // Move on an axis, stopped against the first obstacle on the way when the entity is blocked (see blockedAt):
     // elements and tile map cells of elevation >= blockedAt, in the scenes of the cameras drawing the entity.
     // The whole way is checked (no step): a fast entity does not go through a thin wall.
+    // Slopes of the tile maps (Sprite tiles slopes): an entity with a vertical gravity walks on them (the middle of the
+    // side of its hitbox toward the gravity follows them, see #followSlopes); the others slide along them.
+    // nested: a move made by the slopes handling of another move (no slopes handling of its own).
     // Return true when an obstacle stopped the entity.
-    #move(axis, delta, ignore = null){
+    #move(axis, delta, ignore = null, nested = false){
         this.#lastBlockers = [];
         if(!delta) return false;
         if(!this.physic || this.#blockedAt === null || this.#space === 'screen'){
@@ -638,32 +643,137 @@ class Entity {
         // Swept area: from the front side of the box to where it would be after the move
         const sweep = {...box};
         if(forward) sweep[end] += delta; else sweep[start] += delta;
-        let allowed = delta, blocked = false;
+        // Foot mode (vertical gravity, g: its direction) or box mode, see slopes.js
+        const g = this.#gravity?.axis === 'y' ? Math.sign(this.#gravity.force) : 0;
+        const footX = (box.left + box.right) / 2;
+        // Walking across the gravity near slopes: steepness of the slopes around, and the step the entity may climb
+        // onto the next cell when it stands on a slope (its hitbox goes in it before its foot)
+        const gradient = g && axis === 'x' && !nested ? this.#slopeGradient(sweep, box, g) : 0;
+        const stepUp = gradient && this.#onSlope && this.#grounded ? (box.right - box.left) / 2 * gradient : 0;
+        const from = {x: this.position.x, y: this.position.y};
+        let allowed = delta, blocked = false, slope = null;
         const blockers = [];
         // Side of the obstacles the entity runs into: a one-way obstacle blocks only from its side
         const facing = axis === 'x' ? (forward ? 'left' : 'right') : (forward ? 'top' : 'bottom');
         const stop = (obstacle, owner, oneWay, cell) => {
             if(owner === ignore) return;
             if(oneWay && (oneWay !== facing || this.#isDropping(owner, cell))) return;
+            if(obstacle.slope){ // The rectangle the slope is for this move
+                obstacle = g ? footRect(obstacle, axis, forward, footX) : boxRect(obstacle, axis, forward, box);
+                if(!obstacle) return;
+            }
+            if(stepUp && cell !== undefined && (g > 0 ? obstacle.top >= box.bottom - stepUp : obstacle.bottom <= box.top + stepUp)) return;
+            // The foot on a slope: the cells beside it do not hold the entity (its hitbox goes in them, see stepUp)
+            if(footOnSlope && cell !== undefined && !obstacle.slope && (footX < obstacle.left || footX > obstacle.right)) return;
             if(!(obstacle[crossStart] < box[crossEnd] && obstacle[crossEnd] > box[crossStart])) return; // Not on the way
             // Only the obstacles ahead: an entity already inside an obstacle can move out of it
             const distance = forward ? obstacle[start] - front : obstacle[end] - front;
             if(forward ? distance < -EPSILON || distance > allowed : distance > EPSILON || distance < allowed) return;
             const clamped = forward ? Math.max(0, distance) : Math.min(0, distance);
-            if(clamped !== allowed) blockers.length = 0;
+            if(clamped !== allowed){ blockers.length = 0; slope = null; }
             allowed = clamped;
             blocked = true;
+            if(obstacle.slope) slope = obstacle;
             if(owner instanceof Entity || owner instanceof GameElement) blockers.push(owner);
         };
-        this.#eachObstacle(sweep, stop);
+        // Foot mode, move toward the gravity: is there a slope under the foot, ahead?
+        let footOnSlope = false;
+        const obstacles = [];
+        this.#eachObstacle(sweep, (rect, owner, oneWay, cell) => {
+            obstacles.push([rect, owner, oneWay, cell]);
+            if(!g || axis !== 'y' || Math.sign(delta) !== g || !rect.slope || rect.slope.kind !== (g > 0 ? 'floor' : 'ceiling')) return;
+            if(footX < rect.left || footX > rect.right || (oneWay && (oneWay !== facing || this.#isDropping(owner, cell)))) return;
+            const y = surfaceAt(rect, footX);
+            if(g > 0 ? y >= box.bottom - EPSILON : y <= box.top + EPSILON) footOnSlope = true;
+        });
+        obstacles.forEach((args) => stop(...args));
         this.position[axis] += allowed;
+        let side = axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top');
+        if(g && axis === 'y' && Math.sign(delta) === g) // Toward the gravity: standing on a slope or not
+            this.#onSlope = blocked && !!slope && slope.slope.kind === (g > 0 ? 'floor' : 'ceiling');
+        if(!nested && gradient && this.#followSlopes(delta, gradient, g, from, ignore)){
+            // Against a slope too steep or a ceiling: stopped where it was
+            this.position.x = from.x; this.position.y = from.y;
+            blocked = true;
+        } else if(!nested && !g && slope?.slanted && !slope.oneWay){
+            // Along the slanted line: the rest of the move turned along it, the move away from it first
+            const move = slideAlong(slope, axis, delta - allowed), other = axis === 'x' ? 'y' : 'x';
+            this.#move(other, move[other], ignore, true);
+            this.#move(axis, move[axis], ignore, true);
+        }
         this.#lastBlockers = blockers;
         if(blocked){
-            this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
-            const side = axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top');
+            this.#blocked[side] = true;
             blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).set(owner, side));
         }
         return blocked;
+    }
+    // Steepest slope a walking entity may follow around a move across its gravity (0: no slope, nothing to follow)
+    #slopeGradient(sweep, box, g){
+        const reach = (box.right - box.left) + (box.bottom - box.top) + Math.abs(sweep.right - sweep.left);
+        const area = {left: sweep.left, right: sweep.right, top: sweep.top - reach, bottom: sweep.bottom + reach};
+        let gradient = 0;
+        const seen = new Set();
+        this.#cameras.forEach((frameId, cam)=>{
+            cam._obstacleCandidates(area).forEach((obstacle)=>{
+                if(seen.has(obstacle) || typeof obstacle._obstaclesIn !== 'function' || !obstacle._hasSlopes) return; // Tile maps with slopes only
+                seen.add(obstacle);
+                obstacle._obstaclesIn(area.left, area.top, area.right, area.bottom, this.#blockedAt, this.#plane)
+                    .forEach((rect)=>{ if(rect.slope) gradient = Math.max(gradient, gradientOf(rect)); });
+            });
+        });
+        return gradient;
+    }
+    // Foot mode, after a move across the gravity near slopes: the foot (middle of the side of the hitbox toward the
+    // gravity) goes up the slope it entered, or the next cell it stepped on; the head goes down a slanted ceiling it
+    // entered; a grounded entity going down a slope stays on it (no small jumps). Returns true when the entity cannot be
+    // there (a slope too steep, a ceiling): the caller puts it back.
+    #followSlopes(delta, gradient, g, from, ignore){
+        const EPSILON = 1e-6;
+        const world = Entity.#hitBox(this);
+        const footX = (world.left + world.right) / 2;
+        const maxRise = (Math.abs(delta) + (world.right - world.left) / 2) * gradient + EPSILON;
+        // Seen with the gravity going down (y upside down when it goes up)
+        const flip = (rect) => g > 0 ? rect : {...rect, top: -rect.bottom, bottom: -rect.top};
+        const box = flip(world);
+        let rise = 0, lower = 0, wall = false;
+        this.#eachObstacle({left: footX - EPSILON, right: footX + EPSILON, top: world.top - maxRise, bottom: world.bottom + maxRise}, (rect, owner, oneWay, cell) => {
+            if(cell === undefined || footX < rect.left || footX > rect.right) return; // Cells under the foot only
+            if(oneWay && this.#isDropping(owner, cell)) return;
+            const cellRect = rect.slope ? (g > 0 ? rect : mirrored(rect)) : flip(rect);
+            const groundSide = g > 0 ? 'top' : 'bottom';
+            if(!cellRect.slope || cellRect.slope.kind === 'floor'){
+                // Ground: its top under the foot
+                if(oneWay && oneWay !== groundSide) return;
+                const top = cellRect.slope ? surfaceAt(cellRect, footX) : cellRect.top;
+                const depth = box.bottom - top;
+                if(depth <= EPSILON || top < box.top - EPSILON) return; // Under the foot, or above the head (not in the way)
+                if(depth <= maxRise) rise = Math.max(rise, depth);
+                else if(cellRect.slope && !oneWay) wall = true; // Walked into the steep part of a slope
+            } else {
+                // Slanted ceiling over the head
+                if(oneWay) return;
+                const bottom = surfaceAt(cellRect, footX);
+                const depth = bottom - box.top;
+                if(depth <= EPSILON || bottom > box.bottom + EPSILON) return;
+                if(depth <= maxRise) lower = Math.max(lower, depth);
+                else wall = true;
+            }
+        });
+        if(wall) return true;
+        const pushed = (amount) => {
+            const y = this.position.y;
+            this.#move('y', amount, ignore, true);
+            return Math.abs(this.position.y - y - amount) <= EPSILON;
+        };
+        if(rise && !pushed(-g * rise)) return true;
+        if(lower && !pushed(g * lower)) return true;
+        if(!rise && !lower && this.#grounded && this.#fallSpeed >= 0){
+            // Stay on the ground going down a slope: the ground within reach under the foot
+            const y = this.position.y;
+            if(!this.#move('y', g * maxRise, ignore, true)) this.position.y = y;
+        }
+        return false;
     }
     // The entity stands on another one (null: on nothing or on the decor): it is one of its riders
     #setStandingOn(entity){

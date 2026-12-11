@@ -372,20 +372,28 @@ class TileMap {
         return elevation;
     }
     // Sides the blocking tiles of a cell block from (null: every side), for an entity of a plane blocked at blockedAt
-    #cellSides(index, blockedAt, plane) {
-        const sides = new Set();
+    // A blocking layer has slopes (internal use: Entity, see Sprite tiles slopes)
+    get _hasSlopes() {
+        return this.#layers.some((layer) => layer.blocking && layer.drawnTileset?._hasSlopes);
+    }
+    // Blocking tiles of a cell for an entity: [{oneWay, slope}] (slope: see Sprite tileSlope, null for a full square)
+    #cellBlocks(index, blockedAt, plane) {
+        const blocks = [];
         this.#layers.forEach((layer) => {
             if (!layer.blocking) return;
             if (plane !== undefined && layer.plane !== null && layer.plane !== plane) return;
             const tile = layer._cells[index];
-            if (tile < 0 || layer.drawnTileset.tileElevation(tile) < blockedAt) return;
-            sides.add(layer.drawnTileset.tileOneWay(tile));
+            const tileset = layer.drawnTileset;
+            if (tile < 0 || tileset.tileElevation(tile) < blockedAt) return;
+            const oneWay = tileset.tileOneWay(tile), slope = tileset._tileSlope(tile);
+            if (!blocks.some((b) => b.oneWay === oneWay && b.slope === slope)) blocks.push({ oneWay, slope });
         });
-        return sides;
+        return blocks;
     }
     // Cells blocking an entity of a plane (elevation >= blockedAt) overlapping a rectangle of the world, as rectangles
-    // {left, right, top, bottom, oneWay, cell} (internal use: Entity). A cell whose blocking tiles all block from one
-    // side (Sprite tiles oneWay) gives a rectangle per side, oneWay being that side; else one rectangle, oneWay null.
+    // {left, right, top, bottom, oneWay, slope, cell} (internal use: Entity). A cell with a full square tile blocking
+    // from every side gives one rectangle (oneWay and slope null); else a rectangle per blocking tile, with its side
+    // (Sprite tiles oneWay) and its slope (Sprite tileSlope: {kind, left, right}, the solid part of the rectangle).
     _obstaclesIn(left, top, right, bottom, blockedAt, plane) {
         const cellWidth = this.cellWidth, cellHeight = this.cellHeight, obstacles = [];
         if (!this.#layers.some((layer) => layer.blocking)) return obstacles;
@@ -395,12 +403,12 @@ class TileMap {
         for (let row = firstRow; row <= lastRow; row++) {
             for (let column = first; column <= last; column++) {
                 const cell = row * this.#columns + column;
-                const sides = this.#cellSides(cell, blockedAt, plane);
-                if (!sides.size) continue;
+                const blocks = this.#cellBlocks(cell, blockedAt, plane);
+                if (!blocks.length) continue;
                 const cellLeft = x + column * cellWidth, cellTop = y + row * cellHeight;
                 const rect = { left: cellLeft, right: cellLeft + cellWidth, top: cellTop, bottom: cellTop + cellHeight, cell };
-                if (sides.has(null)) obstacles.push({ ...rect, oneWay: null });
-                else sides.forEach((oneWay) => obstacles.push({ ...rect, oneWay }));
+                if (blocks.some((b) => b.oneWay === null && b.slope === null)) obstacles.push({ ...rect, oneWay: null, slope: null });
+                else blocks.forEach(({ oneWay, slope }) => obstacles.push({ ...rect, oneWay, slope }));
             }
         }
         return obstacles;
