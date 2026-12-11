@@ -7,6 +7,7 @@ import { Input } from "./input.js";
 import { TouchControls } from "./touchControls.js";
 import { FrameStats } from "./frameStats.js";
 import { drawCameraHitboxes } from "./debugDraw.js";
+import { Time } from "./time.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -45,7 +46,8 @@ class Camera {
     #newFrame= true;
     #drawList = [];
     #screenDraw = false; // An object in screen space is being drawn (see #drawObject, _isInView)
-    #scenes = [];
+    #scenes = []; // {items, scene} of the scenes drawn during this frame (scene null: no Scene object)
+    #frozen = false; // The object being drawn is paused (see Time.pause): drawn, not updated
     #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
@@ -114,9 +116,9 @@ class Camera {
      * @param {object} options.light - The night: {color, zOrder} (default null: no night), the Light objects of the scenes are cut in it (see light)
      * @param {object} options.touchControls - Touch buttons and sticks drawn over the camera: {visible, opacity, controls} (default null, see touchControls)
      *   (default true, inherited from the parent for a child camera). See TileMap smoothing.
-     * @param {Function} options.onUpdate - Called on every new frame, before drawing
-     * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera)
-     * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition)
+     * @param {Function} options.onUpdate - Called on every new frame, before drawing (also while the game is paused, see Time), null: none
+     * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera), null: none
+     * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition), null: none
      * @param {string} options.name - Name of the camera (default null)
      * @returns {Camera}
      */
@@ -251,7 +253,7 @@ class Camera {
         }
         this.cameraCtx.clearRect(0, 0, this.dimensions.width, this.dimensions.height); // Every camera clears its own buffer
         if (this.backgroundType === "color" || this.backgroundType === "image") {
-            if(this.backgroundType === "image" && this.backgroundImageVelocity) {
+            if(this.backgroundType === "image" && this.backgroundImageVelocity && !Time.paused) {
                 this.backgroundImagePosition.x += this.backgroundImageVelocity.x;
                 this.backgroundImagePosition.y += this.backgroundImageVelocity.y;
                 if(this.backgroundImageLoop) { // Keep the position in [-tile, tile] to avoid huge values over time
@@ -318,6 +320,8 @@ class Camera {
             // Start of a game frame: the inputs of the frame (keys pressed since the previous one)
             if(!this.#childCamera)
                 Input._frame(this);
+            if(!this.#childCamera) // The game clock: transitions and timers of this frame
+                Time._tick(this, this.#frameDuration);
             if(!this.#childCamera)
                 this.#updateVisibleElements();
             // Process onUpdate function
@@ -331,16 +335,17 @@ class Camera {
             this.#applyScroll();
             // Process scenes drawing
             if(this.#scenes.length){
-                this.#scenes.forEach((scene)=>{
-                    scene.forEach((item) =>{
+                this.#scenes.forEach(({items, scene})=>{
+                    const frozen = Camera.#isFrozen(scene);
+                    items.forEach((item) =>{
                         if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
-                                drawAfterLight.push(item.el)
+                                drawAfterLight.push({el: item.el, frozen})
                             } else{
-                                this.#drawObject(item.el)
+                                this.#drawObject(item.el, frozen)
                             }
                         }else{
-                            this.#drawObject(item.el);
+                            this.#drawObject(item.el, frozen);
                         }
                     });
                 });
@@ -348,15 +353,16 @@ class Camera {
             // Process direct draw call list
             if(this.#drawList.length){
                 this.#drawList.sort((a,b)=>a.zOrder-b.zOrder);
+                const frozen = Camera.#isFrozen(null); // Drawn directly (object.draw(camera)): paused with the game
                 this.#drawList.forEach((item) => {
                         if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
-                                drawAfterLight.push(item.el)
+                                drawAfterLight.push({el: item.el, frozen})
                             } else{
-                                this.#drawObject(item.el)
+                                this.#drawObject(item.el, frozen)
                             }
                         }else{
-                            this.#drawObject(item.el);
+                            this.#drawObject(item.el, frozen);
                         }
                 });
             }
@@ -374,15 +380,15 @@ class Camera {
             // Process drawing of element with a zOrder > to the light mask zOrder
             if(drawAfterLight.length){
                 this.#applyScroll();
-                for(const item of drawAfterLight){
-                    this.#drawObject(item);
+                for(const {el, frozen} of drawAfterLight){
+                    this.#drawObject(el, frozen);
                 }
                 this.#removeScroll();
             }
             if(Camera._debug.hitboxes){
                 this.#applyScroll();
                 const objects = [];
-                this.#scenes.forEach((scene)=>scene.forEach((item)=>objects.push(item.el)));
+                this.#scenes.forEach(({items})=>items.forEach((item)=>objects.push(item.el)));
                 this.#drawList.forEach((item)=>objects.push(item.el));
                 drawCameraHitboxes(this, objects);
                 this.#removeScroll();
@@ -516,7 +522,7 @@ class Camera {
     }
     // elements: the items of the scene, scene: the Scene object (its onUpdate is called on the next frame)
     _addToDrawScene(elements, scene = null){
-        this.#scenes.push(elements);
+        this.#scenes.push({items: elements, scene});
         if(scene && !this.#drawnScenes.includes(scene)) this.#drawnScenes.push(scene);
     }
     // The drawn sprite (rotation included) or its hitbox (moved by the rotation) is in view
@@ -543,8 +549,8 @@ class Camera {
             this.#groups.get(group).push(el);
         };
         this.#frameId++;
-        this.#scenes.forEach((scene)=>{
-            scene.forEach((item)=>{
+        this.#scenes.forEach(({items})=>{
+            items.forEach((item)=>{
                 const el = item.el;
                 if(el?.space === 'screen') return; // Screen space: blocks nothing, collides with nothing
                 addToGroup(el);
@@ -568,7 +574,7 @@ class Camera {
             if(el.gravity) this.#fallers.push(el);
         });
         if(FrameStats.enabled){
-            this.#scenes.forEach((scene)=>scene.forEach((item)=>FrameStats.countObject(item.el)));
+            this.#scenes.forEach(({items})=>items.forEach((item)=>FrameStats.countObject(item.el)));
             this.#drawList.forEach(({el})=>FrameStats.countObject(el));
             this.#obstacles.forEach((el)=>FrameStats.countObstacle(el));
         }
@@ -650,18 +656,34 @@ class Camera {
     }
     // Draw an object of the scenes or of the draw list (scroll applied): an object in screen space (see Entity space)
     // is drawn without the scroll, at its position in pixels of the camera
-    #drawObject(el){
-        if(el.space !== 'screen') return el._processDraw(this);
-        const ctx = this.cameraCtx;
-        ctx.save();
-        ctx.translate(Math.round(this.#scroll.x), Math.round(this.#scroll.y)); // Cancel the scroll
-        this.#screenDraw = true;
+    // Paused objects of a scene (see Time.pause, Scene pauseMode), null: drawn without a Scene object
+    static #isFrozen(scene){
+        return Time.paused && scene?.pauseMode !== 'always';
+    }
+    #drawObject(el, frozen = false){
+        this.#frozen = frozen;
         try {
-            el._processDraw(this);
+            if(el.space !== 'screen') return el._processDraw(this);
+            const ctx = this.cameraCtx;
+            ctx.save();
+            ctx.translate(Math.round(this.#scroll.x), Math.round(this.#scroll.y)); // Cancel the scroll
+            this.#screenDraw = true;
+            try {
+                el._processDraw(this);
+            } finally {
+                this.#screenDraw = false;
+                ctx.restore();
+            }
         } finally {
-            this.#screenDraw = false;
-            ctx.restore();
+            this.#frozen = false;
         }
+    }
+    /**
+     * The object being drawn is paused (internal use: see Time.pause, Scene pauseMode): it is drawn, its behaviour,
+     * physics, animation and effects do not run
+     */
+    get _frozen(){
+        return this.#frozen;
     }
     /**
      * Point of the world seen by this camera to its position in pixels of the camera (0, 0: top left corner), e.g. to
@@ -879,24 +901,24 @@ class Camera {
     set toleranceDelta(tolerance){
         this.#toleranceDelta=tolerance;
     }
-    set onMouseMove(callback){
-        if(typeof callback !== 'function') {
-            throw new Error("Invalid callback, must be a function");
+    set onMouseMove(callback){ // null: no callback
+        if(callback !== null && typeof callback !== 'function') {
+            throw new Error("Invalid callback, must be a function or null");
         }
         this.#onMouseMove = callback;
     }
     set name(name){
         this.#name = checkName(name);
     }
-    set onUpdate(callback){
-        if(typeof callback !== 'function'){
-            throw new Error("Invalid callback, must be a function");
+    set onUpdate(callback){ // null: no callback
+        if(callback !== null && typeof callback !== 'function'){
+            throw new Error("Invalid callback, must be a function or null");
         }
         this.#onUpdate = callback;
     }
-    set postProcess(callback){
-        if(typeof callback !== 'function'){
-            throw new Error("Invalid callback, must be a function");
+    set postProcess(callback){ // null: no callback
+        if(callback !== null && typeof callback !== 'function'){
+            throw new Error("Invalid callback, must be a function or null");
         }
         this.#postProcess = callback;
     }

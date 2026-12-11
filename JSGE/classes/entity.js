@@ -529,7 +529,7 @@ class Entity {
     // Private methodes
     // Update the entity in a frame of a camera if it was not yet (internal use: a child anchored to it is updated after it)
     _updateInFrame(cam){
-        if(!this.#autoUpdate || this.#destroyed || !this.#cameras.has(cam)) return;
+        if(!this.#autoUpdate || this.#destroyed || !this.#cameras.has(cam) || cam._frozen) return;
         if(this.#updatedIn?.cam === cam && this.#updatedIn.frameId === cam._frameId) return;
         this.#cameras.set(cam, cam._frameId);
         this.#updatedIn = {cam, frameId: cam._frameId};
@@ -539,7 +539,7 @@ class Entity {
         if(!(cam instanceof Camera)) throw new Error('Invalid camera object');
         if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
         this.#cameras.set(cam, cam._frameId);
-        if(this.#autoUpdate && !(this.#updatedIn?.cam === cam && this.#updatedIn.frameId === cam._frameId)){
+        if(this.#autoUpdate && !cam._frozen && !(this.#updatedIn?.cam === cam && this.#updatedIn.frameId === cam._frameId)){
             this.#updatedIn = {cam, frameId: cam._frameId};
             this.update();
         }

@@ -2,6 +2,7 @@ import { GameElement } from "./element.js";
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName } from "./options.js";
 import { FrameStats } from "./frameStats.js";
+import { Time } from "./time.js";
 
 function checkCallback(callback, name){
     if(callback !== null && typeof callback !== 'function')
@@ -21,6 +22,7 @@ class Scene {
     #bounds = null; // {x, y, width, height}: limits of the world, null: no limit
     #onLeaveBounds = null;
     #outside = new Set(); // Objects already reported out of the bounds (onLeaveBounds called once per exit)
+    #pauseMode = 'pause'; // 'pause': its objects stop while the game is paused (Time.pause), 'always': they keep running
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -42,11 +44,14 @@ class Scene {
      *   whose hitbox gets entirely out of them is destroyed (see onLeaveBounds); the objects in screen space are not checked
      * @param {Function} options.onLeaveBounds - Called once when an entity or a GameElement gets entirely out of the
      *   bounds: onLeaveBounds(object, scene). Return false to keep an entity; GameElements are never destroyed (default null)
+     * @param {string} options.pauseMode - "pause" (default): while the game is paused (Time.pause) its objects are drawn
+     *   but stop (behaviours, physics, animations, particles, text effects, its onUpdate and bounds); "always": they
+     *   keep running, e.g. a pause menu or a HUD
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
-        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'], 'Scene');
+        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'pauseMode', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -69,7 +74,7 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, camera, script, bounds, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
+     * {name, camera, script, bounds, pauseMode, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
      * The callbacks (onEnter...) are not exported here, they are handled by Project.
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
@@ -84,7 +89,7 @@ class Scene {
             }
             objects.push({type, zOrder, ...el.toJSON()});
         });
-        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, objects};
+        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, pauseMode: this.#pauseMode, objects};
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -132,6 +137,7 @@ class Scene {
     }
     // Called by the camera on each of its frames (internal use)
     _update(){
+        if(Time.paused && this.#pauseMode === 'pause') return;
         this.#checkBounds();
         if(this.#onUpdate) FrameStats.script(this.#onUpdate, this);
     }
@@ -196,6 +202,13 @@ class Scene {
     }
     get bounds(){
         return this.#bounds ? {...this.#bounds} : null;
+    }
+    set pauseMode(mode){
+        if(mode !== 'pause' && mode !== 'always') throw new Error('Invalid pauseMode, must be "pause" or "always"');
+        this.#pauseMode = mode;
+    }
+    get pauseMode(){
+        return this.#pauseMode;
     }
     set onLeaveBounds(callback){ this.#onLeaveBounds = checkCallback(callback, 'onLeaveBounds'); }
     get onLeaveBounds(){ return this.#onLeaveBounds; }

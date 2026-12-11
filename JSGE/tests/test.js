@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time } from "../jsge.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
@@ -322,16 +322,143 @@ await test('background', async () => {
 
 // ---------------------------------------------------------------- Transitions
 await test('transitions', async () => {
+    // The transitions move with the frames of the cameras (game clock)
+    const cam = Camera.create({ canvas: makeCanvas(10, 10, 'transitions'), dimensions: { width: 10, height: 10 } });
+    const frames = async (n) => { for (let i = 0; i < n; i++) await frame(cam); };
     let a = 0, b = 0, cc = 0;
     Transition.create({ from: 0, to: 1, onUpdate: () => a++, duration: 0.05 });
     Transition.create({ from: 0, to: 1, onUpdate: () => b++, duration: 0.3 });
     Transition.create({ from: 0, to: 1, timing: 'easeInBounce', onUpdate: () => cc++, duration: 0.3 });
-    await sleep(500);
+    await frames(30);
     check('transition qui suit une transition finie non sautée (point 11)', b === cc && b > 5, `b=${b} c=${cc} a=${a}`);
     let inner = 0, outer = 0;
     Transition.create({ from: 0, to: 1, onUpdate: () => { outer++; }, duration: 0.1, onEnd: () => Transition.create({ from: 0, to: 1, onUpdate: () => inner++, duration: 0.1 }) });
-    await sleep(400);
+    await frames(24);
     check('transition créée dans un endCallback', inner > 2, `inner=${inner}`);
+    cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- Game clock (Time): timers, pause, pauseMode
+await test('game clock', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(200, 60, 'horloge de jeu (pause : haut figé, bas "always")');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 60 }, backgroundColor: '#000' });
+    const frames = async (n, draw = () => {}) => { for (let i = 0; i < n; i++) await frame(cam, draw); };
+    const dur = 1000 / 60;
+    // Clock: one frame duration per game frame
+    let now = Time.now, f = Time.frame;
+    await frames(3);
+    check('Time : now avance d’une durée de frame par frame', Math.abs((Time.now - now) * 1000 - 3 * dur) < 0.01 && Time.frame - f === 3 &&
+        Math.abs(Time.delta * 1000 - dur) < 0.01, `${(Time.now - now) * 1000} ${Time.frame - f} ${Time.delta}`);
+    // Two main cameras in the same display frame: one tick; the same camera again in the same display frame: a new tick
+    const cam2 = Camera.create({ canvas: makeCanvas(10, 10, 'horloge 2'), dimensions: { width: 10, height: 10 } });
+    const fast = Camera.create({ canvas: makeCanvas(10, 10, 'horloge rapide'), dimensions: { width: 10, height: 10 }, targetFPS: 1000 });
+    await sleep(20);
+    const ticks = await new Promise((resolve) => requestAnimationFrame(() => {
+        const start = Time.frame;
+        cam.clear(); cam.flipBuffer(); cam2.clear(); cam2.flipBuffer();
+        const two = Time.frame - start;
+        fast.clear(); fast.flipBuffer(); // Ticks again? No: a third camera of the same display frame
+        const end = performance.now() + 3; while (performance.now() < end);
+        fast.clear(); fast.flipBuffer(); // Second frame of the same camera: a new tick (loop not driven by requestAnimationFrame)
+        resolve([two, Time.frame - start]);
+    }));
+    check('Time : une seule frame de jeu pour plusieurs caméras, une de plus pour la même caméra', ticks[0] === 1 && ticks[1] === 2, ticks.join());
+    cam2.deleteCamera(cam2); fast.deleteCamera(fast);
+    // Timers
+    const calls = [];
+    const once = Time.after(0.05, () => calls.push('after'));
+    const every = Time.every(0.03, () => calls.push('every'));
+    const cancelled = Time.after(0.01, () => calls.push('cancelled'));
+    check('Time.cancel : vrai si le minuteur tournait', Time.cancel(cancelled) === true && Time.cancel(cancelled) === false);
+    await frames(2);
+    check('Time.after : pas avant son délai', calls.length === 1 && calls[0] === 'every', calls.join());
+    await frames(2);
+    check('Time.after / every : appelés au temps de jeu', calls.filter((x) => x === 'after').length === 1 && calls.filter((x) => x === 'every').length === 2, calls.join());
+    await frames(6);
+    check('Time.every : répété, after : une seule fois', calls.filter((x) => x === 'after').length === 1 && calls.filter((x) => x === 'every').length === 5 && !calls.includes('cancelled'), calls.join());
+    Time.cancel(every);
+    check('Time : valeurs refusées', throws(() => Time.after(-1, () => {})).includes('seconds') && throws(() => Time.every(0, () => {})).includes('seconds') &&
+        throws(() => Time.after(1, 5)).includes('callback') && throws(() => Time.paused = 1).includes('paused') && Time.cancel(once) === false);
+    // Transition: starts at its initial value at once
+    let first = null;
+    const id = Transition.create({ from: 3, to: 9, duration: 1, onUpdate: (v) => first ??= v });
+    Transition.delete(id);
+    check('Transition : valeur initiale dès sa création', first === 3, String(first));
+    check('Transition : realTime refusé si pas un booléen', throws(() => Transition.create({ from: 0, to: 1, realTime: 1 })).includes('realTime'));
+
+    // Pause: what stops, what keeps running
+    let sceneUpdates = 0, elementUpdates = 0, lightUpdates = 0, camUpdates = 0, menuUpdates = 0;
+    cam.onUpdate = () => camUpdates++;
+    const game = Scene.create({ onUpdate: () => sceneUpdates++ });
+    const menu = Scene.create({ pauseMode: 'always', onUpdate: () => menuUpdates++ });
+    const runner = Entity.create({ sprite: rectSprite(4, 4, 'red'), position: { x: 0, y: 5 }, velocity: { x: 2, y: 0 } });
+    const free = Entity.create({ sprite: rectSprite(4, 4, 'blue'), position: { x: 0, y: 30 }, velocity: { x: 2, y: 0 } });
+    const element = GameElement.create({ sprite: rectSprite(2, 2), position: { x: 190, y: 50 }, onUpdate: () => elementUpdates++ });
+    const light = Light.create({ position: { x: 0, y: 0 }, onUpdate: () => lightUpdates++ });
+    const sparks = ParticleEmitter.create({ position: { x: 20, y: 15 }, dimensions: { width: 2, height: 2 }, speed: { min: 3, max: 3 }, angleRange: { min: 0, max: 0 },
+        direction: { x: 0, y: 0 }, colorRange: { startColor: '#ffffff', endColor: '#ffffff' }, lifetime: { min: 10, max: 10 }, emissionRate: 100, emissionDuration: 0 });
+    game.addArray([runner, element, light, sparks]);
+    menu.add(free);
+    const draw = () => { game.draw(cam); menu.draw(cam); };
+    sparks.startEmission();
+    await frames(1, draw);
+    sparks.stopEmission(); // One particle
+    await frames(2, draw);
+    let tween = null, realTween = null, timer = 0;
+    Transition.create({ from: 0, to: 100, duration: 10, onUpdate: (v) => tween = v });
+    Transition.create({ from: 0, to: 100, duration: 10, realTime: true, onUpdate: (v) => realTween = v });
+    Time.after(0.02, () => timer++);
+    const lit = (y) => { for (let x = 199; x >= 0; x--) if (px(c, x, y)[0] > 40) return x; return -1; };
+    const before = { runner: runner.position.x, free: free.position.x, spark: lit(16), scene: sceneUpdates, element: elementUpdates, light: lightUpdates,
+        cam: camUpdates, menu: menuUpdates, now: Time.now, frame: Time.frame, tween, realTween };
+    Time.pause();
+    await frames(4, draw);
+    check('pause : Time.now, frame et delta arrêtés', Time.paused && Time.now === before.now && Time.frame === before.frame && Time.delta === 0);
+    check('pause : entité d’une scène "pause" figée', runner.position.x === before.runner, `${before.runner} -> ${runner.position.x}`);
+    check('pause : entité d’une scène "always" continue', free.position.x === before.free + 8, `${before.free} -> ${free.position.x}`);
+    check('pause : onUpdate de la scène, GameElement, Light arrêtés', sceneUpdates === before.scene && elementUpdates === before.element && lightUpdates === before.light,
+        `${sceneUpdates - before.scene} ${elementUpdates - before.element} ${lightUpdates - before.light}`);
+    check('pause : onUpdate de la caméra et de la scène "always" continuent', camUpdates === before.cam + 4 && menuUpdates === before.menu + 4,
+        `${camUpdates - before.cam} ${menuUpdates - before.menu}`);
+    check('pause : particules dessinées, figées', lit(16) === before.spark && before.spark > 20, `${before.spark} -> ${lit(16)}`);
+    check('pause : transition et minuteur arrêtés, transition realTime continue', tween === before.tween && timer === 0 && realTween > before.realTween,
+        `${before.tween} -> ${tween}, timer ${timer}, real ${before.realTween} -> ${realTween}`);
+    check('pause : objets toujours dessinés', px(c, Math.round(runner.position.x) + 1, 6)[0] > 200, px(c, Math.round(runner.position.x) + 1, 6));
+    Time.resume();
+    await frames(2, draw);
+    check('reprise : tout repart', runner.position.x === before.runner + 4 && lit(16) === before.spark + 6 && sceneUpdates === before.scene + 2 && tween > before.tween && timer === 1,
+        `${runner.position.x - before.runner} ${lit(16) - before.spark} ${sceneUpdates - before.scene} ${tween} ${timer}`);
+    // Entity drawn directly (no Scene object): paused with the game
+    const direct = Entity.create({ sprite: rectSprite(2, 2), position: { x: 0, y: 40 }, velocity: { x: 1, y: 0 } });
+    Time.paused = true;
+    await frames(2, () => direct.draw(cam));
+    Time.paused = false;
+    check('pause : entité dessinée directement figée', direct.position.x === 0, String(direct.position.x));
+
+    // pauseMode: option, export
+    check('Scene pauseMode : défaut, valeurs refusées', Scene.create().pauseMode === 'pause' && throws(() => Scene.create({ pauseMode: 'never' })).includes('pauseMode'));
+    const project = Project.create({ scenes: [Scene.create({ name: 'play' }), Scene.create({ name: 'hud', pauseMode: 'always' })] });
+    const json = project.toJSON();
+    check('Project.toJSON : pauseMode "pause" omis, "always" gardé', !('pauseMode' in json.scenes[0]) && json.scenes[1].pauseMode === 'always', JSON.stringify(json.scenes.map((s) => s.pauseMode)));
+    const loaded = await Project.load(json, { canvas: makeCanvas(10, 10, 'horloge projet') });
+    check('Project.load : pauseMode relu', loaded.scenes[0].pauseMode === 'pause' && loaded.scenes[1].pauseMode === 'always');
+    let threw = '';
+    try { cam.onUpdate = null; } catch (e) { threw = e.message; }
+    check('Camera.onUpdate = null : accepté, plus appelé', !threw && cam.onUpdate === null, threw);
+    let post = 0, moved = 0;
+    cam.postProcess = () => post++;
+    cam.onMouseMove = () => moved++;
+    try { cam.postProcess = null; cam.onMouseMove = null; } catch (e) { threw = e.message; }
+    check('Camera.postProcess / onMouseMove = null : acceptés', !threw && cam.postProcess === null && cam.onMouseMove === null, threw);
+    let refused = 0;
+    for (const key of ['onUpdate', 'postProcess', 'onMouseMove']) { try { cam[key] = 5; } catch { refused++; } }
+    check('Camera callbacks : autre chose qu’une fonction ou null refusé', refused === 3);
+    const camCalls = camUpdates;
+    await frames(1);
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: c.getBoundingClientRect().left + 5, clientY: c.getBoundingClientRect().top + 5 }));
+    check('Camera.onUpdate null : la frame tourne sans lui (postProcess, onMouseMove null aussi)', camUpdates === camCalls && post === 0 && moved === 0);
+    cam.deleteCamera(cam);
 });
 
 // ---------------------------------------------------------------- Particles
@@ -656,7 +783,7 @@ await test('create api', async () => {
     // Transition
     let last = null, ended = false;
     Transition.create({ from: 10, to: 20, duration: 0.05, onUpdate: (v) => last = v, onEnd: () => ended = true });
-    await sleep(200);
+    for (let i = 0; i < 6; i++) await frame(cam);
     check('Transition.create({from,to}) : valeur finale + onEnd', last === 20 && ended, `${last} ${ended}`);
     cam.deleteCamera(cam); cam.deleteCamera(child);
 });
@@ -676,7 +803,7 @@ await test('deprecated api', async () => {
         em.particleLifetime = { min: 500, max: 1500 };
         em.particleEmitterAngleRange = { rangeMin: 10, rangeMax: 20 };
         Transition.create([0, 5, 'linear', (v) => last = v, 0.05]);
-        await sleep(150);
+        for (let i = 0; i < 6; i++) await frame(parent);
     });
     check('ancien : new Camera(options, fps)', parent.targetFPS === 50);
     check('ancien : createChildCamera', child.targetFPS === 50 && typeof child.onMouseMove === 'function');
@@ -1232,7 +1359,7 @@ await test('scene camera / startScene', async () => {
     check('GameElement : sprite animé refusé à la création', throws(() => GameElement.create({ sprite: animatedSprite })).includes('use an Entity'));
     const fixed = GameElement.create({ sprite: Sprite.create({ dimensions: { width: 10, height: 10 } }) });
     check('GameElement : sprite animé refusé par le setter', throws(() => { fixed.sprite = animatedSprite; }).includes('use an Entity') && !fixed.sprite.animate);
-    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'objects']) && Scene.create().toJSON().camera === null);
+    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'pauseMode', 'objects']) && Scene.create().toJSON().camera === null);
 
     // Project export: the scene camera is added and named, the start scene is named
     const menu = Scene.create({ name: 'menu' });

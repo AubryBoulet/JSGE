@@ -164,7 +164,7 @@ class GameElement {
             throw new Error('GameElement cannot be animated: use an Entity for an animated sprite');
         }
         if(this.#destroyed) return; // Destroyed during this frame: the camera still holds it
-        if(this.#onUpdate){
+        if(this.#onUpdate && !cam._frozen){
             FrameStats.script(this.#onUpdate, this);
             if(this.#destroyed) return;
             if(typeof this.group === 'string') cam._objectMoved(this); // Moved by its behaviour: its place in the spatial grids

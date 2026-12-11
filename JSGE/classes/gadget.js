@@ -300,7 +300,8 @@ class Gadget {
         const drawY = this.position.y - this.#shadowOffset.y;
         if (!cam._isInView(drawX, drawY, this._cachCanvas.width, this._cachCanvas.height)) return;
         if (FrameStats.enabled) FrameStats.countDrawn('gadgets');
-        if (this.#textValue && this.#textValue._update()) this.#dirty = true;
+        // Paused (see Time.pause): the text effects and the letter by letter display stop, the mouse still works
+        if (this.#textValue && !cam._frozen && this.#textValue._update(cam._frameDuration)) this.#dirty = true;
         this.#lastCam = cam;
         this.#lastFrameId = cam._frameId;
         this.#update(cam);

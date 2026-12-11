@@ -14,7 +14,7 @@ class ParticleEmitter {
     #emissionRate=10 // Number of emissions per second
     #particlesPerEmission=1 // Number of particles emitted per emission
     #emissionDuration=1 // Duration of the emission in seconds, 0 for infinite
-    #emissionTimer=0
+    #emissionTime = 0 // Time (ms) the emitter has been emitting: frames of its updates, stopped by the pause
     #isEmitting=false
     #angleRange={min:45,max:90} // Range of the emission angle (in degrees, between 0 and 360). For example a range of 45 to 90 will only emit particles with a random angle between 45 and 90 degrees.
     #direction={x:0,y:-1} // Added to the velocity of each particle. For example a direction of {x:0,y:-1} pushes the particles upwards.
@@ -116,7 +116,7 @@ class ParticleEmitter {
     // Public methods
     startEmission(endCallback = () => {}) {
         this.#isEmitting = true;
-        this.#emissionTimer = performance.now();
+        this.#emissionTime = 0;
         this.#lastEmittedTime = 0;
         if (typeof endCallback === 'function') {
             this.#endCallback = endCallback;
@@ -146,6 +146,11 @@ class ParticleEmitter {
 
     // Private methods
     _processDraw(cam) {
+        if (cam._frozen) { // Paused (see Time.pause): the particles are drawn where they are
+            if (FrameStats.enabled) FrameStats.particles += this.#particles.length;
+            this.#drawParticles(cam);
+            return;
+        }
         if (this.#anchor) {
             this.#anchor.to._updateInFrame(cam); // The parent moves first
             const point = emitterPoint(this.#anchor);
@@ -246,7 +251,8 @@ class ParticleEmitter {
     #updateEmission(cam) {
         if (!this.#isEmitting) return;
 
-        const elapsedTime = performance.now() - this.#emissionTimer; // ms
+        const elapsedTime = this.#emissionTime; // ms
+        this.#emissionTime += cam._frameDuration;
         if (this.#emissionDuration && elapsedTime >= this.#emissionDuration * 1000) {
             this.stopEmission();
             return;
