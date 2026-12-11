@@ -1,6 +1,6 @@
 import { maskLightEngine } from "./maskLightEngine.js";
 import { GameElement } from "./element.js";
-import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact, checkOpacity } from "./options.js";
+import { applyOptions, checkOptions, deprecate, deprecatedAlias, checkName, compact, checkOpacity, isDecorLayer } from "./options.js";
 import { drawBounds, moveBox } from "./rotation.js";
 import { SpatialGrid } from "./spatialGrid.js";
 import { Input } from "./input.js";
@@ -47,7 +47,7 @@ class Camera {
     #updateTime=undefined;
     #newFrame= true;
     #drawList = [];
-    #screenDraw = false; // An object in screen space is being drawn (see #drawObject, _isInView)
+    #objectView = null; // Part seen in the coordinates of the object being drawn (screen space, parallax), null: _view
     #scenes = []; // {items, scene} of the scenes drawn during this frame (scene null: no Scene object)
     #frozen = false; // The object being drawn is paused (see Time.pause): drawn, not updated
     #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
@@ -702,7 +702,7 @@ class Camera {
         this.#scenes.forEach(({items})=>{
             items.forEach((item)=>{
                 const el = item.el;
-                if(el?.space === 'screen') return; // Screen space: blocks nothing, collides with nothing
+                if(isDecorLayer(el)) return; // Screen space, parallax, repeated: blocks nothing, collides with nothing
                 addToGroup(el);
                 if(el instanceof GameElement){
                     if(this.#isElementInView(el)) this.#visibleElements.push(el);
@@ -717,7 +717,7 @@ class Camera {
         });
         // Entities drawn directly (entity.draw(camera))
         this.#drawList.forEach(({el})=>{
-            if(el?.space === 'screen') return;
+            if(isDecorLayer(el)) return;
             addToGroup(el);
             if(el?.constructor?.jsonType !== 'Entity') return;
             if(el.elevation !== null && el.elevation > 0) this.#obstacles.push(el);
@@ -817,6 +817,14 @@ class Camera {
         const {x, y} = this.#drawOffset(), z = this.#zoom;
         return {x: x / z, y: y / z, width: this.#dimensions.width / z, height: this.#dimensions.height / z, zoom: z};
     }
+    /**
+     * The part seen in the coordinates of the object being drawn (internal use: culling, repeated elements):
+     * {x, y, width, height, zoom}. _view for a world object, moved by its parallax, or the camera rectangle
+     * (pixels of the camera) for an object in screen space.
+     */
+    get _drawView(){
+        return this.#objectView ?? this._view;
+    }
     #removeScroll(){
         this.cameraCtx.restore();
     }
@@ -829,17 +837,31 @@ class Camera {
     #drawObject(el, frozen = false){
         this.#frozen = frozen;
         try {
-            if(el.space !== 'screen') return el._processDraw(this);
-            const ctx = this.cameraCtx;
+            const parallax = el.space === 'screen' ? null : el.parallax;
+            const moved = parallax && (parallax.x !== 1 || parallax.y !== 1);
+            if(el.space !== 'screen' && !moved) return el._processDraw(this);
+            const ctx = this.cameraCtx, z = this.#zoom;
             ctx.save();
-            const {x, y} = this.#drawOffset();
-            if(this.#zoom !== 1) ctx.scale(1 / this.#zoom, 1 / this.#zoom); // Cancel the zoom, the scroll and the shake
-            ctx.translate(x, y);
-            this.#screenDraw = true;
+            if(moved){
+                // Drawn where the world point position + (1 - parallax) * scroll is drawn: moved by a part of the
+                // scrolling, in whole pixels of the camera. The scroll counted from the top left corner the camera
+                // has without zoom: zoomed, a parallax 0 decor is zoomed around the center of the camera.
+                const {width, height} = this.#dimensions;
+                const shift = (factor, scroll, size) => Math.round((1 - factor) * (scroll * z + size / 2 * (1 - z))) / z;
+                const dx = shift(parallax.x, this.#scroll.x, width), dy = shift(parallax.y, this.#scroll.y, height);
+                ctx.translate(dx, dy);
+                const view = this._view;
+                this.#objectView = {...view, x: view.x - dx, y: view.y - dy};
+            } else {
+                const {x, y} = this.#drawOffset();
+                if(z !== 1) ctx.scale(1 / z, 1 / z); // Cancel the zoom, the scroll and the shake
+                ctx.translate(x, y);
+                this.#objectView = {x: 0, y: 0, ...this.#dimensions, zoom: 1};
+            }
             try {
                 el._processDraw(this);
             } finally {
-                this.#screenDraw = false;
+                this.#objectView = null;
                 ctx.restore();
             }
         } finally {
@@ -881,7 +903,7 @@ class Camera {
      * camera while an object in screen space is drawn)
      */
     _isInView(x,y,width,height){
-        const view = this.#screenDraw ? {x: 0, y: 0, ...this.#dimensions} : this._view; // The shake moves the part of the world seen
+        const view = this._drawView; // The shake moves the part of the world seen
         return((x+width>view.x)&&(x<view.x+view.width)&&
         (y+height>view.y)&&(y<view.y+view.height));
     }

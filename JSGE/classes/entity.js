@@ -1,7 +1,7 @@
 import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity, checkSpace, checkParallax, parallaxJSON } from "./options.js";
 import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
 import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf, blockedContact } from "./shapes.js";
 import { checkAnchor, sameSpace, placeEntity, anchorJSON } from "./anchor.js";
@@ -38,6 +38,7 @@ class Entity {
     #visible = true; // false: updated but not drawn
     #opacity = 1;
     #space = 'world'; // 'screen': position in pixels of the camera, not moved by its scrolling (see space)
+    #parallax = {x: 1, y: 1}; // Part of the scrolling the entity follows (see parallax), other than 1: decor
     #gravity = null; // {axis, force}: pull added each update to #fallSpeed, null: no gravity
     #maxFallSpeed = null; // Highest #fallSpeed, null: no limit
     #fallSpeed = 0; // Speed along the gravity (pixels per frame, < 0 against it: jump)
@@ -115,6 +116,9 @@ class Entity {
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
      * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera and the
      *   entity does not move with the scrolling (HUD), without blocking, gravity nor collisions (see space)
+     * @param {number|object} options.parallax - Part of the scrolling of the camera the entity follows: a number or {x, y}
+     *   (default 1: moves with the world; 0: stays in place, 0.5: far decor, 1.5: foreground). Other than 1, the entity
+     *   is a decor: without blocking, gravity nor collisions (see parallax)
      * @param {boolean} options.autoUpdate - Update the entity automatically when it is drawn (default true)
      * @param {string} options.name - Name of the entity (default null)
      * @param {Array} assigns - Array of objects holding your own properties / methods, e.g. player life, damage function... (optional)
@@ -126,7 +130,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'anchor'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'parallax', 'anchor'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -155,7 +159,7 @@ class Entity {
             gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, onLand: this.onLand, onUpdate: this.onUpdate,
+            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, parallax: this.parallax, onLand: this.onLand, onUpdate: this.onUpdate,
             group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, shape: this.shape, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
@@ -192,6 +196,7 @@ class Entity {
             visible: this.visible,
             opacity: this.opacity,
             space: this.#space,
+            parallax: parallaxJSON(this.#parallax),
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
             shape: this.#shape,
@@ -269,7 +274,7 @@ class Entity {
      * @returns {boolean} true when the entity touches such an obstacle
      */
     dropThrough(){
-        if(!this.physic || this.#blockedAt === null || this.#space === 'screen') return false;
+        if(!this.physic || this.#blockedAt === null || this.#decor) return false;
         const box = Entity.#hitBox(this);
         const touching = (rect) => rect.left <= box.right && rect.right >= box.left && rect.top <= box.bottom && rect.bottom >= box.top;
         let found = false;
@@ -509,7 +514,7 @@ class Entity {
         this.#carryRiders();
         if(this.sprite.animate) this.#updateAnimationFrame();
         this.#movedInGrids();
-        if(this.physic && this.#space === 'world'){ // No collision in screen space
+        if(this.physic && !this.#decor){ // No collision in screen space nor for a decor (parallax)
             this.#checkEntityCollision();
             this.#checkElementCollision();
             this.#checkGroupCollision();
@@ -603,7 +608,7 @@ class Entity {
     }
     // Apply the gravity: a move of its own, after the velocity, on the gravity axis
     #fall(){
-        if(!this.physic || !this.#gravity || this.#space === 'screen'){
+        if(!this.physic || !this.#gravity || this.#decor){
             this.#grounded = false;
             this.#setStandingOn(null);
             return;
@@ -630,7 +635,7 @@ class Entity {
     #move(axis, delta, ignore = null, nested = false){
         this.#lastBlockers = [];
         if(!delta) return false;
-        if(!this.physic || this.#blockedAt === null || this.#space === 'screen'){
+        if(!this.physic || this.#blockedAt === null || this.#decor){
             this.position[axis] += delta;
             return false;
         }
@@ -786,7 +791,7 @@ class Entity {
     #carryRiders(){
         const from = this.#carriedFrom;
         this.#carriedFrom = {x: this.position.x, y: this.position.y};
-        if(this.#space === 'screen'){ // Carries nothing: the world entities standing on it fall
+        if(this.#decor){ // Carries nothing: the world entities standing on it fall
             [...this.#riders].forEach((rider)=>rider.#setStandingOn(null));
             return;
         }
@@ -1271,6 +1276,28 @@ class Entity {
             console.warn(`[JSGE] Entity.space: ${child.constructor.name}${child.name ? ` "${child.name}"` : ''} of the other space set free from entity${this.name ? ` "${this.name}"` : ''}`);
             child.anchor = null;
         });
+    }
+    /**
+     * Part of the scrolling of the camera the entity follows, {x, y} (set a number or {x, y}): 1 (default) moves
+     * with the world, 0 stays in place on the screen (sky), between 0 and 1 a far decor (mountains), above 1 a
+     * foreground passing in front faster. The position stays in world coordinates: the entity is drawn moved by
+     * (1 - parallax) times the scrolling. Other than 1 the entity is a decor: not blocked, without gravity, it
+     * collides with nothing and the world objects do not see it. Ignored in screen space.
+     */
+    get parallax(){
+        return {...this.#parallax};
+    }
+    set parallax(parallax){
+        this.#parallax = checkParallax(parallax);
+        if(this.#decor){
+            this.#setStandingOn(null);
+            this.#grounded = false;
+            this.#fallSpeed = 0;
+        }
+    }
+    // Not part of the world: in screen space or with a parallax (blocks nothing, collides with nothing, no gravity)
+    get #decor(){
+        return this.#space === 'screen' || this.#parallax.x !== 1 || this.#parallax.y !== 1;
     }
     /** Entities and particle emitters anchored to this entity (read only, a new array each time) */
     get children(){

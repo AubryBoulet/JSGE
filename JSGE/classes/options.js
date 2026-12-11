@@ -199,6 +199,32 @@ function checkSpace(space) {
 }
 
 /**
+ * Check a parallax factor: a number >= 0 (same factor on both axes) or {x, y}. 1: moves with the world, 0: does not
+ * move with the scrolling (sky), between 0 and 1: far decor, > 1: foreground. Returns {x, y}.
+ */
+function checkParallax(parallax) {
+    const valid = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    if (valid(parallax)) return {x: parallax, y: parallax};
+    if (parallax !== null && typeof parallax === 'object' && valid(parallax.x) && valid(parallax.y)) return {x: parallax.x, y: parallax.y};
+    throw new Error('Invalid parallax, must be a number >= 0 or {x, y} of numbers >= 0');
+}
+/**
+ * Parallax {x, y} for an export: a number when both factors are the same
+ */
+function parallaxJSON(parallax) {
+    return parallax.x === parallax.y ? parallax.x : {x: parallax.x, y: parallax.y};
+}
+/**
+ * The object is drawn apart from the world (internal use): in screen space, with a parallax other than 1 or repeated.
+ * It blocks nothing, collides with nothing and has no gravity.
+ */
+function isDecorLayer(el) {
+    if (el?.space === 'screen' || el?.repeat) return true;
+    const parallax = el?.parallax;
+    return !!parallax && (parallax.x !== 1 || parallax.y !== 1);
+}
+
+/**
  * Copy of a value for a clone: plain objects and arrays are copied (deeply), anything else is kept as it is
  * (functions, entities, sprites, other class instances: a reference to the player stays the same player)
  * @param {*} value
@@ -239,4 +265,4 @@ function compact(object) {
 }
 
 export { deprecate, checkOpacity, applyOptions, checkOptions, deprecatedAlias, checkName, isJSONValue, exportAssigns, compact, copyState, cloneState, checkGroup,
-    defineObjectMeta, setTemplate, copyMeta, checkOneWay, checkSpace };
+    defineObjectMeta, setTemplate, copyMeta, checkOneWay, checkSpace, checkParallax, parallaxJSON, isDecorLayer };

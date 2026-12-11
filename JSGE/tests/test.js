@@ -5593,5 +5593,108 @@ await test('save', async () => {
     Save.onError = null;
 });
 
+await test('parallax', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const red = () => rectSprite(10, 10, 'red');
+    // ---- Options, export, clone
+    const el = GameElement.create({ sprite: red(), parallax: 0.5, repeat: 'x' });
+    check('parallax : option nombre -> {x, y}', JSON.stringify(el.parallax) === '{"x":0.5,"y":0.5}' && el.repeat === 'x');
+    el.parallax = { x: 0, y: 1 };
+    check('parallax : {x, y}, getter copie', JSON.stringify(el.parallax) === '{"x":0,"y":1}' && (el.parallax.x = 3, el.parallax.x === 0));
+    check('parallax : vérifié', throws(() => { el.parallax = -1; }).includes('parallax') && throws(() => { el.parallax = { x: 1 }; }).includes('parallax') &&
+        throws(() => { el.repeat = 'z'; }).includes('repeat') && throws(() => Entity.create({ sprite: red(), parallax: 'a' })).includes('parallax'));
+    const ent = Entity.create({ sprite: red(), parallax: 0.3 });
+    const map = TileMap.create({ tileset: Sprite.create({ dimensions: { width: 10, height: 10 }, tiles: { width: 10, height: 10 } }), columns: 2, rows: 2, parallax: { x: 0.2, y: 0 } });
+    check('parallax : toJSON', JSON.stringify(el.toJSON().parallax) === '{"x":0,"y":1}' && el.toJSON().repeat === 'x' && ent.toJSON().parallax === 0.3 &&
+        JSON.stringify(map.toJSON().parallax) === '{"x":0.2,"y":0}' && GameElement.create({ sprite: red() }).toJSON().parallax === 1 && GameElement.create({ sprite: red() }).toJSON().repeat === null,
+        JSON.stringify([el.toJSON(), ent.toJSON().parallax, map.toJSON().parallax]));
+    check('parallax : clone', JSON.stringify(el.clone().parallax) === '{"x":0,"y":1}' && el.clone().repeat === 'x' && ent.clone().parallax.x === 0.3);
+
+    // ---- Drawing: moved by (1 - parallax) * scroll
+    const c = makeCanvas(100, 50, 'parallax : dessin');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 50 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const sky = GameElement.create({ sprite: red(), position: { x: 20, y: 10 }, parallax: 0, elevation: 0 });
+    const hills = GameElement.create({ sprite: red(), position: { x: 60, y: 10 }, parallax: 0.5, elevation: 0 });
+    const ground = GameElement.create({ sprite: red(), position: { x: 60, y: 30 }, elevation: 0 });
+    scene.add(sky); scene.add(hills); scene.add(ground);
+    const draw = () => frame(cam, () => scene.draw(cam));
+    cam.scrollX(40);
+    await draw();
+    check('parallax : 0 ne bouge pas', eq(px(c, 21, 11), RED) && eq(px(c, 29, 19), RED) && eq(px(c, 31, 11), BLACK), `${px(c, 21, 11)}`);
+    check('parallax : 0.5 à mi-vitesse', eq(px(c, 41, 11), RED) && eq(px(c, 39, 11), BLACK) && eq(px(c, 51, 11), BLACK), `${px(c, 41, 11)}`);
+    check('parallax : 1 avec le monde', eq(px(c, 21, 31), RED) && eq(px(c, 31, 31), BLACK));
+    cam.scrollX(1000);
+    await draw();
+    check('parallax : 0 reste dans la vue (culling décalé)', eq(px(c, 21, 11), RED) && eq(px(c, 21, 31), BLACK));
+    const fore = GameElement.create({ sprite: red(), position: { x: 140, y: 30 }, parallax: 2, elevation: 0 });
+    scene.add(fore);
+    cam.scrollX(0, 'absolute'); cam.scrollX(60);
+    await draw();
+    check('parallax : 2, premier plan plus rapide', eq(px(c, 21, 31), RED) && eq(px(c, 19, 31), BLACK) && eq(px(c, 81, 31), BLACK) && eq(px(c, 1, 31), RED), `${px(c, 21, 31)} ${px(c, 81, 31)}`);
+    scene.remove(fore);
+
+    // ---- Zoom: a parallax 0 decor zoomed around the center of the camera
+    const cz = makeCanvas(100, 50, 'parallax : zoom');
+    const camZ = Camera.create({ canvas: cz, dimensions: { width: 100, height: 50 }, backgroundColor: '#000', zoom: 2 });
+    const zScene = Scene.create();
+    zScene.add(GameElement.create({ sprite: red(), position: { x: 45, y: 20 }, parallax: 0, elevation: 0 }));
+    await frame(camZ, () => zScene.draw(camZ));
+    check('parallax : 0 zoomé autour du centre', eq(px(cz, 41, 16), RED) && eq(px(cz, 58, 33), RED) && eq(px(cz, 38, 25), BLACK) && eq(px(cz, 62, 25), BLACK),
+        `${px(cz, 41, 16)} ${px(cz, 58, 33)} ${px(cz, 38, 25)}`);
+    camZ.scrollX(300);
+    await frame(camZ, () => zScene.draw(camZ));
+    check('parallax : 0 zoomé, ne bouge pas au scroll', eq(px(cz, 41, 16), RED) && eq(px(cz, 38, 25), BLACK));
+
+    // ---- Repeat
+    const cr = makeCanvas(100, 50, 'parallax : repeat');
+    const camR = Camera.create({ canvas: cr, dimensions: { width: 100, height: 50 }, backgroundColor: '#000' });
+    const rScene = Scene.create();
+    const band = GameElement.create({ sprite: rectSprite(20, 10, 'red', 'blue'), position: { x: 5, y: 10 }, parallax: 0.5, repeat: 'x', angle: 90 });
+    rScene.add(band);
+    camR.scrollX(1000); camR.scrollY(3);
+    await frame(camR, () => rScene.draw(camR));
+    // Moved by 500 in x (multiple of 20: same pattern as without scroll), 1.5 rounded to 2 in y: band from y 9 to 18
+    check('repeat x : bande sur toute la largeur, sans rotation', eq(px(cr, 6, 9), RED) && eq(px(cr, 16, 9), BLUE) && eq(px(cr, 2, 9), BLUE) && eq(px(cr, 86, 17), RED) && eq(px(cr, 99, 9), BLUE) &&
+        eq(px(cr, 50, 6), BLACK) && eq(px(cr, 50, 19), BLACK), `${px(cr, 6, 9)} ${px(cr, 2, 9)} ${px(cr, 50, 19)} ${px(cr, 50, 6)}`);
+    band.repeat = 'both';
+    await frame(camR, () => rScene.draw(camR));
+    check('repeat both : toute la vue', eq(px(cr, 6, 1), RED) && eq(px(cr, 16, 48), BLUE) && eq(px(cr, 90, 30), RED), `${px(cr, 6, 1)} ${px(cr, 16, 48)}`);
+    band.repeat = 'y'; band.rotate(0, { relative: false }); camR.scrollX(0, 'absolute');
+    await frame(camR, () => rScene.draw(camR));
+    check('repeat y : colonne', eq(px(cr, 6, 1), RED) && eq(px(cr, 6, 48), RED) && eq(px(cr, 30, 30), BLACK), `${px(cr, 6, 1)} ${px(cr, 30, 30)}`);
+
+    // ---- Tile map with a parallax: cells in view moved
+    const tiles = Sprite.create({ dimensions: { width: 10, height: 10 }, tiles: { width: 10, height: 10 } });
+    tiles.ctx.fillStyle = '#f00'; tiles.ctx.fillRect(0, 0, 10, 10);
+    const back = TileMap.create({ tileset: tiles, columns: 3, rows: 1, parallax: 0, position: { x: 0, y: 30 } });
+    back.fill(0);
+    const ct = makeCanvas(100, 50, 'parallax : tilemap');
+    const camT = Camera.create({ canvas: ct, dimensions: { width: 100, height: 50 }, backgroundColor: '#000' });
+    const tScene = Scene.create(); tScene.add(back);
+    camT.scrollX(500);
+    await frame(camT, () => tScene.draw(camT));
+    check('parallax : tilemap dessinée et décalée', eq(px(ct, 1, 31), RED) && eq(px(ct, 29, 39), RED) && eq(px(ct, 31, 31), BLACK), `${px(ct, 1, 31)} ${px(ct, 31, 31)}`);
+
+    // ---- Decors: no blocking, no gravity, no collision
+    const cp = makeCanvas(100, 50, 'parallax : décor');
+    const camP = Camera.create({ canvas: cp, dimensions: { width: 100, height: 50 }, backgroundColor: '#000' });
+    const pScene = Scene.create();
+    const floor = GameElement.create({ sprite: rectSprite(100, 10, 'red'), position: { x: 0, y: 40 }, parallax: 0.5 });
+    const coin = GameElement.create({ sprite: red(), position: { x: 50, y: 0 }, group: 'coin', repeat: 'x' });
+    const blocker = TileMap.create({ tileset: tiles, columns: 10, rows: 1, parallax: 0.9, position: { x: 0, y: 45 } });
+    blocker.fill(0);
+    pScene.add(floor); pScene.add(coin); pScene.add(blocker);
+    const hits = [];
+    const hero = Entity.create({ sprite: rectSprite(8, 8, 'blue'), physic: true, blockedAt: 1, position: { x: 50, y: 0 }, gravity: { y: 2 }, collidesWith: ['coin'], onCollision: () => hits.push(1) });
+    const cloud = Entity.create({ sprite: rectSprite(8, 8, 'blue'), physic: true, blockedAt: 1, position: { x: 50, y: 0 }, gravity: { y: 2 }, parallax: 0.5 });
+    pScene.add(hero); pScene.add(cloud);
+    for (let i = 0; i < 12; i++) await frame(camP, () => pScene.draw(camP));
+    check('parallax : élément / tilemap décor ne bloquent pas', hero.position.y > 50 && !hero.grounded, JSON.stringify(hero.position));
+    check('repeat : pas de collision de groupe', hits.length === 0);
+    check('parallax : entité décor sans gravité', cloud.position.y === 0 && !cloud.grounded, JSON.stringify(cloud.position));
+    check('parallax : décors hors des obstacles', !camP._obstacles?.includes?.(floor) && !camP._obstacles?.includes?.(blocker));
+});
+
 window.__results = results;
 window.__done = true;

@@ -82,22 +82,24 @@ function drawBounds(obj, x, y, width, height) {
  * @param {object} obj - Entity or GameElement
  * @param {object} dimension - Part of the image to draw {x, y, width, height}
  * @param {object} position - Where to draw it in the world {x, y, width, height} (scale included)
+ * @param {boolean} turn - Apply the rotation of the object (default true, false: a repeated copy)
  */
-function drawSprite(camera, obj, dimension, position) {
-    const bounds = drawBounds(obj, position.x, position.y, position.width, position.height);
+function drawSprite(camera, obj, dimension, position, turn = true) {
+    const angle = turn ? obj.angle : 0;
+    const bounds = angle ? drawBounds(obj, position.x, position.y, position.width, position.height) : position;
     if (!camera._isInView(bounds.x, bounds.y, bounds.width, bounds.height))
         return;
     if (FrameStats.enabled) FrameStats.countDrawn(obj.constructor.jsonType === 'Entity' ? 'entities' : 'elements');
     const ctx = camera.cameraCtx;
     const opacity = obj.opacity ?? 1;
-    const transformed = obj.angle || obj.flippedX || obj.flippedY || opacity < 1;
+    const transformed = angle || obj.flippedX || obj.flippedY || opacity < 1;
     if (transformed) {
         ctx.save();
         if (opacity < 1) ctx.globalAlpha *= opacity;
-        if (obj.angle) {
+        if (angle) {
             const p = pivot(obj);
             ctx.translate(p.x, p.y);
-            ctx.rotate(obj.angle * Math.PI / 180);
+            ctx.rotate(angle * Math.PI / 180);
             ctx.translate(-p.x, -p.y);
         }
         if (obj.flippedX || obj.flippedY) {

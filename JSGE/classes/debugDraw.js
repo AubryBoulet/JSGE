@@ -8,6 +8,7 @@
 //   A collision shape other than the hitBox (a circle, a turned box) is drawn as it is; the hitBox, used for the
 //     blocking, is then also drawn dotted for the objects that block or are blocked.
 import { shapeOf } from "./shapes.js";
+import { isDecorLayer } from "./options.js";
 
 const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d' };
 
@@ -158,6 +159,8 @@ function drawHitboxes(ctx, view, objects, px = 1) {
  */
 function drawCameraHitboxes(camera, objects) {
     const { x, y, width, height, zoom } = camera._view, ctx = camera.cameraCtx;
+    // The decors drawn moved by a parallax or repeated block nothing and collide with nothing: no hitbox
+    objects = objects.filter((el) => el.space === 'screen' || !isDecorLayer(el));
     // Lines of one pixel of the camera whatever the zoom
     drawHitboxes(ctx, { left: x, top: y, right: x + width, bottom: y + height }, objects.filter((el) => el.space !== 'screen'), 1 / zoom);
     const screen = objects.filter((el) => el.space === 'screen');

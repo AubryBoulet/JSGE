@@ -1,5 +1,5 @@
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity, checkSpace, checkParallax, parallaxJSON } from "./options.js";
 import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
 import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf } from "./shapes.js";
 import { FrameStats } from "./frameStats.js";
@@ -21,6 +21,8 @@ class GameElement {
     #visible = true; // false: not drawn, still blocks and collides (invisible wall, trigger zone)
     #opacity = 1;
     #space = 'world'; // 'screen': position in pixels of the camera, not moved by its scrolling (see space)
+    #parallax = {x: 1, y: 1}; // Part of the scrolling the element follows (see parallax), other than 1: decor
+    #repeat = null; // Axes the sprite is repeated along to fill the view: "x", "y", "both" or null (see repeat)
     #scenes = new Set(); // Scenes in which this element has been placed
     #onUpdate = null;
     #group = null; // Kind of object ("spike", "coin"...): the entities list the groups they collide with
@@ -51,6 +53,11 @@ class GameElement {
      * @param {number} options.opacity - Opacity from 0 to 1 (default 1)
      * @param {string} options.space - "world" (default) or "screen": the position is in pixels of the camera and the
      *   element does not move with the scrolling (HUD); it blocks nothing and collides with nothing (see space)
+     * @param {number|object} options.parallax - Part of the scrolling of the camera the element follows: a number or
+     *   {x, y} (default 1: moves with the world; 0: stays in place, 0.5: far decor, 1.5: foreground). Other than 1, the
+     *   element is a decor: it blocks nothing and collides with nothing (see parallax)
+     * @param {string} options.repeat - Repeat the sprite along "x", "y" or "both" axes to fill the view (default null:
+     *   drawn once). A repeated element is a decor, drawn without its rotation (see repeat)
      * @param {object} options.position - Position in the world {x,y} (default {x:0,y:0})
      * @param {number} options.scale - Scale of the sprite (default 1)
      * @param {boolean} options.flippedX - Draw the sprite flipped horizontally (default false)
@@ -72,7 +79,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'space', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'shape', 'script', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'space', 'parallax', 'repeat', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'shape', 'script', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -93,7 +100,7 @@ class GameElement {
         options = checkOptions(options, 'GameElement');
         const base = {
             sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
-            visible: this.visible, opacity: this.opacity, space: this.space, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
+            visible: this.visible, opacity: this.opacity, space: this.space, parallax: this.parallax, repeat: this.repeat, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, shape: this.shape, script: this.script,
         };
@@ -116,6 +123,8 @@ class GameElement {
             visible: this.visible,
             opacity: this.opacity,
             space: this.#space,
+            parallax: parallaxJSON(this.#parallax),
+            repeat: this.#repeat,
             position: {x: this.position.x, y: this.position.y},
             scale: this.scale,
             flippedX: this.flippedX,
@@ -186,7 +195,21 @@ class GameElement {
         this.#drawElement(cam,dimension,position);
     }
     #drawElement(camera,dimension,position) {
-        drawSprite(camera, this, dimension, position);
+        if(!this.#repeat) return drawSprite(camera, this, dimension, position);
+        // Repeated: copies side by side from the copy before the view to the one after it, without rotation
+        const {width, height} = position;
+        if(!(width > 0) || !(height > 0)) return;
+        const view = camera._drawView;
+        const axis = (start, size, from, length) => {
+            const first = start + Math.floor((from - start) / size) * size;
+            return {first, count: Math.ceil((from + length - first) / size)};
+        };
+        const xs = this.#repeat !== 'y' ? axis(position.x, width, view.x, view.width) : {first: position.x, count: 1};
+        const ys = this.#repeat !== 'x' ? axis(position.y, height, view.y, view.height) : {first: position.y, count: 1};
+        for(let j = 0; j < ys.count; j++){
+            for(let i = 0; i < xs.count; i++)
+                drawSprite(camera, this, dimension, {x: xs.first + i * width, y: ys.first + j * height, width, height}, false);
+        }
     }
 
     /**
@@ -279,6 +302,32 @@ class GameElement {
     }
     get space() {
         return this.#space;
+    }
+    /**
+     * Part of the scrolling of the camera the element follows, {x, y} (set a number or {x, y}): 1 (default) moves
+     * with the world, 0 stays in place on the screen (sky), between 0 and 1 a far decor (mountains), above 1 a
+     * foreground passing in front faster. The position stays in world coordinates: the element is drawn moved by
+     * (1 - parallax) times the scrolling. Other than 1 the element is a decor: it blocks nothing and collides with
+     * nothing. Ignored in screen space.
+     */
+    set parallax(parallax) {
+        this.#parallax = checkParallax(parallax);
+    }
+    get parallax() {
+        return {...this.#parallax};
+    }
+    /**
+     * Repeat the sprite side by side to fill the view: "x" (a horizontal band: clouds, hills), "y" (a vertical band),
+     * "both" (the whole view: a sky, a pattern) or null (default: drawn once). The copies start from the position of
+     * the element, every width (or height) of the drawn sprite. A repeated element is a decor (it blocks nothing and
+     * collides with nothing) and is drawn without its rotation (the flips and the opacity are kept).
+     */
+    set repeat(repeat) {
+        if (repeat !== null && !['x', 'y', 'both'].includes(repeat)) throw new Error('Invalid repeat, must be "x", "y", "both" or null');
+        this.#repeat = repeat;
+    }
+    get repeat() {
+        return this.#repeat;
     }
     set position(position) {
         this.#position = position;

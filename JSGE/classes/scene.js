@@ -1,6 +1,6 @@
 import { GameElement } from "./element.js";
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName } from "./options.js";
+import { applyOptions, checkOptions, checkName, isDecorLayer } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 import { Time } from "./time.js";
 
@@ -149,7 +149,7 @@ class Scene {
         this.#elements.map(({el})=>el).forEach((el)=>{
             const box = (el instanceof GameElement || el?.constructor?.jsonType === 'Entity') ? el.hitBox : null;
             if(!box) return; // Gadgets, tile maps, emitters... are not checked
-            if(el.space === 'screen'){ this.#outside.delete(el); return; } // The bounds are in the world
+            if(isDecorLayer(el)){ this.#outside.delete(el); return; } // The bounds are in the world (screen space, parallax: not checked)
             const out = box.right <= x || box.left >= x + width || box.bottom <= y || box.top >= y + height;
             if(!out){ this.#outside.delete(el); return; }
             if(this.#outside.has(el)) return; // Already reported (kept by onLeaveBounds, or a GameElement)

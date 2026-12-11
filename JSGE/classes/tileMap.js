@@ -1,6 +1,6 @@
 import { Sprite } from "./sprites.js";
 import { Camera } from "./camera.js";
-import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity } from "./options.js";
+import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity, checkParallax, parallaxJSON } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 import { findPath, Navigation, FlowField } from "./pathfinding.js";
 
@@ -150,6 +150,7 @@ class TileMap {
     #navigation = new Navigation(this, () => this.#layers); // Passability cache of findPath
     #name = null;
     #smoothing = false;
+    #parallax = { x: 1, y: 1 }; // Part of the scrolling the map follows (see parallax), other than 1: decor
     static jsonType = 'TileMap'; // Type written in the exported scenes
 
     // Use TileMap.create()
@@ -170,6 +171,9 @@ class TileMap {
      * @param {number} options.scale - Scale of the tiles (default 1)
      * @param {boolean} options.smoothing - Smooth the tiles drawn scaled, when the camera smoothing is on too (default
      *   false: sharp tiles, without the lines a smoothed tile edge leaves between two tiles)
+     * @param {number|object} options.parallax - Part of the scrolling of the camera the map follows: a number or {x, y}
+     *   (default 1: moves with the world; 0.5: far decor, 1.5: foreground). Other than 1, the map is a decor: it
+     *   blocks nothing (see parallax)
      * @param {object[]} options.layers - The layers, from the bottom one: [{name, tileset, visible, opacity, tiles}],
      *   see addLayer (default: one empty layer)
      * @param {string} options.name - Name of the map (default null)
@@ -181,7 +185,7 @@ class TileMap {
         if (assigns && !Array.isArray(assigns))
             throw new Error('Error creating tile map, assigns must be an Array of objects');
         const map = new TileMap(options.tileset, options.columns, options.rows);
-        applyOptions(map, options, ['position', 'scale', 'smoothing', 'script', 'name'], 'TileMap', ['tileset', 'columns', 'rows', 'layers']);
+        applyOptions(map, options, ['position', 'scale', 'smoothing', 'parallax', 'script', 'name'], 'TileMap', ['tileset', 'columns', 'rows', 'layers']);
         const layers = options.layers ?? [{}];
         if (!Array.isArray(layers)) throw new Error('TileMap.create: layers must be an array of layer options');
         layers.forEach((layer, i) => {
@@ -209,6 +213,7 @@ class TileMap {
             position: { x: this.#position.x, y: this.#position.y },
             scale: this.#scale,
             smoothing: this.#smoothing,
+            parallax: parallaxJSON(this.#parallax),
             layers: this.#layers.map((layer) => layer.toJSON()),
             assigns: exportAssigns(this, 'TileMap'),
         });
@@ -501,7 +506,7 @@ class TileMap {
         const cellWidth = this.cellWidth, cellHeight = this.cellHeight;
         if (!(cellWidth > 0) || !(cellHeight > 0)) return;
         // Cells in view only
-        const { x: scrollX, y: scrollY, width, height } = cam._view; // Part of the world seen (scroll, zoom, shake)
+        const { x: scrollX, y: scrollY, width, height } = cam._drawView; // Part of the world seen (scroll, zoom, shake, parallax)
         const left = Math.max(0, Math.floor((scrollX - this.#position.x) / cellWidth));
         const top = Math.max(0, Math.floor((scrollY - this.#position.y) / cellHeight));
         const right = Math.min(this.#columns - 1, Math.floor((scrollX + width - this.#position.x) / cellWidth));
@@ -570,6 +575,17 @@ class TileMap {
         if (typeof smoothing !== 'boolean') throw new Error('Invalid smoothing, must be a boolean');
         this.#smoothing = smoothing;
     }
+
+    /**
+     * Part of the scrolling of the camera the map follows, {x, y} (set a number or {x, y}): 1 (default) moves with
+     * the world, between 0 and 1 a far decor (a background of tiles), above 1 a foreground passing in front faster.
+     * The position stays in world coordinates: the map is drawn moved by (1 - parallax) times the scrolling. Other
+     * than 1 the map is a decor: it blocks no entity.
+     */
+    set parallax(parallax) {
+        this.#parallax = checkParallax(parallax);
+    }
+    get parallax() { return { ...this.#parallax }; }
 
     // Getters
     get tileset() { return this.#tileset; }
