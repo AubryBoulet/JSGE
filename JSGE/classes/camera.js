@@ -629,7 +629,7 @@ class Camera {
         if(list.length < Camera._gridMin) return list;
         let grid = this.#grids.get(group);
         if(!grid){
-            grid = new SpatialGrid(list, (obj) => obj.hitBox);
+            grid = new SpatialGrid(list, (obj) => obj._collisionBounds ?? obj.hitBox); // The whole collision shape (a turned box is bigger)
             this.#grids.set(group, grid);
         }
         return grid.query(box);
@@ -642,7 +642,7 @@ class Camera {
     /** An object of a group moved during the frame (internal use): its place in the spatial grid of its group */
     _objectMoved(obj){
         const grid = this.#grids.get(obj?.group);
-        if(grid?.has(obj)) grid.move(obj, obj.hitBox);
+        if(grid?.has(obj)) grid.move(obj, obj._collisionBounds ?? obj.hitBox);
     }
     get _frameId(){
         return this.#frameId;

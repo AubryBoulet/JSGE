@@ -2,7 +2,8 @@ import {Sprite} from './sprites.js'
 import {Camera} from './camera.js'
 import {GameElement} from './element.js'
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
-import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
+import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
+import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf, blockedContact } from "./shapes.js";
 import { checkAnchor, sameSpace, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
 import { FlowField } from "./pathfinding.js";
@@ -25,8 +26,9 @@ class Entity {
     #name = null;
     #blockedAt = null; // Lowest elevation blocking the entity, null: never blocked
     #blocked = {left: false, right: false, top: false, bottom: false}; // Sides stopped by an obstacle during the last update
-    #blockers = new Set(); // Elements that stopped the entity during the last update (their onCollision is called)
-    #blockingEntities = new Set(); // Entities that stopped this one during its last update (count as a collision)
+    #blockers = new Map(); // Elements that stopped the entity during the last update -> side of the entity stopped (their onCollision is called)
+    #blockingEntities = new Map(); // Entities that stopped this one during its last update -> side stopped (count as a collision)
+    #shape = 'box'; // Collision shape for the overlaps (see shape), the blocking uses the hitBox
     #contact = false; // An onCollision was called for it during its last update (debug drawing of the hitboxes)
     #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
     #plane = 0; // Entities block each other only on the same plane
@@ -97,7 +99,9 @@ class Entity {
      * @param {string} options.group - Kind of object, e.g. "slime" (default null, see group)
      * @param {string[]} options.collidesWith - Groups of the entities and elements it collides with, e.g. ["slime", "coin"]
      *   (default [], needs physic, see collidesWith)
-     * @param {Function} options.onCollision - Called while the entity touches an object of these groups: onCollision(entity, other) (default null)
+     * @param {Function} options.onCollision - Called while the entity touches an object of these groups: onCollision(entity, other, contact) (default null)
+     * @param {string} options.shape - Collision shape for the overlaps: "box" (default, the hitbox turning with the angle),
+     *   "fixedBox" (the hitBox: only its center follows the rotation) or "circle" (inscribed in the hitbox), see shape
      * @param {Function} options.onUpdate - Behaviour of the entity, called at the start of each update (before it moves):
      *   onUpdate(entity) (default null, see onUpdate)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
@@ -120,7 +124,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'script', 'name', 'space', 'anchor'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'anchor'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -150,7 +154,7 @@ class Entity {
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, onLand: this.onLand, onUpdate: this.onUpdate,
-            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, script: this.script,
+            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, shape: this.shape, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
     }
@@ -188,6 +192,7 @@ class Entity {
             space: this.#space,
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
+            shape: this.#shape,
             anchor: this.#anchorJSON(),
             assigns: exportAssigns(this, 'Entity'),
         });
@@ -655,7 +660,8 @@ class Entity {
         this.#lastBlockers = blockers;
         if(blocked){
             this.#blocked[axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top')] = true;
-            blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).add(owner));
+            const side = axis === 'x' ? (forward ? 'right' : 'left') : (forward ? 'bottom' : 'top');
+            blockers.forEach((owner)=>(owner instanceof Entity ? this.#blockingEntities : this.#blockers).set(owner, side));
         }
         return blocked;
     }
@@ -759,13 +765,11 @@ class Entity {
             if(!(el instanceof Entity) && !(el instanceof GameElement)) {console.error('Invalid physics object'); return};
             if(FrameStats.enabled) FrameStats.tests++;
             // Check if the entity is colliding with another entity or element (an entity blocking the other one touches it)
-            if(Entity.#isColliding(this, el) || (el instanceof Entity && (this.#blockingEntities.has(el) || el.#blockingEntities.has(this)))) {
-                // Collision detected!
-                if(onCollision && typeof onCollision === 'function') {
-                    this.#contact = true;
-                    if(FrameStats.enabled) FrameStats.contacts++;
-                    FrameStats.script(onCollision, el);
-                }
+            const contact = this.#touching(el);
+            if(contact && onCollision && typeof onCollision === 'function') {
+                this.#contact = true;
+                if(FrameStats.enabled) FrameStats.contacts++;
+                FrameStats.script(onCollision, el, contact);
             }
         })
     }
@@ -785,8 +789,9 @@ class Entity {
         const tested = new Set([this]); // An object can be in the scenes of several cameras
         // Objects near it (1 pixel around: an entity stopped by another one touches it), see Camera._groupCandidates
         const near = () => {
-            const box = Entity.#hitBox(this);
-            return { left: box.left - 1, right: box.right + 1, top: box.top - 1, bottom: box.bottom + 1 };
+            const box = this._collisionBounds, hit = Entity.#hitBox(this);
+            return { left: Math.min(box.left, hit.left) - 1, right: Math.max(box.right, hit.right) + 1,
+                top: Math.min(box.top, hit.top) - 1, bottom: Math.max(box.bottom, hit.bottom) + 1 };
         };
         for(const [cam] of this.#cameras){
             for(const group of this.#collidesWith){
@@ -798,13 +803,11 @@ class Entity {
                     // Removed during this frame (a coin picked up by another entity...)
                     if(other instanceof Entity ? other.#destroyed : !other._inScene) continue;
                     if(FrameStats.enabled) FrameStats.tests++;
-                    const touching = Entity.#isColliding(this, other) || (other instanceof Entity
-                        ? this.#blockingEntities.has(other) || other.#blockingEntities.has(this)
-                        : this.#blockers.has(other));
-                    if(!touching) continue;
+                    const contact = this.#touching(other);
+                    if(!contact) continue;
                     this.#contact = true;
                     if(FrameStats.enabled) FrameStats.contacts++;
-                    FrameStats.script(this.#onCollision, this, other);
+                    FrameStats.script(this.#onCollision, this, other, contact);
                     if(this.#destroyed) return; // Destroyed by its own collision
                     // The callback may have moved it (sent back somewhere...) or other objects: the objects near it now,
                     // after this one in the group (the order of the group stays the order of the tests)
@@ -826,33 +829,27 @@ class Entity {
     // Elements overlapping the entity, or that stopped it during this update (see blockedAt)
     #checkElementCollision(){
         const tested = new Set(); // An element can be visible by several cameras
-        const touch = (elem)=>{
-            if(tested.has(elem)) return;
+        const touch = (elem, contact)=>{
             tested.add(elem);
             if(!elem.onCollision || !elem._inScene) return; // No callback or removed from its scenes during this frame
             this.#contact = true;
             if(FrameStats.enabled) FrameStats.contacts++;
-            FrameStats.script(elem.onCollision, this, elem);
+            FrameStats.script(elem.onCollision, this, elem, contact);
         };
         this.#cameras.forEach((frameId, cam)=>{
             cam._visibleElements.forEach((elem)=>{
-                if(FrameStats.enabled && elem.onCollision) FrameStats.tests++;
-                if(Entity.#isColliding(this, elem) || this.#blockers.has(elem)) touch(elem);
+                if(!elem.onCollision || tested.has(elem)) return;
+                if(FrameStats.enabled) FrameStats.tests++;
+                const contact = this.#touching(elem);
+                if(contact) touch(elem, contact);
             });
         });
-        this.#blockers.forEach(touch); // Out of the view
+        this.#blockers.forEach((side, elem)=>{ if(!tested.has(elem)) touch(elem, blockedContact(side)); }); // Out of the view
     }
     // Hitbox in world coordinates: the current animation hitbox if any, the tile of an element, the whole sprite
     // otherwise, moved by the rotation (see rotation.js)
     static #hitBox(obj){
-        const anim = obj.currentAnimation;
-        const size = obj._frame ?? obj.sprite; // GameElement: its tile or its whole sprite
-        return moveBox(obj, {
-            left: obj.position.x + (anim ? anim.frameHitBox.startWidth * obj.scale : 0),
-            right: obj.position.x + (anim ? anim.frameHitBox.endWidth * obj.scale : size.width * obj.scale),
-            top: obj.position.y + (anim ? anim.frameHitBox.startHeight * obj.scale : 0),
-            bottom: obj.position.y + (anim ? anim.frameHitBox.endHeight * obj.scale : size.height * obj.scale)
-        });
+        return hitBoxOf(obj);
     }
     // Hitbox in world coordinates {left, right, top, bottom} (internal use: Scene bounds)
     /**
@@ -866,9 +863,52 @@ class Entity {
     // An onCollision was called for it during its last update; destroyed (internal use: debug drawing)
     get _contact(){ return this.#contact; }
     get _destroyed(){ return this.#destroyed; }
-    static #isColliding(a, b){
-        const A = Entity.#hitBox(a), B = Entity.#hitBox(b);
-        return A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top;
+    // Contact with another object, or null: their shapes overlap, or one stopped the other during its last update
+    // (depth 0, normal of the side stopped). The normal points toward this entity.
+    #touching(other){
+        const contact = contactOf(this, other);
+        if(contact) return contact;
+        if(other instanceof Entity){
+            const side = this.#blockingEntities.get(other);
+            if(side) return blockedContact(side);
+            const otherSide = other.#blockingEntities.get(this);
+            if(otherSide) return blockedContact(otherSide, false);
+            return null;
+        }
+        const side = this.#blockers.get(other);
+        return side ? blockedContact(side) : null;
+    }
+    /**
+     * Collision shape for the overlaps (onCollision, overlaps()): "box" (default) is the hitbox turning with the angle
+     * around the origin (at angle 0, the hitBox); "fixedBox" is the hitBox itself, keeping its size and orientation
+     * (only its center follows the rotation); "circle" is the circle inscribed in the hitbox (a ball, a bullet). The
+     * blocking (blockedAt, elevation) always uses the hitBox.
+     */
+    get shape(){
+        return this.#shape;
+    }
+    set shape(shape){
+        this.#shape = checkShape(shape);
+    }
+    /**
+     * The collision shape in world coordinates (read only, a new object each time): {type: "circle", x, y, radius} or
+     * {type: "box", points: [{x, y} x4]} (the corners, clockwise from the top left one before the rotation)
+     */
+    get collisionShape(){
+        return publicShape(shapeOf(this));
+    }
+    // Box holding the collision shape (internal use: spatial grids of the groups)
+    get _collisionBounds(){
+        return shapeBounds(shapeOf(this));
+    }
+    /**
+     * The collision shapes of this entity and of another entity or element overlap (touching is not overlapping)
+     * @param {Entity|GameElement} other
+     * @returns {boolean}
+     */
+    overlaps(other){
+        if(!(other instanceof Entity) && !(other instanceof GameElement)) throw new Error('Entity.overlaps: other must be an Entity or a GameElement');
+        return contactOf(this, other) !== null;
     }
 
     /**
@@ -1006,7 +1046,7 @@ class Entity {
         this.#group = checkGroup(group, 'Entity');
     }
     /**
-     * Groups of the entities and elements this entity collides with (array of strings, needs physic): onCollision(entity, other)
+     * Groups of the entities and elements this entity collides with (array of strings, needs physic): onCollision(entity, other, contact)
      * is called on each update while it overlaps one of them, or while one stops the other. The objects are looked for in
      * the scenes drawn by the cameras drawing this entity.
      */
@@ -1018,7 +1058,12 @@ class Entity {
         if(!Array.isArray(groups)) throw new Error('Invalid collidesWith, must be an array of group names');
         this.#collidesWith = [...new Set(groups.map((group)=>checkGroup(group, 'Entity')))];
     }
-    /** Called while the entity touches an object of the groups of collidesWith: callback(entity, other). null to remove it */
+    /**
+     * Called while the entity touches an object of the groups of collidesWith: callback(entity, other, contact). contact is
+     * {normal: {x, y}, depth}: normal is a unit vector pointing from the other object toward the entity (the way out),
+     * depth how far their shapes overlap (0 when one only stopped the other, normal then given by the side stopped).
+     * null to remove it
+     */
     get onCollision(){
         return this.#onCollision;
     }

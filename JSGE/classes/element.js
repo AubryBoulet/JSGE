@@ -1,6 +1,7 @@
 import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, defineObjectMeta, checkOneWay, checkOpacity, checkSpace } from "./options.js";
-import { normalizeAngle, checkOrigin, moveBox, drawSprite } from "./rotation.js";
+import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
+import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf } from "./shapes.js";
 import { FrameStats } from "./frameStats.js";
 
 class GameElement {
@@ -24,6 +25,7 @@ class GameElement {
     #onUpdate = null;
     #group = null; // Kind of object ("spike", "coin"...): the entities list the groups they collide with
     #destroyed = false; // destroy() removed it from its scenes: not drawn until it is added again
+    #shape = 'box'; // Collision shape for the overlaps (see shape), the blocking uses the hitBox
     static jsonType = 'GameElement'; // Type written in the exported scenes
 
     // Use GameElement.create()
@@ -55,7 +57,9 @@ class GameElement {
      * @param {boolean} options.flippedY - Draw the sprite flipped vertically (default false)
      * @param {number} options.angle - Rotation in degrees, clockwise (default 0, see rotate())
      * @param {object} options.origin - Rotation origin {x,y} in frame pixels (default null: center of the frame)
-     * @param {Function} options.onCollision - Called when an entity with physic collides with the element: onCollision(entity, element) (default null)
+     * @param {Function} options.onCollision - Called when an entity with physic collides with the element: onCollision(entity, element, contact) (default null)
+     * @param {string} options.shape - Collision shape for the overlaps: "box" (default, the hitbox turning with the angle),
+     *   "fixedBox" (the hitBox: only its center follows the rotation) or "circle" (inscribed in the hitbox), see shape
      * @param {string} options.group - Kind of object, e.g. "spike": entities whose collidesWith lists it collide with it (default null)
      * @param {Function} options.onUpdate - Behaviour of the element, called on each frame of the scene: onUpdate(element) (default null, see onUpdate)
      * @param {string} options.name - Name of the element (default null)
@@ -68,7 +72,7 @@ class GameElement {
             throw new Error('Error creating element, assigns must be an Array of objects');
         }
         const element = new GameElement(options);
-        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'space', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'script', 'name'], 'GameElement',
+        applyOptions(element, options, ['tile', 'elevation', 'plane', 'oneWay', 'visible', 'opacity', 'space', 'flippedX', 'flippedY', 'origin', 'onUpdate', 'group', 'shape', 'script', 'name'], 'GameElement',
             ['sprite', 'position', 'scale', 'onCollision', 'angle']);
         if (options.angle !== undefined) element.rotate(options.angle, { relative: false });
 
@@ -91,7 +95,7 @@ class GameElement {
             sprite: this.sprite, name: this.name, tile: this.tile, elevation: this.elevation, plane: this.plane, oneWay: this.oneWay,
             visible: this.visible, opacity: this.opacity, space: this.space, position: {x: this.position.x, y: this.position.y}, scale: this.scale,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, script: this.script,
+            onCollision: this.onCollision, onUpdate: this.onUpdate, group: this.group, shape: this.shape, script: this.script,
         };
         return cloneState(this, GameElement.create({...base, ...options}), assigns);
     }
@@ -119,6 +123,7 @@ class GameElement {
             angle: this.angle,
             origin: this.origin,
             group: this.group,
+            shape: this.#shape,
             assigns: exportAssigns(this, 'GameElement'),
         });
     }
@@ -375,9 +380,38 @@ class GameElement {
      * sprite, scaled, moved by the rotation
      */
     get hitBox(){
-        const frame = this._frame;
-        const {x, y} = this.#position;
-        return moveBox(this, {left: x, right: x + frame.width * this.#scale, top: y, bottom: y + frame.height * this.#scale});
+        return hitBoxOf(this);
+    }
+    /**
+     * Collision shape for the overlaps with the entities (onCollision, overlaps()): "box" (default) is the hitbox turning
+     * with the angle around the origin (at angle 0, the hitBox); "fixedBox" is the hitBox itself (only its center follows
+     * the rotation); "circle" is the circle inscribed in the hitbox. The blocking (elevation) always uses the hitBox.
+     */
+    get shape(){
+        return this.#shape;
+    }
+    set shape(shape){
+        this.#shape = checkShape(shape);
+    }
+    /**
+     * The collision shape in world coordinates (read only, a new object each time): {type: "circle", x, y, radius} or
+     * {type: "box", points: [{x, y} x4]}
+     */
+    get collisionShape(){
+        return publicShape(shapeOf(this));
+    }
+    // Box holding the collision shape (internal use: spatial grids of the groups)
+    get _collisionBounds(){
+        return shapeBounds(shapeOf(this));
+    }
+    /**
+     * The collision shapes of this element and of an entity or another element overlap (touching is not overlapping)
+     * @param {Entity|GameElement} other
+     * @returns {boolean}
+     */
+    overlaps(other){
+        if(!other || (other.constructor?.jsonType !== 'Entity' && !(other instanceof GameElement))) throw new Error('GameElement.overlaps: other must be an Entity or a GameElement');
+        return contactOf(this, other) !== null;
     }
     // True while the element is placed in at least one scene
     get _inScene(){

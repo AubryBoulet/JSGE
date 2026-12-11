@@ -1207,11 +1207,13 @@ await test('rotation', async () => {
     await frame(cam, () => scene.draw(cam));
     check('rotation rendu : culling sur la zone tournée', eq(px(c, 55, 50), RED), JSON.stringify(px(c, 55, 50)));
 
-    // ---- Hitbox: unchanged around the center, moved around another origin
+    // ---- Hitbox (shape fixedBox: the former behavior): unchanged around the center, moved around another origin
     const hits = (a, b) => { let n = 0; a.addColisionWithEntity(b, () => n++); a.update(); return n; };
-    const spin = Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45 });
-    check('rotation hitbox : rotation sur son centre, hitbox inchangée', hits(spin, Entity.create({ sprite: rectSprite(10, 10), position: { x: 11, y: 0 } })) === 0 &&
-        hits(Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45 }), Entity.create({ sprite: rectSprite(10, 10), position: { x: 9, y: 0 } })) === 1);
+    const spin = Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45, shape: 'fixedBox' });
+    check('rotation hitbox : rotation sur son centre, hitbox inchangée (fixedBox)', hits(spin, Entity.create({ sprite: rectSprite(10, 10), position: { x: 11, y: 0 } })) === 0 &&
+        hits(Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45, shape: 'fixedBox' }), Entity.create({ sprite: rectSprite(10, 10), position: { x: 9, y: 0 } })) === 1);
+    check('rotation hitbox : box tourne avec l\'angle (défaut)', hits(Entity.create({ sprite: rectSprite(10, 10), physic: true, angle: 45 }), Entity.create({ sprite: rectSprite(10, 10), position: { x: 11, y: 0 } })) === 1 &&
+        JSON.stringify(Entity.create({ sprite: rectSprite(10, 10), angle: 45 }).hitBox) === '{"left":0,"right":10,"top":0,"bottom":10}');
     const arm = () => Entity.create({ sprite: rectSprite(10, 10), physic: true, origin: { x: 0, y: 0 }, angle: 180 }); // Box moved to -10..0
     check('rotation hitbox : déplacée autour d\'un autre origin', hits(arm(), Entity.create({ sprite: rectSprite(4, 4), position: { x: -6, y: -6 } })) === 1 &&
         hits(arm(), Entity.create({ sprite: rectSprite(4, 4), position: { x: 4, y: 4 } })) === 0);
@@ -4755,6 +4757,156 @@ await test('display', async () => {
         check('display : réglage invalide du projet refusé', bad.includes('Project.load: display') && bad.includes('Invalid display mode'), bad);
     } finally {
         frameEl.remove();
+    }
+});
+
+// ---------------------------------------------------------------- Collision shapes (box turning, fixedBox, circle) and contacts
+await test('collision shapes', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
+    const ent = (w, h, options = {}) => Entity.create({ sprite: rectSprite(w, h), ...options });
+    const el = (w, h, options = {}) => GameElement.create({ sprite: rectSprite(w, h), ...options });
+
+    // Options, export, copies
+    check('formes : box par défaut, invalides refusées', ent(10, 10).shape === 'box' && el(10, 10).shape === 'box' &&
+        throws(() => ent(10, 10, { shape: 'oval' })).includes('Invalid shape') && throws(() => { el(10, 10).shape = null; }).includes('Invalid shape'));
+    const ball = ent(10, 10, { shape: 'circle', name: 'ball' });
+    check('formes : clone et toJSON', ball.clone().shape === 'circle' && ball.toJSON().shape === 'circle' && el(4, 4, { shape: 'fixedBox' }).clone().shape === 'fixedBox' &&
+        el(4, 4, { shape: 'fixedBox' }).toJSON().shape === 'fixedBox');
+    const sprite = rectSprite(10, 10); sprite.name = 'square';
+    const scene0 = Scene.create({ name: 's' });
+    scene0.add(Entity.create({ sprite, name: 'a', shape: 'circle' })); scene0.add(Entity.create({ sprite, name: 'b' })); scene0.add(GameElement.create({ sprite, name: 'c', shape: 'fixedBox' }));
+    const json = Project.create({ sprites: [sprite], scenes: [scene0] }).toJSON();
+    const objects = json.scenes[0].objects;
+    check('formes : export du projet (défaut retiré)', objects[0].shape === 'circle' && !('shape' in objects[1]) && objects[2].shape === 'fixedBox', JSON.stringify(objects));
+    const loaded = await Project.load(json, {});
+    check('formes : relu par le projet', loaded.scenes[0].get('a').shape === 'circle' && loaded.scenes[0].get('b').shape === 'box' && loaded.scenes[0].get('c').shape === 'fixedBox');
+
+    // collisionShape
+    const plain = ent(20, 10, { position: { x: 5, y: 7 } }).collisionShape;
+    check('formes : boîte sans angle = hitBox', plain.type === 'box' && JSON.stringify(plain.points) === '[{"x":5,"y":7},{"x":25,"y":7},{"x":25,"y":17},{"x":5,"y":17}]', JSON.stringify(plain));
+    const round = ent(20, 10, { position: { x: 5, y: 7 }, shape: 'circle', scale: 2 }).collisionShape;
+    check('formes : cercle inscrit dans la hitbox (échelle)', round.type === 'circle' && round.x === 25 && round.y === 17 && round.radius === 10, JSON.stringify(round));
+    const turned = el(40, 20, { position: { x: 30, y: 40 }, angle: 90 }); // Center 50,50: 90° -> x 40-60, y 30-70
+    const pts = turned.collisionShape.points;
+    check('formes : boîte tournée de 90°', near(pts[0].x, 60) && near(pts[0].y, 30) && near(pts[2].x, 40) && near(pts[2].y, 70) &&
+        near(turned._collisionBounds.left, 40) && near(turned._collisionBounds.bottom, 70) && JSON.stringify(turned.hitBox) === '{"left":30,"right":70,"top":40,"bottom":60}', JSON.stringify(pts));
+    const fixed = el(40, 20, { position: { x: 30, y: 40 }, angle: 90, shape: 'fixedBox' });
+    check('formes : fixedBox = hitBox', JSON.stringify(fixed.collisionShape.points.map((p) => [p.x, p.y])) === '[[30,40],[70,40],[70,60],[30,60]]');
+    const anim = Sprite.create({ dimensions: { width: 40, height: 20 }, animations: { column: 2, row: 1, list: [{ name: 'idle', start: 0, end: 0, hitBox: { startWidth: 4, endWidth: 16, startHeight: 2, endHeight: 18 } }] } });
+    const animated = Entity.create({ sprite: anim, currentAnimation: 'idle', shape: 'circle' }).collisionShape;
+    check('formes : cercle de la hitbox d\'animation', animated.x === 10 && animated.y === 10 && animated.radius === 6, JSON.stringify(animated));
+
+    // overlaps
+    const at = (x, y, options) => ent(10, 10, { position: { x, y }, ...options });
+    check('formes : cercles en diagonale ne se touchent pas (les boîtes oui)', !at(0, 0, { shape: 'circle' }).overlaps(at(8, 8, { shape: 'circle' })) && at(0, 0).overlaps(at(8, 8)) &&
+        at(0, 0, { shape: 'circle' }).overlaps(at(6, 6, { shape: 'circle' })));
+    check('formes : cercle et coin d\'une boîte', !at(0, 0, { shape: 'circle' }).overlaps(at(9, 9)) && at(9, 9).overlaps(at(0, 0)) && !at(9, 9).overlaps(at(0, 0, { shape: 'circle' })) &&
+        at(0, 0, { shape: 'circle' }).overlaps(at(8, 2)) && at(0, 0, { shape: 'circle' }).overlaps(el(2, 2, { position: { x: 4, y: 4 } })));
+    check('formes : se toucher n\'est pas se chevaucher', !at(0, 0).overlaps(at(10, 0)) && !at(0, 0, { shape: 'circle' }).overlaps(at(10, 0, { shape: 'circle' })) &&
+        !at(0, 0, { shape: 'circle' }).overlaps(at(10, 0)));
+    const diamond = () => at(0, 0, { angle: 45 }); // Center 5,5, corners 7.07 away
+    check('formes : boîte tournée (losange)', diamond().overlaps(at(11, 0)) && !at(0, 0, { angle: 45, shape: 'fixedBox' }).overlaps(at(11, 0)) &&
+        !diamond().overlaps(ent(4, 4, { position: { x: 9, y: 9 } })) && at(0, 0, { angle: 45, shape: 'fixedBox' }).overlaps(ent(4, 4, { position: { x: 9, y: 9 } })) &&
+        diamond().overlaps(ent(4, 4, { position: { x: 8, y: 8 } })), '');
+    check('formes : deux boîtes tournées', diamond().overlaps(at(13, 0, { angle: 45 })) && !diamond().overlaps(at(15, 0, { angle: 45 })) &&
+        diamond().overlaps(at(10, 10, { angle: 45, shape: 'circle' })) === (Math.hypot(10, 10) < 7.0710678 + 5));
+    check('formes : cercle dans une boîte tournée', diamond().overlaps(ent(2, 2, { position: { x: 4, y: 4 }, shape: 'circle' })) &&
+        el(10, 10, { angle: 30 }).overlaps(at(0, 0, { shape: 'circle' })));
+    check('formes : overlaps refuse autre chose', throws(() => at(0, 0).overlaps({})).includes('overlaps') && throws(() => el(2, 2).overlaps(null)).includes('overlaps'));
+    check('formes : boîte sans surface ne touche rien', !ent(10, 10, { scale: 0, position: { x: 2, y: 2 }, angle: 10 }).overlaps(at(0, 0)) &&
+        !ent(10, 10, { scale: 0, position: { x: 2, y: 2 }, shape: 'circle' }).overlaps(at(0, 0)));
+
+    // Contacts given to onCollision
+    const c = makeCanvas(200, 100, 'formes : contacts');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    try {
+        const run = async (mover, others) => {
+            const scene = Scene.create();
+            const contacts = [];
+            mover.physic = true;
+            mover.collidesWith = ['target'];
+            mover.onCollision = (self, other, contact) => contacts.push({ other, contact });
+            others.forEach((other) => { other.group = 'target'; scene.add(other); });
+            scene.add(mover);
+            await frame(cam, () => scene.draw(cam));
+            scene.remove(mover); others.forEach((o) => scene.remove(o));
+            return contacts;
+        };
+        let got = await run(at(0, 0), [at(8, 0)]);
+        check('contact : boîtes, normale vers l\'entité, profondeur', got.length === 1 && got[0].contact.normal.x === -1 && got[0].contact.normal.y === 0 && got[0].contact.depth === 2,
+            JSON.stringify(got.map((g) => g.contact)));
+        got = await run(at(0, 0), [at(1, 7)]);
+        check('contact : boîtes, axe le moins profond', got[0]?.contact.normal.y === -1 && got[0].contact.depth === 3, JSON.stringify(got.map((g) => g.contact)));
+        got = await run(at(0, 0, { shape: 'circle' }), [at(6, 6, { shape: 'circle' })]);
+        const n = got[0]?.contact.normal;
+        check('contact : cercles en diagonale', got.length === 1 && near(n.x, -Math.SQRT1_2) && near(n.y, -Math.SQRT1_2) && near(got[0].contact.depth, 10 - Math.hypot(6, 6)),
+            JSON.stringify(got.map((g) => g.contact)));
+        got = await run(at(0, 0, { shape: 'circle' }), [el(10, 10, { position: { x: 8, y: 0 }, elevation: 0 })]);
+        check('contact : cercle contre la face d\'un élément', got.length === 1 && near(got[0].contact.normal.x, -1) && near(got[0].contact.normal.y, 0) && near(got[0].contact.depth, 2),
+            JSON.stringify(got.map((g) => g.contact)));
+        got = await run(at(4, 1, { shape: 'circle' }), [ent(20, 20, { position: { x: 0, y: 0 } })]); // Center 9,6: out through the top side
+        check('contact : centre du cercle dans la boîte', got.length === 1 && near(got[0].contact.normal.x, 0) && near(got[0].contact.normal.y, -1) && near(got[0].contact.depth, 11),
+            JSON.stringify(got.map((g) => g.contact)));
+        got = await run(at(0, 0, { angle: 45 }), [at(11, 0)]);
+        const d = got[0]?.contact;
+        check('contact : boîte tournée, normale unitaire', got.length === 1 && near(Math.hypot(d.normal.x, d.normal.y), 1) && d.normal.x < 0 && d.depth > 0, JSON.stringify(d));
+
+        // Blocked by an element (no overlap): depth 0, normal of the side stopped; the element gets the contact too
+        const scene = Scene.create();
+        const wallContacts = [];
+        const wall = el(10, 40, { position: { x: 30, y: 0 }, onCollision: (entity, element, contact) => wallContacts.push(contact) });
+        const walker = ent(10, 10, { position: { x: 15, y: 10 }, physic: true, blockedAt: 1, velocity: { x: 10, y: 0 }, shape: 'circle' });
+        scene.add(wall); scene.add(walker);
+        await frame(cam, () => scene.draw(cam));
+        check('contact : bloqué par un mur, profondeur 0', walker.position.x === 20 && wallContacts.length === 1 && wallContacts[0].depth === 0 &&
+            wallContacts[0].normal.x === -1 && wallContacts[0].normal.y === 0, JSON.stringify([walker.position, wallContacts]));
+        // Blocked by an entity (an obstacle of the group): seen from both sides
+        const scene2 = Scene.create();
+        const seen = [];
+        const block = ent(10, 40, { position: { x: 60, y: 0 }, elevation: 1, group: 'block', physic: true, collidesWith: ['runner'], onCollision: (s, o, contact) => seen.push(['block', contact]) });
+        const runner = ent(10, 10, { position: { x: 45, y: 10 }, physic: true, blockedAt: 1, velocity: { x: 10, y: 0 }, group: 'runner', collidesWith: ['block'],
+            onCollision: (s, o, contact) => seen.push(['runner', contact]) });
+        scene2.add(block); scene2.add(runner);
+        await frame(cam, () => scene2.draw(cam));
+        await frame(cam, () => scene2.draw(cam)); // The block is updated first: it sees the runner stopped at the next frame
+        const of = (who) => seen.find(([name]) => name === who)?.[1];
+        check('contact : bloqué par une entité, normales opposées', runner.position.x === 50 && of('runner')?.normal.x === -1 && of('runner').depth === 0 &&
+            of('block')?.normal.x === 1 && of('block').depth === 0, JSON.stringify(seen));
+        // Bounce: the velocity reflected on the normal
+        const v = { x: 3, y: 1 }, nn = got[0].contact.normal, dot = v.x * nn.x + v.y * nn.y;
+        check('contact : rebond v - 2(v·n)n sort de l\'objet', (v.x - 2 * dot * nn.x) * nn.x + (v.y - 2 * dot * nn.y) * nn.y > 0);
+
+        // Spatial grid of a group: a long turned bar reaches an object out of its hitBox
+        const gridMin = Camera._gridMin;
+        Camera._gridMin = 2;
+        try {
+            const scene3 = Scene.create();
+            const hit = [];
+            for (let i = 0; i < 6; i++) scene3.add(ent(4, 4, { position: { x: 150 + i * 6, y: 90 }, group: 'bars' }));
+            const bar = ent(100, 4, { position: { x: 50, y: 48 }, angle: 90, group: 'bars' }); // Vertical, x 98-102, y 0-100
+            scene3.add(bar);
+            const probe = ent(4, 4, { position: { x: 99, y: 5 }, physic: true, collidesWith: ['bars'], onCollision: (s, o) => hit.push(o) });
+            scene3.add(probe);
+            await frame(cam, () => scene3.draw(cam));
+            check('formes : grille des groupes avec la forme tournée', hit.length === 1 && hit[0] === bar && !(probe.hitBox.top < bar.hitBox.bottom && probe.hitBox.bottom > bar.hitBox.top &&
+                probe.hitBox.left < bar.hitBox.right && probe.hitBox.right > bar.hitBox.left), JSON.stringify([hit.length, bar.hitBox]));
+        } finally {
+            Camera._gridMin = gridMin;
+        }
+
+        // Debug drawing: the circle, not its box
+        const scene4 = Scene.create();
+        scene4.add(ent(40, 40, { position: { x: 20, y: 20 }, physic: true, shape: 'circle', sprite: rectSprite(40, 40, '#000') }));
+        Camera._debug.hitboxes = true;
+        try {
+            await frame(cam, () => scene4.draw(cam));
+            check('formes : debug dessine le cercle', !eq(px(c, 40, 20), BLACK) && eq(px(c, 21, 21), BLACK), `${px(c, 40, 20)} ${px(c, 21, 21)}`);
+        } finally {
+            Camera._debug.hitboxes = false;
+        }
+    } finally {
+        cam.deleteCamera(cam);
     }
 });
 

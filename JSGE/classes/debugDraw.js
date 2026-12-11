@@ -5,15 +5,44 @@
 //   GameElements: obstacle (elevation > 0) red, decor grey dashed.
 //   TileMaps: the blocking cells in view, red.
 //   One way objects (oneWay): dashed, the blocking side drawn thick.
-import { moveBox } from "./rotation.js";
+//   A collision shape other than the hitBox (a circle, a turned box) is drawn as it is; the hitBox, used for the
+//     blocking, is then also drawn dotted for the objects that block or are blocked.
+import { shapeOf } from "./shapes.js";
 
 const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d' };
 
-// Hitbox of a GameElement in the world (its tile or its whole sprite, scaled, moved by the rotation), like Entity
-function elementBox(el) {
-    const size = el._frame ?? el.sprite;
-    const { x, y } = el.position;
-    return moveBox(el, { left: x, right: x + size.width * el.scale, top: y, bottom: y + size.height * el.scale });
+// Collision shape other than the hitBox (a circle or a turned box), filled if asked; false when it is the hitBox
+function shape(ctx, px, el, color, { fill = false } = {}) {
+    const s = shapeOf(el);
+    if (s.type === 'box' && s.aligned) return false;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = px;
+    ctx.beginPath();
+    if (s.type === 'circle') {
+        if (!(s.radius > 0)) return true;
+        ctx.arc(s.x, s.y, Math.max(0, s.radius - px / 2), 0, Math.PI * 2);
+    } else {
+        s.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+    }
+    ctx.stroke();
+    if (fill) {
+        ctx.globalAlpha = 0.3;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+    }
+    return true;
+}
+// The hitBox dotted (blocking box under a collision shape)
+function dotted(ctx, px, rect, color) {
+    const width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (!(width > 0) || !(height > 0)) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = px;
+    ctx.setLineDash([px, 3 * px]);
+    ctx.strokeRect(rect.left + px / 2, rect.top + px / 2, width - px, height - px);
+    ctx.setLineDash([]);
 }
 function side(ctx, box, name) {
     ctx.beginPath();
@@ -64,19 +93,30 @@ function drawHitboxes(ctx, view, objects, px = 1) {
         if (kind === 'Entity') {
             if (el._destroyed) continue;
             const rect = el.hitBox;
-            if (!inView(rect)) continue;
+            const bounds = el._collisionBounds ?? rect;
+            if (!inView(rect) && !inView(bounds)) continue;
             const color = el.elevation !== null ? COLORS.obstacle : el.physic ? COLORS.physic : COLORS.entity;
-            box(ctx, px, rect, color, { oneWay: el.elevation !== null ? el.oneWay : null, fill: el._contact });
+            if (shape(ctx, px, el, color, { fill: el._contact })) {
+                if (el.elevation !== null || (el.physic && el.blockedAt !== null)) dotted(ctx, px, rect, color);
+            } else {
+                box(ctx, px, rect, color, { oneWay: el.elevation !== null ? el.oneWay : null, fill: el._contact });
+            }
             const blocked = el.blocked;
             ctx.strokeStyle = COLORS.blocked;
             ctx.lineWidth = 2 * px;
             for (const name of ['left', 'right', 'top', 'bottom']) if (blocked[name]) side(ctx, rect, name);
         } else if (kind === 'GameElement') {
             if (!el._inScene) continue;
-            const rect = elementBox(el);
-            if (!inView(rect)) continue;
+            const rect = el.hitBox;
+            const bounds = el._collisionBounds ?? rect;
+            if (!inView(rect) && !inView(bounds)) continue;
             const obstacle = el.elevation > 0;
-            box(ctx, px, rect, obstacle ? COLORS.element : COLORS.decor, { dashed: !obstacle, oneWay: obstacle ? el.oneWay : null });
+            const color = obstacle ? COLORS.element : COLORS.decor;
+            if (shape(ctx, px, el, color)) {
+                if (obstacle) dotted(ctx, px, rect, color);
+            } else {
+                box(ctx, px, rect, color, { dashed: !obstacle, oneWay: obstacle ? el.oneWay : null });
+            }
         } else if (kind === 'TileMap') {
             // Blocking cells of every plane (elevation > 0)
             for (const cell of el._obstaclesIn(view.left, view.top, view.right, view.bottom, Number.MIN_VALUE, undefined))
