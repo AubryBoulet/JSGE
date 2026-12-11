@@ -1,4 +1,6 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save, Gadget } from "../jsge.js";
+import JSGE from "../jsge.js";
+import { Gadget as GadgetModule } from "../classes/gadget.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
 
 const results = [];
@@ -932,6 +934,12 @@ await test('textArea', async () => {
     t._update();
     check('Text : révélé après 9 appels', t.revealed);
     cam.deleteCamera(cam);
+});
+
+// ---------------------------------------------------------------- Gadget exported by jsge.js (base class of Button, TextArea and custom gadgets)
+await test('gadget export', async () => {
+    check('Gadget exported by jsge.js', Gadget === GadgetModule && JSGE.Gadget === Gadget);
+    check('Button and TextArea extend it', Button.prototype instanceof Gadget && TextArea.prototype instanceof Gadget);
 });
 
 // ---------------------------------------------------------------- Gadget padding

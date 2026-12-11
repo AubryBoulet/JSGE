@@ -17,8 +17,9 @@ import { Light } from "./classes/light.js";
 import { Time } from "./classes/time.js";
 import { Display } from "./classes/display.js";
 import { Save } from "./classes/save.js";
+import { Gadget } from "./classes/gadget.js";
 
-export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound, Input, Light, Time, Display, Save };
+export { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound, Input, Light, Time, Display, Save, Gadget };
 
-const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound, Input, Light, Time, Display, Save };
+const JSGE = { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, Text, ParticleEmitter, Project, TileMap, Sound, Input, Light, Time, Display, Save, Gadget };
 export default JSGE;
