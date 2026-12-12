@@ -5,12 +5,13 @@
 //   GameElements: obstacle (elevation > 0) red, decor grey dashed.
 //   TileMaps: the blocking cells in view, red; a slope (Sprite tiles slopes) as its solid part.
 //   One way objects (oneWay): dashed, the blocking side drawn thick.
+//   Paths: the line followed, a dot on each point, the first one bigger.
 //   A collision shape other than the hitBox (a circle, a turned box) is drawn as it is; the hitBox, used for the
 //     blocking, is then also drawn dotted for the objects that block or are blocked.
 import { shapeOf } from "./shapes.js";
 import { isDecorLayer } from "./options.js";
 
-const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d' };
+const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d', path: '#5ce0a0' };
 
 // Collision shape other than the hitBox (a circle or a turned box), filled if asked; false when it is the hitBox
 function shape(ctx, px, el, color, { fill = false } = {}) {
@@ -78,6 +79,19 @@ function side(ctx, box, name) {
     else { ctx.moveTo(right, top); ctx.lineTo(right, bottom); }
     ctx.stroke();
 }
+// A path: its line, a dot on each point, the first one bigger
+function path(ctx, px, el) {
+    ctx.strokeStyle = ctx.fillStyle = COLORS.path;
+    ctx.lineWidth = px;
+    ctx.beginPath();
+    el._line.points.forEach(({ x, y }, i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    el.points.forEach(({ x, y }, i) => {
+        ctx.beginPath();
+        ctx.arc(x, y, (i ? 2 : 4) * px, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
 // A box: outline (dashed for decor and one way objects), the blocking side of a one way object thick, filled if asked.
 // px: size of a pixel of the canvas in the world (lines of 1 pixel whatever the zoom)
 function box(ctx, px, rect, color, { dashed = false, oneWay = null, fill = false } = {}) {
@@ -104,7 +118,7 @@ function box(ctx, px, rect, color, { dashed = false, oneWay = null, fill = false
  * Draw the hitboxes of objects, in world coordinates (the context transform goes from the world to the canvas)
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} view - Part of the world drawn {left, top, right, bottom}
- * @param {object[]} objects - Entities, GameElements, TileMaps (others are ignored)
+ * @param {object[]} objects - Entities, GameElements, TileMaps, Paths (others are ignored)
  * @param {number} px - Size of a pixel of the canvas in the world (1 / zoom)
  */
 function drawHitboxes(ctx, view, objects, px = 1) {
@@ -142,6 +156,8 @@ function drawHitboxes(ctx, view, objects, px = 1) {
             } else {
                 box(ctx, px, rect, color, { dashed: !obstacle, oneWay: obstacle ? el.oneWay : null });
             }
+        } else if (kind === 'Path') {
+            path(ctx, px, el);
         } else if (kind === 'TileMap') {
             // Blocking cells of every plane (elevation > 0)
             for (const cell of el._obstaclesIn(view.left, view.top, view.right, view.bottom, Number.MIN_VALUE, undefined)) {

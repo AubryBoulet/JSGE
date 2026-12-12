@@ -11,6 +11,7 @@ import { Button } from "./button.js";
 import { TextArea } from "./textArea.js";
 import { ParticleEmitter } from "./particleEmitter.js";
 import { TileMap } from "./tileMap.js";
+import { Path } from "./path.js";
 import { Gadget } from "./gadget.js";
 import { checkOptions, applyOptions, setTemplate } from "./options.js";
 
@@ -18,7 +19,10 @@ import { checkOptions, applyOptions, setTemplate } from "./options.js";
 const GADGET_TYPES = ['Button', 'TextArea'];
 
 // Classes that can be placed in an exported scene, by their jsonType
-const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap, Light };
+const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap, Light, Path };
+
+// Default options of the path followed by an entity (see Entity path)
+const PATH_DEFAULTS = { speed: 1, mode: 'once', wait: 0, relative: false };
 
 // Callback options of each type: exported as handler names
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
@@ -32,6 +36,7 @@ const CALLBACKS = {
     ParticleEmitter: [],
     TileMap: [],
     Light: ['onUpdate'],
+    Path: [],
 };
 
 // Options holding an image path: relative to the JSON file
@@ -340,6 +345,7 @@ class Project {
                     if (blanks) {
                         removeDefaults(obj, blanks.get(obj.type, el instanceof TileMap ? el.tileset : el.sprite), ['sprite', 'tileset', 'columns', 'rows', 'layers']);
                         if (el instanceof TileMap) removeLayerDefaults(obj);
+                        if (el instanceof Entity && obj.path) removeDefaults(obj.path, PATH_DEFAULTS);
                     }
                     const json = this.#exportObject(obj.type, el, obj);
                     if (el.script && json.script === undefined) json.script = el.script;
@@ -598,20 +604,21 @@ class Project {
         const objects = sceneJSON.objects ?? [];
         if (!Array.isArray(objects))
             throw new Error(`Project.load: scenes[${index}].objects must be an array`);
-        const anchors = [];
+        const links = [];
         objects.forEach((objJSON, i) => {
             const where = `scenes[${index}].objects[${i}]${objJSON?.name ? ` ("${objJSON.name}")` : ''}`;
             try {
-                const { obj, zOrder, anchor } = this.#createObject(this.#withTemplate(objJSON), where);
+                const { obj, zOrder, anchor, path } = this.#createObject(this.#withTemplate(objJSON), where);
                 scene.add(obj, zOrder);
-                if (anchor) anchors.push({ obj, anchor, where });
+                if (anchor || path) links.push({ obj, anchor, path, where });
             } catch (error) {
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
         });
-        anchors.forEach(({ obj, anchor, where }) => {
+        links.forEach(({ obj, anchor, path, where }) => {
             try {
                 this.#setAnchor(obj, anchor, scene);
+                this.#setPath(obj, path, scene);
             } catch (error) {
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
@@ -702,9 +709,17 @@ class Project {
                 throw new Error('anchor must be {to: name of an entity, offset, flip, rotate, destroyWithParent}');
         }
         delete options.anchor;
+        // The path followed is given by its name too (see #setPath); the one given to fromTemplate replaces it
+        let path = null;
+        if (type === 'Entity' && options.path !== undefined && options.path !== null && extra.path === undefined) {
+            path = options.path;
+            if (typeof path !== 'object' || Array.isArray(path) || typeof path.to !== 'string')
+                throw new Error('path must be {to: name of a path, speed, mode, wait, relative}');
+        }
+        if (type === 'Entity') delete options.path;
         const obj = allAssigns.length ? cls.create({ ...options, ...extra }, allAssigns, { overwrite: true }) : cls.create({ ...options, ...extra });
         if (template !== null) setTemplate(obj, template);
-        return { obj, zOrder, anchor };
+        return { obj, zOrder, anchor, path };
     }
     // Anchor an object to the entity named in its JSON: in its scene first, else in the other scenes
     #setAnchor(obj, anchor, scene) {
@@ -713,21 +728,33 @@ class Project {
         if (!parent) throw new Error(`anchor: entity "${anchor.to}" not found`);
         obj.anchor = { ...anchor, to: parent };
     }
+    // Make an entity follow the path named in its JSON: in its scene first, else in the other scenes
+    #setPath(obj, path, scene) {
+        if (!path) return;
+        for (const from of [scene, ...this.#scenes]) {
+            const to = from?._items.find(({ el }) => el instanceof Path && el.name === path.to)?.el;
+            if (!to) continue;
+            obj.path = { ...path, to };
+            return;
+        }
+        throw new Error(`path: path "${path.to}" not found`);
+    }
     /**
      * Create an object from a template of the project (see templates), added to no scene: scene.add(obj).
      * Its template stays in obj.template (the object is written as the template and its differences by toJSON).
      * @param {string} name - Name of the template
      * @param {object} options - Options of the create() of its type replacing the ones of the template, e.g. {position: {x, y}}
      * @param {Array} assigns - Objects whose properties replace the state (assigns) of the template, e.g. [{life: 10}]
-     * @returns {Entity|GameElement|Button|TextArea|ParticleEmitter|TileMap|Light}
+     * @returns {Entity|GameElement|Button|TextArea|ParticleEmitter|TileMap|Light|Path}
      */
     fromTemplate(name, options, assigns) {
         options = checkOptions(options, 'Project.fromTemplate');
         if (assigns !== undefined && assigns !== null && !Array.isArray(assigns))
             throw new Error('Project.fromTemplate: assigns must be an Array of objects');
         try {
-            const { obj, anchor } = this.#createObject({ ...this.#templateJSON(name), template: name }, `template "${name}"`, options, assigns ?? []);
+            const { obj, anchor, path } = this.#createObject({ ...this.#templateJSON(name), template: name }, `template "${name}"`, options, assigns ?? []);
             this.#setAnchor(obj, anchor, null);
+            this.#setPath(obj, path, null);
             return obj;
         } catch (error) {
             throw new Error(`Project.fromTemplate: ${error.message}`);

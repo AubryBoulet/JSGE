@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save, Gadget } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save, Gadget, Path } from "../jsge.js";
 import JSGE from "../jsge.js";
 import { Gadget as GadgetModule } from "../classes/gadget.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
@@ -2021,7 +2021,7 @@ await test('clone', async () => {
     const land = () => {};
     const slime = Entity.create({ sprite: sheet, name: 'slime', currentAnimation: 'walk', position: { x: 10, y: 20 }, scale: 2, physic: true, blockedAt: 1,
         elevation: 1, plane: 2, gravity: { y: 0.5 }, maxFallSpeed: 6, velocity: { x: 1, y: 0 }, flippedX: true, angle: 90, origin: { x: 5, y: 5 },
-        opacity: 0.5, onUpdate: patrol, onLand: land }, [{ steps: 0, path: [{ x: 1 }, { x: 2 }], stats: { life: 3 }, target: fox, hit() { this.stats.life--; } }]);
+        opacity: 0.5, onUpdate: patrol, onLand: land }, [{ steps: 0, route: [{ x: 1 }, { x: 2 }], stats: { life: 3 }, target: fox, hit() { this.stats.life--; } }]);
     const scene = Scene.create();
     scene.add(slime);
     slime.addColisionWithEntity(fox, () => {});
@@ -2031,11 +2031,11 @@ await test('clone', async () => {
         copy.blockedAt === 1 && copy.elevation === 1 && copy.plane === 2 && copy.gravity.y === 0.5 && copy.maxFallSpeed === 6 && copy.velocity.x === 1 &&
         copy.flippedX && copy.angle === 90 && copy.origin.x === 5 && copy.opacity === 0.5);
     check('clone : handlers copiés', copy.onUpdate === patrol && copy.onLand === land);
-    check('clone : état copié en profondeur', copy.steps === 3 && copy.path !== slime.path && copy.path[1] !== slime.path[1] && copy.path[1].x === 2 &&
+    check('clone : état copié en profondeur', copy.steps === 3 && copy.route !== slime.route && copy.route[1] !== slime.route[1] && copy.route[1].x === 2 &&
         copy.stats !== slime.stats);
     copy.hit();
-    copy.path.push({ x: 9 });
-    check('clone : état indépendant', copy.stats.life === 2 && slime.stats.life === 3 && slime.path.length === 2);
+    copy.route.push({ x: 9 });
+    check('clone : état indépendant', copy.stats.life === 2 && slime.stats.life === 3 && slime.route.length === 2);
     check('clone : références gardées (entités, fonctions)', copy.target === fox && copy.hit === slime.hit);
     check('clone : objets à part (position, vitesse)', copy.position !== slime.position && copy.velocity !== slime.velocity);
     check('clone : animation depuis sa première image', copy.currentAnimation.animationName === 'walk' && copy.currentAnimation.currentFrame === 0 && slime.currentAnimation.currentFrame > 0,
@@ -2045,7 +2045,7 @@ await test('clone', async () => {
     // Options and assigns replace the copied values
     const big = slime.clone({ position: { x: 70, y: 5 }, name: 'boss', scale: 3 }, [{ stats: { life: 10 }, steps: 0 }]);
     check('clone : options et assigns remplacent la copie', big.position.x === 70 && big.name === 'boss' && big.scale === 3 && big.stats.life === 10 && big.steps === 0 &&
-        big.path.length === 2 && slime.name === 'slime');
+        big.route.length === 2 && slime.name === 'slime');
     check('clone : arguments validés', throws(() => slime.clone(3)) && throws(() => slime.clone({}, { life: 1 })));
     // A cycle in the state stays a cycle
     const node = { name: 'a' }; node.self = node;
@@ -5694,6 +5694,196 @@ await test('parallax', async () => {
     check('repeat : pas de collision de groupe', hits.length === 0);
     check('parallax : entité décor sans gravité', cloud.position.y === 0 && !cloud.grounded, JSON.stringify(cloud.position));
     check('parallax : décors hors des obstacles', !camP._obstacles?.includes?.(floor) && !camP._obstacles?.includes?.(blocker));
+});
+
+// ---------------------------------------------------------------- Path: the object, and the entities following it
+await test('path', async () => {
+    const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+    const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+    const at = (p, x, y, e = 1e-6) => near(p.x, x, e) && near(p.y, y, e);
+
+    // ---- Geometry
+    const corner = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }];
+    const open = Path.create({ name: 'open', points: corner });
+    const middle = open.pointAt(120);
+    check('path : longueur', open.length === 150);
+    check('path : pointAt et angle', at(middle, 100, 20) && near(middle.angle, 90) && near(open.pointAt(100).angle, 90) && open.pointAt(99).angle === 0, JSON.stringify(middle));
+    check('path : pointAt limité aux extrémités', at(open.pointAt(-5), 0, 0) && at(open.pointAt(999), 100, 50));
+    const close = open.nearest({ x: 110, y: 30 });
+    check('path : nearest', at(close, 100, 30) && near(close.distance, 130) && near(close.gap, 10) && !('index' in close), JSON.stringify(close));
+    const closed = Path.create({ points: [...corner, { x: 0, y: 50 }], closed: true });
+    check('path : fermé, longueur et tours', closed.length === 300 && at(closed.pointAt(275), 0, 25) && at(closed.pointAt(310), 10, 0) && at(closed.pointAt(-10), 0, 10));
+    const byHand = Path.create({ points: [...corner, { x: 0, y: 50 }, { x: 0, y: 0 }], closed: true });
+    check('path : fermé à la main, pas de segment nul', byHand.length === 300 && byHand._line.points.length === 5);
+    const bend = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 0 }, { x: 150, y: 40 }];
+    const smooth = Path.create({ points: bend, smooth: true });
+    check('path : courbe passant par les points', bend.every((p) => smooth.nearest(p).gap < 1e-6) && smooth.length > Path.create({ points: bend }).length &&
+        smooth._line.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+    const turn = (path) => { // Biggest change of direction between two segments of the line
+        const l = path._line.points;
+        let max = 0;
+        for (let i = 2; i < l.length; i++) {
+            const a = Math.atan2(l[i - 1].y - l[i - 2].y, l[i - 1].x - l[i - 2].x), b = Math.atan2(l[i].y - l[i - 1].y, l[i].x - l[i - 1].x);
+            max = Math.max(max, Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))));
+        }
+        return max * 180 / Math.PI;
+    };
+    check('path : courbe sans angle vif', turn(smooth) < 30 && turn(Path.create({ points: bend })) > 60, String(turn(smooth)));
+    const ring = Path.create({ points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], smooth: true, closed: true });
+    check('path : courbe fermée', at(ring._line.points.at(-1), 0, 0) && ring.length > 400 && turn(ring) < 30, String(ring.length));
+    const still = Path.create({ points: [{ x: 5, y: 5 }, { x: 5, y: 5 }], smooth: true, closed: true });
+    check('path : longueur nulle', still.length === 0 && at(still.pointAt(10), 5, 5) && still.nearest({ x: 5, y: 8 }).gap === 3);
+    const points = open.points; points[0].x = 999;
+    check('path : points copiés, recalculés quand ils changent', open.points[0].x === 0 && (() => {
+        const p = Path.create({ points: corner }); p.length; p.points = [{ x: 0, y: 0 }, { x: 0, y: 7 }]; return p.length === 7; })());
+    check('path : validé', throws(() => Path.create({ points: [{ x: 0, y: 0 }] })) && throws(() => Path.create({ points: [{ x: 0, y: 0 }, { x: NaN, y: 0 }] })) &&
+        throws(() => Path.create({ closed: 1 })) && throws(() => Path.create({ smooth: 1 })) && throws(() => open.pointAt('a')) && throws(() => open.nearest(null)));
+    const copy = open.clone({ name: 'copy' }, [{ kind: 'rail' }]);
+    check('path : clone et export', copy.length === 150 && copy.kind === 'rail' && JSON.stringify(copy.toJSON()) ===
+        JSON.stringify({ name: 'copy', points: corner, closed: false, smooth: false, assigns: { kind: 'rail' } }), JSON.stringify(copy.toJSON()));
+    check('path : exporté par le module', JSGE.Path === Path);
+
+    // ---- Following
+    const c = makeCanvas(200, 100, 'path');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const box = rectSprite(10, 10, 'blue');
+    const center = (e) => ({ x: e.position.x + 5, y: e.position.y + 5 });
+    const put = (x, y, options = {}) => { const e = Entity.create({ sprite: box, position: { x: x - 5, y: y - 5 }, ...options }); scene.add(e); return e; };
+    const run = async (n = 1) => { for (let i = 0; i < n; i++) await frame(cam, () => scene.draw(cam)); };
+    const line = Path.create({ name: 'line', points: [{ x: 20, y: 20 }, { x: 60, y: 20 }] });
+    scene.add(line);
+    await run();
+    check('path : rien de dessiné en jeu', eq(px(c, 40, 20), BLACK));
+    Camera._debug.hitboxes = true;
+    await run();
+    const debug = px(c, 40, 20).some((v, i) => v !== BLACK[i]) || px(c, 40, 19).some((v, i) => v !== BLACK[i]);
+    Camera._debug.hitboxes = false;
+    check('path : dessiné en debug', debug);
+
+    let ends = 0;
+    const once = put(20, 20), loop = put(20, 20), pong = put(20, 20);
+    once.followPath(line, { speed: 10, onArrive: () => ends++ });
+    loop.path = { to: line, speed: 10, mode: 'loop' };
+    pong.followPath(line, { speed: 10, mode: 'pingpong' });
+    check('followPath Path : points restants avant le départ', once.followedPath.length === 2 && once.followedPath[1].x === 60);
+    await run(3);
+    check('followPath Path : avance', at(center(once), 50, 20) && once.pathDirection.x === 1);
+    await run(4); // End after 4 updates, then 3 more
+    check('mode once : arrêt, onArrive une fois', at(center(once), 60, 20) && ends === 1 && once.path === null && once.followedPath === null);
+    check('mode loop : retour direct au départ', at(center(loop), 30, 20), JSON.stringify(center(loop)));
+    check('mode pingpong : demi-tour', at(center(pong), 30, 20) && pong.pathDirection.x === -1, JSON.stringify(center(pong)));
+    await run(3);
+    check('mode pingpong : repart', at(center(pong), 40, 20) && pong.pathDirection.x === 1, JSON.stringify(center(pong)));
+    [once, loop, pong].forEach((e) => e.destroy());
+
+    // Closed loop, faster than its length: never stuck
+    const square = Path.create({ points: [{ x: 10, y: 10 }, { x: 20, y: 10 }, { x: 20, y: 20 }, { x: 10, y: 20 }], closed: true });
+    const fast = put(10, 10);
+    let turns = 0;
+    fast.followPath(square, { speed: 95, mode: 'loop', onArrive: () => turns++ });
+    await run();
+    check('boucle fermée : plusieurs tours dans une frame', turns === 2 && at(center(fast), 20, 15), `${turns} ${JSON.stringify(center(fast))}`);
+    fast.followPath(still, { mode: 'loop' });
+    await run(60);
+    check('longueur nulle en boucle : pas de blocage', at(center(fast), 5, 5, 0.01));
+    fast.destroy();
+
+    // Joining: the nearest point of the path; relative: the path starts at the entity (its position at the first update)
+    const joining = put(40, 30), wave = put(0, 0);
+    joining.followPath(line, { speed: 10 });
+    wave.followPath(line, { speed: 10, relative: true });
+    wave.position = { x: 95, y: 45 };
+    await run();
+    check('followPath Path : rejoint le point le plus proche', at(center(joining), 40, 20), JSON.stringify(center(joining)));
+    check('relative : part de l\'entité', at(center(wave), 110, 50), JSON.stringify(center(wave)));
+    await run(4);
+    check('relative : arrivée décalée', at(center(wave), 140, 50) && at(center(joining), 60, 20), JSON.stringify(center(wave)));
+    joining.destroy(); wave.destroy();
+
+    // Wait at the ends, in game time (stopped by the pause)
+    const lift = put(20, 20);
+    lift.followPath(line, { speed: 40, mode: 'pingpong', wait: 0.1 });
+    await run(2); // Reached, then the wait starts
+    const start = Time.now;
+    check('wait : attend au bout', at(center(lift), 60, 20) && lift.pathDirection === null && lift.path !== null);
+    Time.pause();
+    await run(12);
+    Time.resume();
+    check('wait : arrêté par la pause', at(center(lift), 60, 20));
+    let waited = 0;
+    while (center(lift).x === 60 && waited < 40) { await run(); waited++; }
+    check('wait : repart après le délai', at(center(lift), 20, 20) && Time.now - start >= 0.1 - 1e-6 && Time.now - start < 0.15, `${Time.now - start}`);
+    lift.destroy();
+
+    // Walking with a gravity: the points are under / above the ground, only x is followed
+    const floor = GameElement.create({ sprite: rectSprite(200, 10, 'red'), position: { x: 0, y: 80 }, elevation: 1 });
+    scene.add(floor);
+    const patrol = Path.create({ points: [{ x: 50, y: 60 }, { x: 90, y: 95 }] });
+    const slime = put(50, 75, { physic: true, blockedAt: 1, gravity: { y: 0.5 } });
+    slime.followPath(patrol, { speed: 10, mode: 'pingpong' });
+    const seen = [];
+    for (let i = 0; i < 9; i++) { await run(); seen.push(Math.round(center(slime).x)); }
+    check('gravité : patrouille au sol', Math.max(...seen) === 90 && seen[7] === 50 && seen[8] === 60 && near(slime.position.y, 70) && slime.grounded, seen.join());
+    slime.destroy();
+
+    // Platform carrying a rider
+    const rail = Path.create({ points: [{ x: 50, y: 60 }, { x: 90, y: 40 }] });
+    const plank = put(50, 60, { elevation: 1 });
+    const rider = put(50, 50, { physic: true, blockedAt: 1, gravity: { y: 0.5 } });
+    await run(3);
+    plank.followPath(rail, { speed: 4, mode: 'pingpong' });
+    let off = 0;
+    for (let i = 0; i < 25; i++) { await run(); off = Math.max(off, Math.abs(rider.position.x - plank.position.x), Math.abs(rider.position.y + 10 - plank.position.y)); }
+    check('plateforme : le passager suit l\'aller et le retour', off < 0.01 && rider.standingOn === plank, String(off));
+    plank.destroy(); rider.destroy();
+
+    // Property, stop, errors, clone
+    const guard = put(20, 20, { path: { to: line, speed: 3, mode: 'loop', wait: 1, relative: true } });
+    const twin = guard.clone();
+    check('path : propriété', guard.path.to === line && guard.path.speed === 3 && guard.path.mode === 'loop' && guard.path.wait === 1 && guard.path.relative);
+    check('path : clone suit le même tracé', twin.path.to === line && twin.path.speed === 3 && twin.path.relative);
+    guard.path = null;
+    guard.followPath([{ x: 1, y: 1 }]);
+    check('path : null pour une liste de points', guard.path === null && guard.followedPath.length === 1);
+    check('followPath Path : validé', throws(() => guard.followPath(line, { mode: 'back' })) && throws(() => guard.followPath(line, { wait: -1 })) &&
+        throws(() => guard.followPath(line, { relative: 1 })) && throws(() => guard.followPath([{ x: 1, y: 1 }], { mode: 'loop' })) && throws(() => { guard.path = { to: 'line' }; }) &&
+        throws(() => { guard.path = { to: line, foo: 1 }; }));
+    cam.deleteCamera(cam);
+
+    // ---- Project: by the name of the path, whatever the order of the objects; templates
+    const json = {
+        format: 'jsge', version: 1, sprites: [{ name: 'box', dimensions: { width: 10, height: 10 } }], cameras: [],
+        templates: [{ name: 'ship', type: 'Entity', sprite: 'box', path: { to: 'rail', speed: 4, relative: true } }],
+        scenes: [{ name: 'level', objects: [
+            { type: 'Entity', zOrder: 0, name: 'plank', sprite: 'box', path: { to: 'rail', speed: 2, mode: 'pingpong', wait: 0.5 } },
+            { type: 'Entity', zOrder: 0, name: 'slow', sprite: 'box', path: { to: 'rail' } },
+            { type: 'Entity', zOrder: 0, name: 'ship1', template: 'ship', position: { x: 50, y: 0 } },
+            { type: 'Entity', zOrder: 0, name: 'ship2', template: 'ship', path: null },
+            { type: 'Path', zOrder: 0, name: 'rail', points: corner, smooth: true },
+        ] }],
+    };
+    const project = await Project.load(structuredClone(json));
+    const level = project.scene('level');
+    const loadedRail = level.get('rail');
+    check('projet : tracé chargé', loadedRail instanceof Path && loadedRail.smooth && loadedRail.points.length === 3);
+    check('projet : entité liée à son tracé', level.get('plank').path.to === loadedRail && level.get('plank').path.mode === 'pingpong' && level.get('plank').path.wait === 0.5);
+    check('projet : tracé par le modèle', level.get('ship1').path.to === loadedRail && level.get('ship1').path.relative && level.get('ship2').path === null);
+    const spawned = project.fromTemplate('ship', { position: { x: 9, y: 9 } });
+    check('projet : fromTemplate', spawned.path.to === loadedRail && project.fromTemplate('ship', { path: null }).path === null);
+    const out = project.toJSON().scenes[0].objects;
+    const byName = (name) => out.find((obj) => obj.name === name);
+    check('projet : export du suivi sans les défauts', JSON.stringify(byName('plank').path) === JSON.stringify({ to: 'rail', speed: 2, mode: 'pingpong', wait: 0.5 }) &&
+        JSON.stringify(byName('slow').path) === JSON.stringify({ to: 'rail' }), JSON.stringify(byName('plank')));
+    check('projet : export du modèle en différences', !('path' in byName('ship1')) && byName('ship2').path === null, JSON.stringify(byName('ship2')));
+    check('projet : export du tracé', JSON.stringify(byName('rail')) === JSON.stringify({ type: 'Path', zOrder: 0, name: 'rail', points: corner, smooth: true }), JSON.stringify(byName('rail')));
+    const again = await Project.load(project.toJSON());
+    check('projet : aller-retour', JSON.stringify(again.toJSON()) === JSON.stringify(project.toJSON()));
+    let message = '';
+    const broken = structuredClone(json);
+    broken.scenes[0].objects.pop();
+    try { await Project.load(broken); } catch (error) { message = error.message; }
+    check('projet : tracé introuvable signalé', message.includes('path "rail" not found'), message);
 });
 
 window.__results = results;
