@@ -32,6 +32,7 @@ class Text {
     ]
     #updateEffect=false;
     #name = null;
+    #lineAscent = 0; // Height of the letters above the alphabetic baseline: step between two lines (+ lineHeight)
     // Letter by letter display: `visible` characters are drawn, one more every `framesPerLetter` calls of _update()
     #reveal = { enabled:false, framesPerLetter:1, visible:Infinity, frames:0, total:0 };
     #remaining = Infinity; // Characters left to draw during the current #updateCanvas()
@@ -174,6 +175,9 @@ class Text {
         this.#ctx.clearRect(0,0,this.#canvas.width,this.#canvas.height);
         this.#ctx.font = this.#textInfos.font;
         this.#ctx.textAlign = this.#textInfos.align;
+        // The metrics depend on the baseline: the space between the lines must not
+        this.#ctx.textBaseline = 'alphabetic';
+        this.#lineAscent = this.#getAscent(this.#ctx.measureText(this.#value));
         this.#ctx.textBaseline = this.#textInfos.baseline;
         this.#ctx.direction = this.#textInfos.direction;
         // The \n become separate tokens, turned into #lineBreaks by #checkTextEffects (the clean #value has none)
@@ -211,7 +215,7 @@ class Text {
             this.#ctx.textAlign = 'left'; // Set textAlign to 'left' for individual word rendering
             this.#drawTextEffect(x,y,offsetY,offsetX,line,i,textMetrics,wordIndex,words);
         } else {
-            const lineY = y+i*this.#getAscent(textMetrics)+this.#textInfos.lineHeight*i+offsetY;
+            const lineY = y+i*this.#lineAscent+this.#textInfos.lineHeight*i+offsetY;
             this.#ctx.fillStyle = this.#textInfos.color
             if(this.#remaining >= line.str.length){
                 this.#ctx.textAlign = this.#textInfos.align;
@@ -240,7 +244,7 @@ class Text {
         for(let j=0;j<line.length;j++){
             const word = { text: words[j],
                 x: x + offsetX,
-                y: y + i * this.#getAscent(textMetrics) + this.#textInfos.lineHeight * i + offsetY,
+                y: y + i * this.#lineAscent + this.#textInfos.lineHeight * i + offsetY,
                 display: true,
                 color: this.#textInfos.color,
              };
@@ -404,7 +408,7 @@ class Text {
     // End process effects
     ////////////////////////////////
     #calcPosition(textMetrics,rows){
-        let x=0,y=0,textHeight=this.#getAscent(textMetrics)*rows+this.#textInfos.lineHeight*(rows-1);
+        let x=0,y=0,textHeight=this.#lineAscent*rows+this.#textInfos.lineHeight*(rows-1);
         switch(this.#textInfos.align){
             //'start','end','left','right' or 'center'
             case 'end':

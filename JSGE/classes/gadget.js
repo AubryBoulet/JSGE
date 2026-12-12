@@ -128,7 +128,6 @@ function assertFunction(callback) {
 class Gadget {
     #position = { x: 0, y: 0 };
     #dimensions = { width: 0, height: 0 };
-    #hitbox = { width: 8, height: 8 };
     static mouseEvent = false;
     static shadowCanvas = document.createElement('canvas');
     static shadowCtx = this.shadowCanvas.getContext('2d');
@@ -356,10 +355,10 @@ class Gadget {
     #update(cam) {
         const { x: mouseX, y: mouseY } = this.#space === 'screen' ? cam.cameraMousePosition : cam.worldMousePosition;
         const over = cam.isMouseOver && Gadget.#device !== 'keys' && // A menu used with the keys: the mouse waits for its next move
-            mouseX >= this.position.x - this.#hitbox.width &&
-            mouseX <= this.position.x + this.dimensions.width + this.#hitbox.width * 2 &&
-            mouseY >= this.position.y - this.#hitbox.height &&
-            mouseY <= this.position.y + this.dimensions.height + this.#hitbox.height * 2;
+            mouseX >= this.position.x &&
+            mouseX < this.position.x + this.dimensions.width && // Two gadgets side by side are never both under the mouse
+            mouseY >= this.position.y &&
+            mouseY < this.position.y + this.dimensions.height;
 
         if (over) {
             if (!this.#mouseOver) {

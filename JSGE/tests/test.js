@@ -6091,5 +6091,55 @@ await test('navigation', async () => {
     }
 });
 
+// ---------------------------------------------------------------- Lines of a text whatever its baseline, mouse zone of the gadgets
+await test('texte et zone souris', async () => {
+    // Rows of pixels covered by the text: [[first, last], ...], one per line
+    const linesOf = async (textBaseline, textAlign, value = 'HHH\nHHH\nHHH') => {
+        const size = { width: 120, height: 140 };
+        const area = TextArea.create({ value, dimensions: size, font: '20px arial', color: '#000', textBaseline, textAlign });
+        const c = makeCanvas(120, 140, 'lignes'), cam = Camera.create({ canvas: c, dimensions: size, backgroundColor: '#ffffff' });
+        for (let i = 0; i < 4; i++) { await new Promise(requestAnimationFrame); cam.clear(); area.draw(cam); cam.flipBuffer(); }
+        const { data } = c.getContext('2d').getImageData(0, 0, 120, 140);
+        const out = []; let start = -1;
+        for (let y = 0; y <= 140; y++) {
+            let ink = false;
+            for (let x = 0; y < 140 && x < 120 && !ink; x++) ink = data[(y * 120 + x) * 4] < 128;
+            if (ink && start < 0) start = y;
+            if (!ink && start >= 0) { out.push([start, y - 1]); start = -1; }
+        }
+        area.destroy(); cam.deleteCamera(cam); c.remove();
+        return out;
+    };
+    for (const align of ['left', 'right', 'center']) {
+        const expected = await linesOf('alphabetic', align);
+        check(`texte ${align} : trois lignes séparées`, expected.length === 3, JSON.stringify(expected));
+        for (const baseline of ['top', 'hanging', 'middle', 'ideographic', 'bottom']) {
+            const lines = await linesOf(baseline, align);
+            check(`texte ${align} ${baseline} : même interligne`, lines.length === 3 && lines.every((line, i) => Math.abs((line[0] - lines[0][0]) - (expected[i][0] - expected[0][0])) <= 1), JSON.stringify([lines, expected]));
+        }
+    }
+    const effects = await linesOf('top', 'left', '{color:#000000}HHH{/color}\nHHH');
+    check('texte avec effet : lignes séparées', effects.length >= 2, JSON.stringify(effects));
+
+    const c = makeCanvas(300, 200, 'zone souris'), cam = Camera.create({ canvas: c, dimensions: { width: 300, height: 200 } });
+    const clicks = [];
+    const up = Button.create({ position: { x: 50, y: 50 }, dimensions: { width: 100, height: 30 }, onClick: () => clicks.push('up') });
+    const down = Button.create({ position: { x: 50, y: 80 }, dimensions: { width: 100, height: 30 }, onClick: () => clicks.push('down') });
+    c.scrollIntoView();
+    const at = async (x, y) => {
+        const rect = c.getBoundingClientRect(), point = { clientX: rect.left + x, clientY: rect.top + y, bubbles: true };
+        c.dispatchEvent(new PointerEvent('pointermove', point));
+        c.dispatchEvent(new MouseEvent('mousemove', point));
+        for (let i = 0; i < 4; i++) { await new Promise(requestAnimationFrame); cam.clear(); up.draw(cam); down.draw(cam); cam.flipBuffer(); }
+        return `${up.mouseOver ? 'up' : ''}${down.mouseOver ? 'down' : ''}`;
+    };
+    const seen = [await at(100, 65), await at(100, 78), await at(100, 82), await at(100, 45), await at(100, 115), await at(45, 65), await at(155, 65)];
+    check('boutons collés : un seul survolé, rien autour', JSON.stringify(seen) === JSON.stringify(['up', 'up', 'down', '', '', '', '']), JSON.stringify(seen));
+    await at(100, 82);
+    c.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    check('boutons collés : clic sur le bon', clicks.join() === 'down', clicks.join());
+    up.destroy(); down.destroy(); cam.deleteCamera(cam); c.remove();
+});
+
 window.__results = results;
 window.__done = true;
