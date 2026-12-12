@@ -6141,5 +6141,33 @@ await test('texte et zone souris', async () => {
     up.destroy(); down.destroy(); cam.deleteCamera(cam); c.remove();
 });
 
+await test('objects added while the scene is drawn', async () => {
+    // A script adds objects under the last ones of the scene during the frame: none is skipped, none is processed twice
+    const c = makeCanvas(120, 100, 'objets ajoutés pendant le dessin'), cam = Camera.create({ canvas: c, dimensions: { width: 120, height: 100 } });
+    const scene = Scene.create({ camera: cam });
+    const sprite = rectSprite(10, 10);
+    const updates = { shooter: 0, hud: 0 };
+    let shots = 0;
+    const entity = (position, onUpdate) => Entity.create({ sprite, position, onUpdate });
+    scene.add(entity({ x: 0, y: 60 }, () => {
+        updates.shooter++;
+        // Three objects after it, one before it
+        if (shots++ === 2) {
+            for (const x of [20, 40, 60]) scene.add(entity({ x, y: 60 }, null), 5);
+            scene.add(entity({ x: 80, y: 60 }, null), 1);
+        }
+    }), 4);
+    for (let i = 0; i < 4; i++) scene.add(entity({ x: i * 20, y: 0 }, () => updates.hud++), 20);
+    const shown = [];
+    for (let i = 0; i < 5; i++) {
+        await frame(cam, () => scene.draw());
+        shown.push([0, 20, 40, 60].map((x) => eq(px(c, x + 5, 5), RED) ? 1 : 0).join(''));
+    }
+    check('ajouts pendant une frame : les derniers objets de la scène restent dessinés', shown.every((s) => s === '1111'), shown.join());
+    check('ajouts pendant une frame : une mise à jour par objet et par frame', updates.shooter === 5 && updates.hud === 20, JSON.stringify(updates));
+    check('ajouts pendant une frame : dessinés ensuite', eq(px(c, 45, 65), RED) && eq(px(c, 85, 65), RED));
+    cam.deleteCamera(cam); c.remove();
+});
+
 window.__results = results;
 window.__done = true;

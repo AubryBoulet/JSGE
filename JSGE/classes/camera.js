@@ -488,7 +488,8 @@ class Camera {
             if(this.#scenes.length){
                 this.#scenes.forEach(({items, scene})=>{
                     const frozen = Camera.#isFrozen(scene);
-                    items.forEach((item) =>{
+                    // A copy: the scripts can add objects to the scene meanwhile (the list is sorted again), they are drawn on the next frame
+                    [...items].forEach((item) =>{
                         if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
                                 drawAfterLight.push({el: item.el, frozen})
