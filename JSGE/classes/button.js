@@ -14,7 +14,7 @@ class Button extends Gadget {
     static #optionKeys = [
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
-        'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
+        'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle', 'focusStyle', 'focusable',
         'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name', 'space',
     ];
 
@@ -43,6 +43,9 @@ class Button extends Gadget {
      *   [top, right, bottom, left] or {top, right, bottom, left}; the corners keep their size (default none: the whole image is stretched)
      * @param {object} options.hoverStyle - Style override while hovered, backgroundImage / backgroundSlice included (default {backgroundColor:"darkGrey"})
      * @param {object} options.activeStyle - Style override while pressed, backgroundImage / backgroundSlice included (default {backgroundColor:"grey"})
+     * @param {object} options.focusStyle - Style override while selected with the keyboard or a gamepad (see Scene navigation)
+     *   (default null: the hoverStyle)
+     * @param {boolean} options.focusable - It can be selected in a menu (default true)
      * @param {Function} options.onClick - Called on click
      * @param {Function} options.onPress - Called when the mouse button is pressed over the button
      * @param {Function} options.onMouseEnter - Called when the mouse enters the button: onMouseEnter(camera)

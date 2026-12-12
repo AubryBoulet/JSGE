@@ -8,6 +8,7 @@ import { TouchControls } from "./touchControls.js";
 import { FrameStats } from "./frameStats.js";
 import { drawCameraHitboxes } from "./debugDraw.js";
 import { Time } from "./time.js";
+import { navigate } from "./navigation.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -469,6 +470,8 @@ class Camera {
                 Input._frame(this);
             if(!this.#childCamera) // The game clock: transitions and timers of this frame
                 Time._tick(this, this.#frameDuration);
+            if(!this.#childCamera) // The menus: before the scripts, which do not see the keys used
+                navigate(this, this.#menuScenes());
             this.#stepEffects(); // Shake, fades, flash: also while the game is paused
             if(!this.#childCamera)
                 this.#updateVisibleElements();
@@ -671,6 +674,11 @@ class Camera {
         this.#drawList.push({el:elem,zOrder:zOrder});
     }
     // elements: the items of the scene, scene: the Scene object (its onUpdate is called on the next frame)
+    // Scenes with a navigation (see Scene) drawn in this camera, then in its child cameras drawn over it
+    #menuScenes(){
+        return [...this.#drawnScenes.filter((scene)=>scene.navigation).map((scene)=>({scene, cam: this})),
+            ...this.#childCameras.flatMap((childCamera)=>childCamera.#menuScenes())];
+    }
     _addToDrawScene(elements, scene = null){
         this.#scenes.push({items: elements, scene});
         if(scene && !this.#drawnScenes.includes(scene)) this.#drawnScenes.push(scene);

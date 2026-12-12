@@ -1369,7 +1369,7 @@ await test('scene camera / startScene', async () => {
     check('GameElement : sprite animé refusé à la création', throws(() => GameElement.create({ sprite: animatedSprite })).includes('use an Entity'));
     const fixed = GameElement.create({ sprite: Sprite.create({ dimensions: { width: 10, height: 10 } }) });
     check('GameElement : sprite animé refusé par le setter', throws(() => { fixed.sprite = animatedSprite; }).includes('use an Entity') && !fixed.sprite.animate);
-    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'pauseMode', 'objects']) && Scene.create().toJSON().camera === null);
+    check('Scene.toJSON : camera null sans nom', same(Object.keys(Scene.create().toJSON()), ['name', 'camera', 'script', 'bounds', 'pauseMode', 'navigation', 'firstFocus', 'objects']) && Scene.create().toJSON().camera === null);
 
     // Project export: the scene camera is added and named, the start scene is named
     const menu = Scene.create({ name: 'menu' });
@@ -5921,6 +5921,174 @@ await test('path', async () => {
     broken.scenes[0].objects.pop();
     try { await Project.load(broken); } catch (error) { message = error.message; }
     check('projet : tracé introuvable signalé', message.includes('path "rail" not found'), message);
+});
+
+// ---------------------------------------------------------------- Menus with the keyboard and the gamepads (Scene navigation)
+await test('navigation', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(400, 300, 'navigation');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 400, height: 300 } });
+    const log = [];
+    const pad = { index: 0, id: 'menu pad', mapping: 'standard', connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [{ ...pad, buttons: pad.buttons.map((b) => ({ ...b })), axes: [...pad.axes] }] });
+    const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+    const button = (i, down) => { pad.buttons[i] = { pressed: down, value: down ? 1 : 0 }; };
+    const make = (name, x, y, options = {}) => Button.create({ name, value: name, position: { x, y }, dimensions: { width: 80, height: 30 },
+        onClick: () => log.push(`click ${name}`), onPress: () => log.push(`press ${name}`), ...options });
+    // play
+    // options  quit
+    // minus    plus
+    const play = make('play', 50, 40), options = make('options', 50, 90), quit = make('quit', 150, 90), minus = make('minus', 50, 140), plus = make('plus', 150, 140);
+    const menu = Scene.create({ camera: cam, navigation: true, onFocus: (gadget, scene) => log.push(`focus ${gadget.name} ${scene === menu}`), onCancel: () => log.push('cancel') });
+    menu.addArray([minus, plus, quit, options, play]);
+    menu.add(TextArea.create({ value: 'title', name: 'title', position: { x: 50, y: 5 } }));
+    menu.add(make('outside', 600, 40));
+    menu.add(make('off', 150, 40, { focusable: false }));
+    let scenes = [menu];
+    const step = () => frame(cam, () => scenes.forEach((scene) => scene.draw(cam)));
+    const tap = async (code) => { key('keydown', code); await step(); key('keyup', code); await step(); };
+    const name = () => menu.focused?.name;
+    const take = () => log.splice(0).join();
+    try {
+        check('navigation : valeurs par défaut et refusées', Scene.create().navigation === false && Scene.create().focused === null && play.focusable && !menu.get('title').focusable &&
+            play.focusStyle === null && throws(() => Scene.create({ navigation: 1 })).includes('navigation') && throws(() => Scene.create({ firstFocus: 1 })).includes('firstFocus') &&
+            throws(() => Scene.create({ onCancel: 1 })).includes('onCancel') && throws(() => Button.create({ focusable: 1 })).includes('focusable') && throws(() => { menu.focused = make('x', 0, 0); }).includes('focused'));
+        Input.isDown('KeyJ');
+        await sleep(1100);
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: 1, clientY: 1, bubbles: true }));
+        GadgetModule._device = null;
+        await step(); await step();
+        check('ouverture : bouton en haut à gauche, surligné, sans onFocus', name() === 'play' && play.focused && take() === '');
+        await tap('ArrowDown');
+        check('flèche bas', name() === 'options' && options.focused && !play.focused && take() === 'focus options true');
+        await tap('ArrowRight'); const right = name();
+        await tap('ArrowRight'); const stay = name();
+        await tap('ArrowDown'); const down = name();
+        await tap('ArrowLeft'); await tap('ArrowUp'); await tap('ArrowUp');
+        check('grille parcourue, bord sans effet, bouton hors écran ou exclu ignorés', right === 'quit' && stay === 'quit' && down === 'plus' && name() === 'play', [right, stay, down, name()].join());
+        await tap('ArrowRight');
+        check('direction sans voisin en face : le plus proche en diagonale', name() === 'quit');
+        menu.focused = play; await step(); take();
+
+        // Confirm: pressed then clicked on release
+        key('keydown', 'Enter'); await step();
+        const pressed = take();
+        await step(); const heldLog = take();
+        key('keyup', 'Enter'); await step();
+        check('Entrée : onPress puis onClick au relâchement', pressed === 'press play' && heldLog === '' && take() === 'click play');
+        key('keydown', 'Space'); key('keyup', 'Space'); await step(); await step();
+        check('appui plus court qu’une frame', take() === 'press play,click play');
+        key('keydown', 'Enter'); await step(); key('keydown', 'ArrowDown'); await step(); key('keyup', 'Enter'); key('keyup', 'ArrowDown'); await step();
+        check('sélection changée pendant l’appui : pas de clic', take() === 'press play,focus options true' && name() === 'options');
+
+        // Keys used by the menu are hidden from the scripts, the others are not
+        const seen = [];
+        cam.onUpdate = () => seen.push(['ArrowUp', 'ArrowLeft', 'Enter', 'Escape', 'KeyJ'].filter((code) => Input.wasPressed(code)).join());
+        await tap('ArrowUp'); await tap('ArrowLeft'); await tap('Enter'); await tap('Escape'); await tap('KeyJ');
+        cam.onUpdate = null;
+        check('touches utilisées par le menu invisibles des scripts', seen.filter(Boolean).join('|') === 'ArrowLeft|KeyJ', seen.join('|'));
+        check('Échap : onCancel', take() === 'focus play true,press play,click play,cancel');
+
+        // Gamepad
+        button(13, true); await step(); button(13, false); await step();
+        const dpad = name();
+        pad.axes[0] = 1; await step(); pad.axes[0] = 0; await step();
+        const stick = name();
+        take();
+        button(0, true); await step(); button(0, false); await step(); button(1, true); await step(); button(1, false); await step();
+        check('manette : croix, stick, A, B', dpad === 'options' && stick === 'quit' && take() === 'press quit,click quit,cancel', [dpad, stick].join());
+
+        // Held: repeated after a delay
+        menu.focused = play; await step(); take();
+        key('keydown', 'ArrowDown'); await step(); await step();
+        const before = name();
+        await sleep(450); await step();
+        const after = name();
+        key('keyup', 'ArrowDown'); await step();
+        check('direction maintenue : répétée après un délai', before === 'options' && after === 'minus', [before, after].join());
+        key('keydown', 'ArrowUp'); scenes = []; await step(); scenes = [menu]; take();
+        await sleep(450); await step(); await step();
+        check('direction déjà tenue à l’ouverture : ignorée', name() === 'minus' && take() === '');
+        key('keyup', 'ArrowUp'); await step();
+
+        // Mouse: the last device used decides
+        const rect = c.getBoundingClientRect();
+        const move = (x, y) => {
+            const options = { clientX: c.getBoundingClientRect().left + x, clientY: c.getBoundingClientRect().top + y, bubbles: true };
+            c.dispatchEvent(new PointerEvent('pointermove', options)); c.dispatchEvent(new MouseEvent('mousemove', options));
+        };
+        c.scrollIntoView(); move(190, 105); await step(); await step();
+        check('souris : bouton survolé sélectionné', quit.mouseOver && name() === 'quit' && !minus.focused && take().includes('focus quit'), `${quit.mouseOver} ${name()} ${rect.width}`);
+        await tap('ArrowLeft');
+        check('touche : repart du bouton survolé, survol éteint', name() === 'options' && options.focused && !quit.mouseOver);
+        move(190, 105); await step(); // Same place: not a move
+        check('souris immobile : pas de survol', !quit.mouseOver && options.focused);
+        move(350, 250); await step();
+        check('souris dans le vide : rien de surligné', !options.focused && name() === 'options');
+        take(); await tap('Enter');
+        check('première touche : la sélection réapparaît, sans clic', options.focused && take() === '');
+
+        // Styles
+        const color = () => px(c, 55, 115);
+        options.hoverStyle = { backgroundColor: '#ff0000' }; await step();
+        const hover = color();
+        options.focusStyle = { backgroundColor: '#0000ff' }; await step();
+        check('focusStyle, sinon hoverStyle', eq(hover, RED) && eq(color(), BLUE), `${hover} ${color()}`);
+        options.activeStyle = { backgroundColor: '#ffffff' }; key('keydown', 'Enter'); await step();
+        check('activeStyle pendant l’appui', eq(color(), WHITE)); key('keyup', 'Enter'); await step(); take();
+
+        // Two menus: the one on top; first gadget selected at each opening
+        const yes = make('yes', 100, 200), no = make('no', 200, 200);
+        const popup = Scene.create({ camera: cam, navigation: true, firstFocus: 'no' });
+        popup.addArray([yes, no]);
+        scenes = [menu, popup]; await step();
+        const first = popup.focused;
+        await tap('ArrowLeft'); await tap('Enter');
+        check('menu du dessus seul actif, firstFocus', first === no && popup.focused === yes && name() === 'options' && !options.focused && take() === 'press yes,click yes');
+        scenes = [menu]; await step(); await step();
+        check('menu du dessous repris où il en était', name() === 'options' && options.focused);
+        scenes = [menu, popup]; await step();
+        check('firstFocus à chaque ouverture', popup.focused === no);
+        scenes = [menu]; await step();
+
+        // The selected button disappears
+        menu.remove(options); await step();
+        check('bouton sélectionné retiré : le plus proche', name() === 'play' || name() === 'minus', name());
+        // Actions of the game replace the keys
+        Input.bind('menuDown', 'KeyS'); menu.focused = play; await step();
+        await tap('ArrowDown'); const arrow = name(); await tap('KeyS');
+        check('action menuDown : remplace les touches', arrow === 'play' && name() !== 'play');
+        Input.unbind('menuDown');
+        // Destroyed by its own click, scene no longer a menu
+        const bye = make('bye', 50, 200, { onClick: () => { bye.destroy(); menu.remove(bye); } });
+        menu.add(bye); menu.focused = bye; await step(); await tap('Enter'); await step();
+        check('bouton détruit par son clic', !bye.focused && menu.focused !== bye);
+        menu.navigation = false; await step();
+        check('navigation coupée : rien de surligné', !menu.focused.focused);
+        // Paused game, screen space with a scroll
+        Time.pause(); cam.scrollX(1000, 'absolute'); menu.navigation = true; menu._items.forEach(({ el }) => { if (el instanceof Button) el.space = 'screen'; });
+        menu.focused = play; await step(); take(); await tap('Enter');
+        check('en pause, dans l’espace écran', take() === 'press play,click play');
+        Time.resume();
+
+        // Project
+        const project = Project.create({ cameras: [], scenes: [Scene.create({ name: 'm', navigation: true, firstFocus: 'a' }), Scene.create({ name: 'n' })] });
+        project.scenes[0].add(Button.create({ name: 'a', focusStyle: { backgroundColor: 'red' } })); project.scenes[0].add(Button.create({ name: 'b', focusable: false }));
+        project.scenes[0].add(TextArea.create({ name: 't' }));
+        const json = project.toJSON();
+        const [a, b, t] = json.scenes[0].objects;
+        check('projet : export sans les défauts', json.scenes[0].navigation === true && json.scenes[0].firstFocus === 'a' && !('navigation' in json.scenes[1]) && !('firstFocus' in json.scenes[1]) &&
+            a.focusStyle.backgroundColor === 'red' && !('focusable' in a) && b.focusable === false && !('focusStyle' in b) && !('focusable' in t), JSON.stringify(json.scenes));
+        json.scenes[0].onFocus = 'tick'; json.scenes[0].onCancel = 'back';
+        const handlers = { back: () => {}, tick: () => {} };
+        const loaded = await Project.load(structuredClone(json), { handlers });
+        check('projet : rechargé', loaded.scenes[0].navigation && loaded.scenes[0].firstFocus === 'a' && loaded.scenes[0].onCancel === handlers.back && loaded.scenes[0].onFocus === handlers.tick &&
+            JSON.stringify(loaded.toJSON()) === JSON.stringify(json), JSON.stringify(loaded.toJSON()));
+    } finally {
+        delete navigator.getGamepads;
+        GadgetModule._device = null;
+        if (Time.paused) Time.resume();
+    }
 });
 
 window.__results = results;

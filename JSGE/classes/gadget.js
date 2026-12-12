@@ -133,6 +133,9 @@ class Gadget {
     static shadowCanvas = document.createElement('canvas');
     static shadowCtx = this.shadowCanvas.getContext('2d');
     static gadgets = [];
+    static #focused = null;             // gadget selected with the keyboard or a gamepad (see Scene navigation)
+    static #device = null;              // last device used: 'mouse' or 'keys' (menus), null: none yet
+    static #mousePoint = null;          // last position of the mouse in the page
     static #images = new Map();         // Background images by path, shared by all the gadgets
     _cachCanvas;
     #shadowOffset = { x: 0, y: 0 };     // left/top margin taken by the shadows in the cache
@@ -140,6 +143,8 @@ class Gadget {
     #renderStyle;                       // style actually used for the last draw
     #hoverStyle = null;                 // override applied while hovered
     #activeStyle = null;                // override applied while pressed
+    #focusStyle = null;                 // override applied while selected in a menu, null: hoverStyle
+    #focusable = true;
     #mouseOver = false;
     #active = false;
     #onMouseOver;
@@ -189,6 +194,7 @@ class Gadget {
         Gadget.gadgets = Gadget.gadgets.filter((gadget) => gadget !== this);
         this.#mouseOver = false;
         this.#active = false;
+        if (Gadget.#focused === this) Gadget.#focused = null;
     }
 
     /**
@@ -222,6 +228,8 @@ class Gadget {
         }
         json.hoverStyle = styleToJSON(this.#hoverStyle);
         json.activeStyle = styleToJSON(this.#activeStyle);
+        json.focusStyle = this.#focusStyle ? styleToJSON(this.#focusStyle) : undefined;
+        json.focusable = this.#focusable;
         return compact(json);
     }
 
@@ -229,6 +237,13 @@ class Gadget {
     #setListeners() {
         if (Gadget.mouseEvent) return;
         Gadget.mouseEvent = true;
+        // The mouse highlights the gadgets again once it is really used (browsers also send moves when the page changes)
+        const mouseUsed = (event) => {
+            const last = Gadget.#mousePoint;
+            Gadget.#mousePoint = { x: event.clientX, y: event.clientY };
+            if (event.type === 'pointerdown' || event.type === 'mousedown' || last?.x !== event.clientX || last?.y !== event.clientY) Gadget.#device = 'mouse';
+        };
+        ['pointermove', 'mousemove', 'pointerdown', 'mousedown'].forEach((type) => window.addEventListener(type, mouseUsed, { capture: true, passive: true }));
         document.addEventListener('mousedown', () => {
             Gadget.#refreshMouseOver();
             for (const gadget of Gadget.gadgets) {
@@ -277,6 +292,27 @@ class Gadget {
             gadget.#update(cam);
         }
     }
+    // ---- Menus (internal use: navigation.js)
+    static get _device() { return Gadget.#device; }
+    static set _device(device) { Gadget.#device = device; }
+    /** Gadget highlighted by the menu, null: none */
+    static _focus(gadget) {
+        if (Gadget.#focused === gadget) return;
+        for (const changed of [Gadget.#focused, gadget]) if (changed) changed.#dirty = true;
+        Gadget.#focused = gadget;
+    }
+    /** The confirm key is pressed on the gadget */
+    _press() {
+        this.#active = true;
+        this.#dirty = true;
+        this.#pressed();
+    }
+    /** The confirm key is released: a click, or not when the selection changed */
+    _release(click) {
+        this.#active = false;
+        this.#dirty = true;
+        if (click) this.#mouseClick();
+    }
     #mouseEnter(cam) {
         if (typeof this.onMouseEnter === 'function') this.onMouseEnter(cam);
     }
@@ -319,7 +355,7 @@ class Gadget {
     }
     #update(cam) {
         const { x: mouseX, y: mouseY } = this.#space === 'screen' ? cam.cameraMousePosition : cam.worldMousePosition;
-        const over = cam.isMouseOver &&
+        const over = cam.isMouseOver && Gadget.#device !== 'keys' && // A menu used with the keys: the mouse waits for its next move
             mouseX >= this.position.x - this.#hitbox.width &&
             mouseX <= this.position.x + this.dimensions.width + this.#hitbox.width * 2 &&
             mouseY >= this.position.y - this.#hitbox.height &&
@@ -344,7 +380,9 @@ class Gadget {
         let style = this.#drawInfos;
         if (this.#mouseOver && this.#hoverStyle)
             style = { ...style, ...this.#hoverStyle };
-        if (this.#active && this.#mouseOver && this.#activeStyle)
+        else if (this.focused && (this.#focusStyle ?? this.#hoverStyle))
+            style = { ...style, ...(this.#focusStyle ?? this.#hoverStyle) };
+        if (this.#active && (this.#mouseOver || this.focused) && this.#activeStyle)
             style = { ...style, ...this.#activeStyle };
         return style;
     }
@@ -615,6 +653,16 @@ class Gadget {
         this.#activeStyle = this.#normalizeStyle(style);
         this.#dirty = true;
     }
+    /** Style while the gadget is selected with the keyboard or a gamepad (see Scene navigation), null: hoverStyle */
+    set focusStyle(style) {
+        this.#focusStyle = this.#normalizeStyle(style);
+        this.#dirty = true;
+    }
+    /** It can be selected in a menu (see Scene navigation) */
+    set focusable(focusable) {
+        if (typeof focusable !== 'boolean') throw new Error('Invalid focusable, must be a boolean');
+        this.#focusable = focusable;
+    }
     set value(value) {
         if (typeof value !== "string")
             throw new Error('Invalid value, must be a string');
@@ -699,6 +747,10 @@ class Gadget {
     get backgroundSlice() { return this.#drawInfos.backgroundSlice ? { ...this.#drawInfos.backgroundSlice } : null; }
     get hoverStyle() { return this.#hoverStyle; }
     get activeStyle() { return this.#activeStyle; }
+    get focusStyle() { return this.#focusStyle; }
+    get focusable() { return this.#focusable; }
+    /** Selected in a menu and highlighted (read-only, see Scene focused) */
+    get focused() { return Gadget.#focused === this; }
     get value() { return this.#textValue?.value; }
     get font() { return this.#textValue?.font; }
     get textAlign() { return this.#textValue?.textAlign; }

@@ -28,7 +28,7 @@ const PATH_DEFAULTS = { speed: 1, mode: 'once', wait: 0, relative: false, faces:
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
 const CALLBACKS = {
     Camera: ['onUpdate', 'postProcess', 'onMouseMove'],
-    Scene: ['onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'],
+    Scene: ['onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds', 'onFocus', 'onCancel'],
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
     GameElement: ['onCollision', 'onUpdate'],
@@ -42,7 +42,7 @@ const CALLBACKS = {
 // Options holding an image path: relative to the JSON file
 const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
 // Styles of the gadgets that can hold an image path too
-const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle'], TextArea: ['hoverStyle', 'activeStyle'] };
+const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle', 'focusStyle'], TextArea: ['hoverStyle', 'activeStyle', 'focusStyle'] };
 
 // Apply convert to the image paths of the options of an object (its styles included)
 function convertPaths(type, json, convert) {
@@ -337,6 +337,8 @@ class Project {
                 const json = this.#exportObject('Scene', scene, scene.toJSON());
                 if (blanks) ['name', 'camera', 'script', 'bounds'].forEach((key) => { if (json[key] === null) delete json[key]; });
                 if (blanks && json.pauseMode === 'pause') delete json.pauseMode;
+                if (blanks && !json.navigation) delete json.navigation;
+                if (blanks && json.firstFocus === null) delete json.firstFocus;
                 // Scene.toJSON keeps the scene order and skips the objects without jsonType: same filter here to match them
                 const items = scene._items.filter(({ el }) => typeof el?.constructor?.jsonType === 'string' && typeof el.toJSON === 'function');
                 json.objects = json.objects.map((obj, i) => {
@@ -595,9 +597,10 @@ class Project {
         let scene;
         try {
             const handlers = this.#importObject('Scene', { onEnter: sceneJSON.onEnter, onLeave: sceneJSON.onLeave, onUpdate: sceneJSON.onUpdate,
-                onLeaveBounds: sceneJSON.onLeaveBounds }, where);
+                onLeaveBounds: sceneJSON.onLeaveBounds, onFocus: sceneJSON.onFocus, onCancel: sceneJSON.onCancel }, where);
             scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null,
-                pauseMode: sceneJSON.pauseMode ?? 'pause', ...handlers });
+                pauseMode: sceneJSON.pauseMode ?? 'pause', navigation: sceneJSON.navigation ?? false,
+                firstFocus: sceneJSON.firstFocus ?? null, ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }

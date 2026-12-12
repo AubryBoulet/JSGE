@@ -3,6 +3,8 @@ import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, isDecorLayer } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 import { Time } from "./time.js";
+import { Gadget } from "./gadget.js";
+import { navigationState } from "./navigation.js";
 
 function checkCallback(callback, name){
     if(callback !== null && typeof callback !== 'function')
@@ -23,6 +25,11 @@ class Scene {
     #onLeaveBounds = null;
     #outside = new Set(); // Objects already reported out of the bounds (onLeaveBounds called once per exit)
     #pauseMode = 'pause'; // 'pause': its objects stop while the game is paused (Time.pause), 'always': they keep running
+    #navigation = false; // Its gadgets are selected with the keyboard and the gamepads
+    #firstFocus = null; // Name of the gadget selected when the scene opens
+    #onFocus = null;
+    #onCancel = null;
+    _navigation = navigationState(); // Selected gadget (internal use: navigation.js)
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -47,11 +54,21 @@ class Scene {
      * @param {string} options.pauseMode - "pause" (default): while the game is paused (Time.pause) its objects are drawn
      *   but stop (behaviours, physics, animations, particles, text effects, its onUpdate and bounds); "always": they
      *   keep running, e.g. a pause menu or a HUD
+     * @param {boolean} options.navigation - The scene is a menu: its gadgets (see Gadget focusable) are selected with the
+     *   arrow keys, the directional pad or the left stick, and clicked with Enter, Space or the bottom button of a gamepad
+     *   (default false). When several scenes drawn are menus, the one on top receives the keys.
+     * @param {string} options.firstFocus - Name of the gadget selected each time the menu opens (default null: the top left
+     *   one the first time, then the last one selected)
+     * @param {Function} options.onFocus - Called when the player selects another gadget, with the keys or the mouse, e.g.
+     *   to play a sound: onFocus(gadget, scene) (default null)
+     * @param {Function} options.onCancel - Called when Escape or the right button of a gamepad (PadEast) is pressed in the
+     *   menu, e.g. to close it: onCancel(scene) (default null)
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
-        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'pauseMode', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds'], 'Scene');
+        return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'pauseMode', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds',
+            'navigation', 'firstFocus', 'onFocus', 'onCancel'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -74,7 +91,7 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, camera, script, bounds, pauseMode, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
+     * {name, camera, script, bounds, pauseMode, navigation, firstFocus, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
      * The callbacks (onEnter...) are not exported here, they are handled by Project.
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
@@ -89,7 +106,8 @@ class Scene {
             }
             objects.push({type, zOrder, ...el.toJSON()});
         });
-        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, pauseMode: this.#pauseMode, objects};
+        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, pauseMode: this.#pauseMode,
+            navigation: this.#navigation, firstFocus: this.#firstFocus, objects};
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -210,6 +228,29 @@ class Scene {
     get pauseMode(){
         return this.#pauseMode;
     }
+    /** The scene is a menu: its gadgets are selected with the keyboard and the gamepads (see Scene.create) */
+    set navigation(navigation){
+        if(typeof navigation !== 'boolean') throw new Error('Invalid navigation, must be a boolean');
+        this.#navigation = navigation;
+    }
+    get navigation(){ return this.#navigation; }
+    /** Name of the gadget selected each time the menu opens, null: the last one selected */
+    set firstFocus(name){
+        if(name !== null && typeof name !== 'string') throw new Error('Invalid firstFocus, must be the name of a gadget or null');
+        this.#firstFocus = name;
+    }
+    get firstFocus(){ return this.#firstFocus; }
+    /** Gadget selected in the menu, null: none (no navigation, or not drawn yet). Set it to select another gadget of the scene */
+    get focused(){ return this._navigation.focused; }
+    set focused(gadget){
+        if(!(gadget instanceof Gadget) || !this.#elements.some(({el})=>el === gadget))
+            throw new Error('Invalid focused, must be a gadget of the scene');
+        this._navigation.focused = gadget;
+    }
+    set onFocus(callback){ this.#onFocus = checkCallback(callback, 'onFocus'); }
+    get onFocus(){ return this.#onFocus; }
+    set onCancel(callback){ this.#onCancel = checkCallback(callback, 'onCancel'); }
+    get onCancel(){ return this.#onCancel; }
     set onLeaveBounds(callback){ this.#onLeaveBounds = checkCallback(callback, 'onLeaveBounds'); }
     get onLeaveBounds(){ return this.#onLeaveBounds; }
     set onEnter(callback){ this.#onEnter = checkCallback(callback, 'onEnter'); }

@@ -235,6 +235,13 @@ class Input {
         return codes ? [...codes] : null;
     }
 
+    /** Keys handled by the engine (internal use: menus): no longer pressed nor released during this frame, for every player */
+    static _consume(codes) {
+        const sets = [Input.#pressed, Input.#released];
+        for (const pad of Input.#pads.values()) sets.push(pad.pressed, pad.released);
+        sets.forEach((set) => codes.forEach((code) => set.delete(code)));
+    }
+
     /** Validate actions {action: [codes]} (internal use: Project), returns a clean copy */
     static _checkBindings(bindings, where) {
         if (bindings === null || typeof bindings !== 'object' || Array.isArray(bindings))

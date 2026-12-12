@@ -3,15 +3,16 @@ import { applyOptions, checkOptions } from "./options.js";
 
 class TextArea extends Gadget {
     static jsonType = 'TextArea'; // Type written in the exported scenes
-    // Default style of a text area: no background, no border, no hover / active style
+    // Default style of a text area: no background, no border, no hover / active style, not selected in the menus
     static #defaultStyle = {
         backgroundColor: "transparent",
+        focusable: false,
     };
     // Options applied through the setters, in this order (border uses backgroundColor as fallback color)
     static #optionKeys = [
         'backgroundColor', 'color', 'border', 'borderRadius', 'boxShadow', 'padding',
         'font', 'textAlign', 'textBaseline', 'textDirection',
-        'framesPerLetter', 'letterByLetter', 'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle',
+        'framesPerLetter', 'letterByLetter', 'backgroundImage', 'backgroundSlice', 'hoverStyle', 'activeStyle', 'focusStyle', 'focusable',
         'onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver', 'script', 'name', 'space',
     ];
 
@@ -42,6 +43,9 @@ class TextArea extends Gadget {
      * @param {string} options.textDirection - 'ltr','rtl' or 'inherit'
      * @param {object} options.hoverStyle - Style override while hovered (default none)
      * @param {object} options.activeStyle - Style override while pressed (default none)
+     * @param {object} options.focusStyle - Style override while selected with the keyboard or a gamepad (see Scene navigation)
+     *   (default null: the hoverStyle)
+     * @param {boolean} options.focusable - It can be selected in a menu (default false)
      * @param {Function} options.onClick - Called on click
      * @param {Function} options.onPress - Called when the mouse button is pressed over the text area
      * @param {Function} options.onMouseEnter - Called when the mouse enters the text area: onMouseEnter(camera)
