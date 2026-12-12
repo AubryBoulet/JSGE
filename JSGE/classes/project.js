@@ -22,7 +22,7 @@ const GADGET_TYPES = ['Button', 'TextArea'];
 const SCENE_TYPES = { Entity, GameElement, Button, TextArea, ParticleEmitter, TileMap, Light, Path };
 
 // Default options of the path followed by an entity (see Entity path)
-const PATH_DEFAULTS = { speed: 1, mode: 'once', wait: 0, relative: false };
+const PATH_DEFAULTS = { speed: 1, mode: 'once', wait: 0, relative: false, faces: null };
 
 // Callback options of each type: exported as handler names
 const GADGET_CALLBACKS = ['onClick', 'onPress', 'onMouseEnter', 'onMouseLeave', 'onMouseOver'];
@@ -32,7 +32,7 @@ const CALLBACKS = {
     Button: GADGET_CALLBACKS,
     TextArea: GADGET_CALLBACKS,
     GameElement: ['onCollision', 'onUpdate'],
-    Entity: ['onLand', 'onUpdate', 'onCollision'],
+    Entity: ['onLand', 'onArrive', 'onUpdate', 'onCollision'],
     ParticleEmitter: [],
     TileMap: [],
     Light: ['onUpdate'],
@@ -714,7 +714,7 @@ class Project {
         if (type === 'Entity' && options.path !== undefined && options.path !== null && extra.path === undefined) {
             path = options.path;
             if (typeof path !== 'object' || Array.isArray(path) || typeof path.to !== 'string')
-                throw new Error('path must be {to: name of a path, speed, mode, wait, relative}');
+                throw new Error('path must be {to: name of a path, speed, mode, wait, relative, faces}');
         }
         if (type === 'Entity') delete options.path;
         const obj = allAssigns.length ? cls.create({ ...options, ...extra }, allAssigns, { overwrite: true }) : cls.create({ ...options, ...extra });

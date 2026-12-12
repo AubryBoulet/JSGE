@@ -47,6 +47,7 @@ class Entity {
     #grounded = null; // Stopped on the gravity side during the last update, null before the first update
     #onSlope = false; // Grounded on a slope of a tile map (see Sprite tiles slopes) at its last move toward the gravity
     #onLand = null;
+    #onArrive = null;
     #onUpdate = null;
     #group = null; // Kind of object ("slime", "coin"...): the entities list the groups they collide with
     #collidesWith = []; // Groups of the entities and elements this one collides with (onCollision)
@@ -98,7 +99,7 @@ class Entity {
      *   needs elevation, the riders need a gravity, see carries)
      * @param {object} options.anchor - Follow another entity: {to, offset, flip, rotate, destroyWithParent} (default null,
      *   see attachTo)
-     * @param {object} options.path - Follow a path of the scene: {to, speed, mode, wait, relative, onArrive} (default
+     * @param {object} options.path - Follow a path of the scene: {to, speed, mode, wait, relative, faces, onArrive} (default
      *   null, see path)
      * @param {string} options.oneWay - With elevation, the entity blocks the other entities only from this side: "top"
      *   (a platform crossed from below), "bottom", "left" or "right" (default null: every side, see GameElement oneWay)
@@ -106,6 +107,8 @@ class Entity {
      *   (default null: no gravity, needs physic, see gravity)
      * @param {number} options.maxFallSpeed - Highest fall speed in pixels per frame (default null: no limit)
      * @param {Function} options.onLand - Called when the entity lands on an obstacle: onLand(entity, speed) (default null)
+     * @param {Function} options.onArrive - Called when the entity reaches the end of the way it follows (path, followPath,
+     *   followField): onArrive(entity) (default null, see onArrive)
      * @param {string} options.group - Kind of object, e.g. "slime" (default null, see group)
      * @param {string[]} options.collidesWith - Groups of the entities and elements it collides with, e.g. ["slime", "coin"]
      *   (default [], needs physic, see collidesWith)
@@ -137,7 +140,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'parallax', 'anchor', 'path'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onArrive', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'parallax', 'anchor', 'path'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -148,7 +151,7 @@ class Entity {
     }
     /**
      * Copy of the entity, added to no scene (scene.add(copy)). It gets the options of the entity (sprite shared,
-     * position, physics, velocity...), its callbacks (onUpdate, onLand), its name and a deep copy of its state (the
+     * position, physics, velocity...), its callbacks (onUpdate, onLand, onArrive), its name and a deep copy of its state (the
      * properties added with assign(): plain objects and arrays are copied, functions, entities, sprites... are kept).
      * It starts afresh: fall speed 0, nothing blocked, acceleration ramp from zero, current animation from its first
      * picture. The collisions registered with addColisionWithEntity are not copied. An anchored entity stays anchored to
@@ -166,7 +169,7 @@ class Entity {
             gravity: copyState(this.gravity), maxFallSpeed: this.maxFallSpeed, acceleration: copyState(this.acceleration),
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
-            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, parallax: this.parallax, onLand: this.onLand, onUpdate: this.onUpdate,
+            autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, parallax: this.parallax, onLand: this.onLand, onArrive: this.onArrive, onUpdate: this.onUpdate,
             group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, shape: this.shape, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
@@ -228,7 +231,7 @@ class Entity {
             return null;
         }
         if(typeof path.speed === 'function') console.warn(`${who} at a speed given by a function, exported with the default speed`);
-        return {to: path.to.name, speed: typeof path.speed === 'function' ? 1 : path.speed, mode: path.mode, wait: path.wait, relative: path.relative};
+        return {to: path.to.name, speed: typeof path.speed === 'function' ? 1 : path.speed, mode: path.mode, wait: path.wait, relative: path.relative, faces: path.faces};
     }
     // Called by Scene.add / Scene.remove to keep track of the scenes containing this entity
     _addScene(scene){
@@ -334,6 +337,9 @@ class Entity {
      *   update: speed(entity), e.g. (e) => e.speed for a speed of its assigns (no move while it is not a number > 0)
      * @param {Function} options.onArrive - Called when the last point is reached: onArrive(entity) (default null). With
      *   the modes "loop" and "pingpong": called at the end of each turn, each way
+     * @param {object} options.faces - Side the sprite is drawn looking to: {horizontal: "left" | "right", vertical: "up" |
+     *   "down"}, each one optional. The engine then flips it (flippedX, flippedY) toward the direction of its moves;
+     *   an axis left out (or null) is not changed (default null)
      * @param {string} options.mode - With a Path: "once" (default), "loop" (again from the start: straight back to it when
      *   the path is not closed) or "pingpong" (there and back)
      * @param {number} options.wait - With a Path, in the modes "loop" and "pingpong": seconds of game time spent at the
@@ -344,15 +350,15 @@ class Entity {
     followPath(path, options){
         if(path === null) return this.stopPath();
         if(path instanceof Path){
-            const {speed, onArrive, mode, wait, relative} = Entity.#walkOptions(options, 'Entity.followPath', true);
-            this.#path = {to: path, points: null, route: null, back: false, mode, wait, relative, waitUntil: null, speed, onArrive};
+            const {speed, onArrive, faces, mode, wait, relative} = Entity.#walkOptions(options, 'Entity.followPath', true);
+            this.#path = {to: path, points: null, route: null, back: false, mode, wait, relative, waitUntil: null, speed, onArrive, faces};
             this.#pathDirection = null;
             return;
         }
         if(!Array.isArray(path) || path.some((point)=>point === null || typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y)))
             throw new Error('Invalid path, must be a Path or an array of points {x, y} (see TileMap.findPath)');
-        const {speed, onArrive} = Entity.#walkOptions(options, 'Entity.followPath');
-        this.#path = {points: path.map(({x, y})=>({x, y})), speed, onArrive};
+        const {speed, onArrive, faces} = Entity.#walkOptions(options, 'Entity.followPath');
+        this.#path = {points: path.map(({x, y})=>({x, y})), speed, onArrive, faces};
     }
     /**
      * Walk toward the target of a flow field (see TileMap.flowField), for many entities chasing the same target: the
@@ -366,11 +372,14 @@ class Entity {
      * @param {number|Function} options.speed - Pixels per frame, > 0 (default 1), or a function giving it, called on each
      *   update: speed(entity), e.g. (e) => e.speed for a speed of its assigns (no move while it is not a number > 0)
      * @param {Function} options.onArrive - Called when the target point is reached: onArrive(entity) (default null)
+     * @param {object} options.faces - Side the sprite is drawn looking to: {horizontal: "left" | "right", vertical: "up" |
+     *   "down"}, each one optional. The engine then flips it (flippedX, flippedY) toward the direction of its moves;
+     *   an axis left out (or null) is not changed (default null)
      */
     followField(field, options){
         if(field === null) return this.stopPath();
         if(!(field instanceof FlowField)) throw new Error('Invalid field, must be a flow field (see TileMap.flowField)');
-        const {speed, onArrive} = Entity.#walkOptions(options, 'Entity.followField');
+        const {speed, onArrive, faces} = Entity.#walkOptions(options, 'Entity.followField');
         const settings = field._settings, box = Entity.#hitBox(this);
         const size = {width: box.right - box.left, height: box.bottom - box.top};
         if(settings.blockedAt !== this.blockedAt || settings.plane !== this.plane)
@@ -379,14 +388,14 @@ class Entity {
         else if(!field._fits(size))
             field._warnOnce(`Entity.followField: "${this.name}" (${size.width} x ${size.height}) is bigger than the size the field was `+
                 `made for, ${settings.size ? `${settings.size.width} x ${settings.size.height}` : 'a cell'} (give its size to TileMap.flowField)`);
-        this.#path = {field, speed, onArrive, arrived: false};
+        this.#path = {field, speed, onArrive, faces, arrived: false};
         this.#pathDirection = null;
     }
     // Options of followPath / followField (onPath: with a Path)
     static #walkOptions(options, where, onPath = false){
         options = checkOptions(options, where);
         for(const key of Object.keys(options)){
-            if(['speed', 'onArrive'].includes(key)) continue;
+            if(['speed', 'onArrive', 'faces'].includes(key)) continue;
             if(!['mode', 'wait', 'relative'].includes(key)) throw new Error(`${where}: unknown option "${key}"`);
             if(!onPath) throw new Error(`${where}: the option "${key}" needs a Path`);
         }
@@ -397,7 +406,32 @@ class Entity {
         if(typeof speed !== 'function' && (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0))
             throw new Error('Invalid speed, must be a number > 0 or a function');
         if(onArrive !== null && typeof onArrive !== 'function') throw new Error('Invalid onArrive, must be a function or null');
-        return {speed, onArrive, mode, wait, relative};
+        return {speed, onArrive, mode, wait, relative, faces: Entity.#checkFaces(options.faces)};
+    }
+    // Sides the sprite is drawn looking to, without the axes left out; null: none
+    static #checkFaces(faces){
+        if(faces === undefined || faces === null) return null;
+        const sides = {horizontal: ['left', 'right'], vertical: ['up', 'down']};
+        if(typeof faces !== 'object' || Array.isArray(faces) || Object.keys(faces).some((key)=>!(key in sides)))
+            throw new Error('Invalid faces, must be {horizontal: "left" or "right", vertical: "up" or "down"} or null');
+        const checked = {};
+        for(const [axis, values] of Object.entries(sides)){
+            const side = faces[axis];
+            if(side === undefined || side === null || side === false) continue;
+            if(!values.includes(side)) throw new Error(`Invalid faces.${axis}, must be "${values[0]}", "${values[1]}" or null`);
+            checked[axis] = side;
+        }
+        return Object.keys(checked).length ? checked : null;
+    }
+    // Direction of the walk toward a point (dx, dy from the entity): pathDirection, and the sprite flipped toward it
+    // (faces). A move nearly along the other axis keeps the flip, not to turn back and forth on a vertical line.
+    #headTo(dx, dy, distance){
+        const ALONG = 0.05;
+        const {x, y} = this.#pathDirection = {x: dx / distance, y: dy / distance};
+        const faces = this.#path.faces;
+        if(!faces) return;
+        if(faces.horizontal && Math.abs(x) > ALONG) this.flippedX = (x > 0) !== (faces.horizontal === 'right');
+        if(faces.vertical && Math.abs(y) > ALONG) this.flippedY = (y > 0) !== (faces.vertical === 'down');
     }
     // Speed of this update: the number, or the one given by the function (0 when it is not a number > 0)
     #walkSpeed(){
@@ -420,22 +454,22 @@ class Entity {
         return (this.#path.points ?? this.#joinPath().points).map(({x, y})=>({x, y}));
     }
     /**
-     * The path of the scene the entity follows: {to, speed, mode, wait, relative, onArrive} (to: the Path, the others: see
+     * The path of the scene the entity follows: {to, speed, mode, wait, relative, faces, onArrive} (to: the Path, the others: see
      * followPath), null when it follows none. Set an object with to and the options to change, or null to stop. It can be
      * written in a project JSON, to being the name of the path (without onArrive).
      * Example: platform.path = {to: scene.get('rail'), speed: 2, mode: 'pingpong'}
      */
     get path(){
         if(!this.#path?.to) return null;
-        const {to, speed, mode, wait, relative, onArrive} = this.#path;
-        return {to, speed, mode, wait, relative, onArrive};
+        const {to, speed, mode, wait, relative, faces, onArrive} = this.#path;
+        return {to, speed, mode, wait, relative, faces: faces && {...faces}, onArrive};
     }
     set path(path){
         if(path === null){
             if(this.#path?.to) this.stopPath();
             return;
         }
-        if(typeof path !== 'object' || !(path.to instanceof Path)) throw new Error('Invalid path, must be {to: a Path, speed, mode, wait, relative, onArrive} or null');
+        if(typeof path !== 'object' || !(path.to instanceof Path)) throw new Error('Invalid path, must be {to: a Path, speed, mode, wait, relative, faces, onArrive} or null');
         const {to, ...options} = path;
         this.followPath(to, options);
     }
@@ -495,12 +529,17 @@ class Entity {
                 continue;
             }
             const ratio = Math.min(1, remaining / distance);
-            this.#pathDirection = {x: dx / distance, y: dy / distance};
+            this.#headTo(dx, dy, distance);
             const blockedX = this.#move('x', dx * ratio), blockedY = this.#move('y', dy * ratio);
             if(ratio < 1 || blockedX || blockedY) return;
             remaining -= distance;
             moved = true;
         }
+    }
+    // End of a way: the callback given with it, then the one of the entity
+    #arrive(path){
+        if(path.onArrive) FrameStats.script(path.onArrive, this);
+        if(this.#onArrive && !this.#destroyed) FrameStats.script(this.#onArrive, this);
     }
     // Last point reached: the way is dropped, or the next turn of a Path starts (mode). Returns true to go on walking
     // during this update
@@ -512,7 +551,7 @@ class Entity {
             if(path.wait > 0) path.waitUntil = Time._ms + path.wait * 1000;
         } else this.#path = null;
         if(!again || path.waitUntil !== null) this.#pathDirection = null;
-        if(path.onArrive) FrameStats.script(path.onArrive, this);
+        this.#arrive(path);
         return again && path.waitUntil === null && !this.#destroyed && this.#path === path;
     }
     // Walk toward the target of the field of followField for this update
@@ -538,12 +577,12 @@ class Entity {
                 this.#pathDirection = null;
                 if(path.arrived) return;
                 path.arrived = true;
-                if(path.onArrive) FrameStats.script(path.onArrive, this);
+                this.#arrive(path);
                 return;
             }
             path.arrived = false;
             const ratio = Math.min(1, remaining / distance);
-            this.#pathDirection = {x: dx / distance, y: dy / distance};
+            this.#headTo(dx, dy, distance);
             const blockedX = this.#move('x', dx * ratio), blockedY = this.#move('y', dy * ratio);
             if(ratio < 1 || blockedX || blockedY) return;
             remaining -= distance;
@@ -1507,6 +1546,19 @@ class Entity {
         if(callback !== null && callback !== undefined && typeof callback !== 'function')
             throw new Error('Invalid onLand callback, must be a function or null');
         this.#onLand = callback || null;
+    }
+    /**
+     * Callback called when the entity reaches the end of the way it follows: callback(entity). With a Path: at its end
+     * (mode "once"), or at the end of each turn, each way ("loop", "pingpong"); also for the points of followPath and the
+     * target of followField. It is called after the onArrive option given with the way. Set null to remove it.
+     */
+    get onArrive(){
+        return this.#onArrive;
+    }
+    set onArrive(callback){
+        if(callback !== null && callback !== undefined && typeof callback !== 'function')
+            throw new Error('Invalid onArrive callback, must be a function or null');
+        this.#onArrive = callback || null;
     }
     /**
      * Behaviour of the entity: callback(entity), called at the start of each update, before the entity moves (a velocity

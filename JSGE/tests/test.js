@@ -5777,6 +5777,41 @@ await test('path', async () => {
     check('mode pingpong : repart', at(center(pong), 40, 20) && pong.pathDirection.x === 1, JSON.stringify(center(pong)));
     [once, loop, pong].forEach((e) => e.destroy());
 
+    // onArrive of the entity: at each end, after the one given with the way; also without a Path
+    const calls = [];
+    const courier = put(20, 20, { onArrive: (e) => calls.push(e === courier ? 'entity' : '?'), path: { to: line, speed: 40, mode: 'pingpong', onArrive: () => calls.push('way') } });
+    await run(3); // Reached (1), then turned back (2), then turned back again (3)
+    check('onArrive : de l\'entité, à chaque bout, après celui du trajet', calls.join() === 'way,entity,way,entity', calls.join());
+    const second = courier.clone();
+    check('onArrive : copié par clone', second.onArrive === courier.onArrive);
+    calls.length = 0;
+    courier.followPath([{ x: 60, y: 20 }], { speed: 100 });
+    await run(2);
+    check('onArrive : pour une liste de points', calls.join() === 'entity', calls.join());
+    calls.length = 0;
+    courier.followPath(line, { speed: 100, onArrive: (e) => e.destroy() });
+    await run(2);
+    check('onArrive : pas appelé une fois détruite', calls.length === 0, calls.join());
+    check('onArrive : validé', throws(() => Entity.create({ sprite: box, onArrive: 'end' })) && Entity.create({ sprite: box }).onArrive === null);
+
+    // faces: the sprite turned toward its moves, from the first one, whatever its flip before
+    const u = Path.create({ points: [{ x: 60, y: 20 }, { x: 60, y: 60 }, { x: 20, y: 60 }] });
+    const fish = put(10, 10, { flippedX: true, flippedY: true, path: { to: u, speed: 20, mode: 'pingpong', faces: { horizontal: 'right' } } });
+    const flips = [];
+    for (let i = 0; i < 12; i++) { await run(); flips.push([fish.pathDirection.x, fish.flippedX]); }
+    check('faces : regarde du côté de son déplacement', flips[0][0] > 0 && flips[0][1] === false && flips.some(([x]) => x < -0.05) &&
+        flips.every(([x, flipped]) => Math.abs(x) <= 0.05 || flipped === x < 0) && fish.flippedY, JSON.stringify(flips));
+    const drop = put(40, 10, { flippedX: true });
+    const face = async (faces, to) => { drop.position = { x: 35, y: 35 }; drop.followPath([to], { speed: 1, faces }); await run(); return `${drop.flippedX},${drop.flippedY}`; };
+    const left = { x: 10, y: 40 }, down = { x: 40, y: 80 }, up = { x: 40, y: 10 };
+    const seenFaces = [await face({ horizontal: 'left' }, left), await face({ horizontal: 'right', vertical: 'up' }, down), await face({ horizontal: false, vertical: 'up' }, up),
+        await face({ vertical: 'down' }, up), await face(null, left)];
+    check('faces : gauche, haut, bas, axe laissé', seenFaces.join(' ') === 'false,false false,true false,false false,true false,true', seenFaces.join(' '));
+    drop.followPath(line, { faces: { horizontal: 'left', vertical: null } });
+    check('faces : lu, copié, validé', JSON.stringify(drop.path.faces) === '{"horizontal":"left"}' && JSON.stringify(drop.clone().path.faces) === '{"horizontal":"left"}' &&
+        throws(() => drop.followPath(line, { faces: 'left' })) && throws(() => drop.followPath(line, { faces: { horizontal: 'up' } })) && throws(() => drop.followPath(line, { faces: { x: 'left' } })));
+    fish.destroy(); drop.destroy();
+
     // Closed loop, faster than its length: never stuck
     const square = Path.create({ points: [{ x: 10, y: 10 }, { x: 20, y: 10 }, { x: 20, y: 20 }, { x: 10, y: 20 }], closed: true });
     const fast = put(10, 10);
@@ -5856,14 +5891,15 @@ await test('path', async () => {
         format: 'jsge', version: 1, sprites: [{ name: 'box', dimensions: { width: 10, height: 10 } }], cameras: [],
         templates: [{ name: 'ship', type: 'Entity', sprite: 'box', path: { to: 'rail', speed: 4, relative: true } }],
         scenes: [{ name: 'level', objects: [
-            { type: 'Entity', zOrder: 0, name: 'plank', sprite: 'box', path: { to: 'rail', speed: 2, mode: 'pingpong', wait: 0.5 } },
-            { type: 'Entity', zOrder: 0, name: 'slow', sprite: 'box', path: { to: 'rail' } },
+            { type: 'Entity', zOrder: 0, name: 'plank', sprite: 'box', path: { to: 'rail', speed: 2, mode: 'pingpong', wait: 0.5 }, onArrive: 'lift.turn' },
+            { type: 'Entity', zOrder: 0, name: 'slow', sprite: 'box', path: { to: 'rail', faces: { vertical: 'up' } } },
             { type: 'Entity', zOrder: 0, name: 'ship1', template: 'ship', position: { x: 50, y: 0 } },
             { type: 'Entity', zOrder: 0, name: 'ship2', template: 'ship', path: null },
             { type: 'Path', zOrder: 0, name: 'rail', points: corner, smooth: true },
         ] }],
     };
-    const project = await Project.load(structuredClone(json));
+    const handlers = { 'lift.turn': () => {} };
+    const project = await Project.load(structuredClone(json), { handlers });
     const level = project.scene('level');
     const loadedRail = level.get('rail');
     check('projet : tracé chargé', loadedRail instanceof Path && loadedRail.smooth && loadedRail.points.length === 3);
@@ -5874,10 +5910,11 @@ await test('path', async () => {
     const out = project.toJSON().scenes[0].objects;
     const byName = (name) => out.find((obj) => obj.name === name);
     check('projet : export du suivi sans les défauts', JSON.stringify(byName('plank').path) === JSON.stringify({ to: 'rail', speed: 2, mode: 'pingpong', wait: 0.5 }) &&
-        JSON.stringify(byName('slow').path) === JSON.stringify({ to: 'rail' }), JSON.stringify(byName('plank')));
+        JSON.stringify(byName('slow').path) === JSON.stringify({ to: 'rail', faces: { vertical: 'up' } }), JSON.stringify(byName('plank')));
     check('projet : export du modèle en différences', !('path' in byName('ship1')) && byName('ship2').path === null, JSON.stringify(byName('ship2')));
     check('projet : export du tracé', JSON.stringify(byName('rail')) === JSON.stringify({ type: 'Path', zOrder: 0, name: 'rail', points: corner, smooth: true }), JSON.stringify(byName('rail')));
-    const again = await Project.load(project.toJSON());
+    check('projet : onArrive par son nom', level.get('plank').onArrive === handlers['lift.turn'] && byName('plank').onArrive === 'lift.turn');
+    const again = await Project.load(project.toJSON(), { handlers });
     check('projet : aller-retour', JSON.stringify(again.toJSON()) === JSON.stringify(project.toJSON()));
     let message = '';
     const broken = structuredClone(json);
