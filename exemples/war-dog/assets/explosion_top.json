@@ -1,0 +1,16 @@
+{
+ "column": 8,
+ "row": 1,
+ "frame": [
+  140,
+  140
+ ],
+ "list": [
+  {
+   "name": "explode",
+   "start": 0,
+   "end": 7,
+   "frameRate": 3
+  }
+ ]
+}

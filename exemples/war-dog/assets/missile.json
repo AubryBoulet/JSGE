@@ -1,0 +1,16 @@
+{
+ "column": 2,
+ "row": 1,
+ "frame": [
+  34,
+  16
+ ],
+ "list": [
+  {
+   "name": "fly",
+   "start": 0,
+   "end": 1,
+   "frameRate": 4
+  }
+ ]
+}

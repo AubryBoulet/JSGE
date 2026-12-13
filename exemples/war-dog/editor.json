@@ -1,0 +1,3121 @@
+{
+  "version": 1,
+  "scenes": {
+    "level1": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            }
+          ]
+        },
+        {
+          "name": "Buildings",
+          "objects": [
+            {
+              "index": 2,
+              "name": "building11"
+            },
+            {
+              "index": 3,
+              "name": "gas_station1"
+            },
+            {
+              "index": 4,
+              "name": "ruin_house1"
+            },
+            {
+              "index": 5,
+              "name": "building21"
+            },
+            {
+              "index": 6,
+              "name": "ruin_block11"
+            },
+            {
+              "index": 7,
+              "name": "building12"
+            },
+            {
+              "index": 8,
+              "name": "shop1"
+            },
+            {
+              "index": 9,
+              "name": "ruin_block21"
+            },
+            {
+              "index": 10,
+              "name": "ruin_house2"
+            },
+            {
+              "index": 11,
+              "name": "building22"
+            },
+            {
+              "index": 12,
+              "name": "ruin_block12"
+            },
+            {
+              "index": 13,
+              "name": "gas_station2"
+            }
+          ]
+        },
+        {
+          "name": "Cars",
+          "objects": [
+            {
+              "index": 14,
+              "name": "car1"
+            },
+            {
+              "index": 15,
+              "name": "car2"
+            },
+            {
+              "index": 16,
+              "name": "car3"
+            }
+          ]
+        },
+        {
+          "name": "Road",
+          "objects": [
+            {
+              "index": 17,
+              "name": "road11"
+            },
+            {
+              "index": 18,
+              "name": "road21"
+            },
+            {
+              "index": 19,
+              "name": "road31"
+            },
+            {
+              "index": 20,
+              "name": "road12"
+            },
+            {
+              "index": 21,
+              "name": "road13"
+            },
+            {
+              "index": 22,
+              "name": "road22"
+            },
+            {
+              "index": 23,
+              "name": "road32"
+            },
+            {
+              "index": 24,
+              "name": "road14"
+            },
+            {
+              "index": 25,
+              "name": "road15"
+            },
+            {
+              "index": 26,
+              "name": "road23"
+            },
+            {
+              "index": 27,
+              "name": "road33"
+            },
+            {
+              "index": 28,
+              "name": "road16"
+            },
+            {
+              "index": 29,
+              "name": "road17"
+            },
+            {
+              "index": 30,
+              "name": "road24"
+            },
+            {
+              "index": 31,
+              "name": "road34"
+            },
+            {
+              "index": 32,
+              "name": "road18"
+            },
+            {
+              "index": 33,
+              "name": "road19"
+            },
+            {
+              "index": 34,
+              "name": "road25"
+            },
+            {
+              "index": 35,
+              "name": "road35"
+            },
+            {
+              "index": 36,
+              "name": "road110"
+            },
+            {
+              "index": 37,
+              "name": "road26"
+            },
+            {
+              "index": 38,
+              "name": "road36"
+            }
+          ]
+        },
+        {
+          "name": "Platforms",
+          "objects": [
+            {
+              "index": 42,
+              "name": "sandbags1"
+            },
+            {
+              "index": 44,
+              "name": "container1"
+            },
+            {
+              "index": 46,
+              "name": "slab1"
+            },
+            {
+              "index": 52,
+              "name": "container_b1"
+            },
+            {
+              "index": 53,
+              "name": "container2"
+            },
+            {
+              "index": 54,
+              "name": "container_b2"
+            },
+            {
+              "index": 56,
+              "name": "slab2"
+            },
+            {
+              "index": 61,
+              "name": "slab_small1"
+            },
+            {
+              "index": 62,
+              "name": "slab_small2"
+            },
+            {
+              "index": 64,
+              "name": "sandbags2"
+            },
+            {
+              "index": 66,
+              "name": "slab3"
+            },
+            {
+              "index": 67,
+              "name": "slab4"
+            },
+            {
+              "index": 70,
+              "name": "container3"
+            }
+          ]
+        },
+        {
+          "name": "Enemies",
+          "objects": [
+            {
+              "index": 39,
+              "name": "pistol1"
+            },
+            {
+              "index": 41,
+              "name": "pistol2"
+            },
+            {
+              "index": 43,
+              "name": "pistol3"
+            },
+            {
+              "index": 45,
+              "name": "smg1"
+            },
+            {
+              "index": 49,
+              "name": "pistol4"
+            },
+            {
+              "index": 50,
+              "name": "pistol5"
+            },
+            {
+              "index": 55,
+              "name": "smg2"
+            },
+            {
+              "index": 57,
+              "name": "pistol6"
+            },
+            {
+              "index": 59,
+              "name": "pistol7"
+            },
+            {
+              "index": 60,
+              "name": "smg3"
+            },
+            {
+              "index": 65,
+              "name": "smg4"
+            },
+            {
+              "index": 69,
+              "name": "pistol8"
+            },
+            {
+              "index": 71,
+              "name": "smg5"
+            },
+            {
+              "index": 74,
+              "name": "pistol9"
+            },
+            {
+              "index": 75,
+              "name": "pistol10"
+            }
+          ]
+        },
+        {
+          "name": "Barrels",
+          "objects": [
+            {
+              "index": 40,
+              "name": "barrel1"
+            },
+            {
+              "index": 48,
+              "name": "barrel2"
+            },
+            {
+              "index": 58,
+              "name": "barrel3"
+            },
+            {
+              "index": 72,
+              "name": "barrel4"
+            },
+            {
+              "index": 73,
+              "name": "barrel5"
+            },
+            {
+              "index": 77,
+              "name": "barrel6"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 47,
+              "name": "medkit1"
+            },
+            {
+              "index": 51,
+              "name": "radio1"
+            },
+            {
+              "index": 63,
+              "name": "radio2"
+            },
+            {
+              "index": 68,
+              "name": "medkit2"
+            },
+            {
+              "index": 76,
+              "name": "medkit3"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 79,
+              "name": "help"
+            },
+            {
+              "index": 80,
+              "name": "life1"
+            },
+            {
+              "index": 81,
+              "name": "life2"
+            },
+            {
+              "index": 82,
+              "name": "life3"
+            },
+            {
+              "index": 83,
+              "name": "life4"
+            },
+            {
+              "index": 84,
+              "name": "life5"
+            },
+            {
+              "index": 85,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level2": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            }
+          ]
+        },
+        {
+          "name": "Buildings",
+          "objects": [
+            {
+              "index": 3,
+              "name": "factory1"
+            },
+            {
+              "index": 5,
+              "name": "hall1"
+            },
+            {
+              "index": 6,
+              "name": "silos1"
+            },
+            {
+              "index": 7,
+              "name": "factory_b1"
+            },
+            {
+              "index": 8,
+              "name": "crane1"
+            },
+            {
+              "index": 12,
+              "name": "hall_b1"
+            },
+            {
+              "index": 14,
+              "name": "silos2"
+            },
+            {
+              "index": 15,
+              "name": "factory2"
+            },
+            {
+              "index": 17,
+              "name": "hall2"
+            }
+          ]
+        },
+        {
+          "name": "Decor",
+          "objects": [
+            {
+              "index": 4,
+              "name": "posters1"
+            },
+            {
+              "index": 9,
+              "name": "cage1"
+            },
+            {
+              "index": 10,
+              "name": "cage_b1"
+            },
+            {
+              "index": 11,
+              "name": "vat1"
+            },
+            {
+              "index": 13,
+              "name": "posters2"
+            },
+            {
+              "index": 16,
+              "name": "cage2"
+            },
+            {
+              "index": 18,
+              "name": "lamp1"
+            },
+            {
+              "index": 21,
+              "name": "lamp2"
+            },
+            {
+              "index": 26,
+              "name": "lamp3"
+            },
+            {
+              "index": 35,
+              "name": "lamp4"
+            },
+            {
+              "index": 44,
+              "name": "lamp5"
+            },
+            {
+              "index": 53,
+              "name": "lamp6"
+            },
+            {
+              "index": 63,
+              "name": "lamp7"
+            },
+            {
+              "index": 67,
+              "name": "lamp8"
+            },
+            {
+              "index": 77,
+              "name": "lamp9"
+            },
+            {
+              "index": 82,
+              "name": "lamp10"
+            }
+          ]
+        },
+        {
+          "name": "Lights",
+          "objects": [
+            {
+              "index": 19,
+              "name": "light1"
+            },
+            {
+              "index": 22,
+              "name": "light2"
+            },
+            {
+              "index": 27,
+              "name": "light3"
+            },
+            {
+              "index": 34,
+              "name": "light4"
+            },
+            {
+              "index": 36,
+              "name": "light5"
+            },
+            {
+              "index": 45,
+              "name": "light6"
+            },
+            {
+              "index": 51,
+              "name": "light7"
+            },
+            {
+              "index": 54,
+              "name": "light8"
+            },
+            {
+              "index": 55,
+              "name": "light9"
+            },
+            {
+              "index": 64,
+              "name": "light10"
+            },
+            {
+              "index": 68,
+              "name": "light11"
+            },
+            {
+              "index": 74,
+              "name": "light12"
+            },
+            {
+              "index": 78,
+              "name": "light13"
+            },
+            {
+              "index": 83,
+              "name": "light14"
+            },
+            {
+              "index": 85,
+              "name": "torch"
+            }
+          ]
+        },
+        {
+          "name": "Platforms",
+          "objects": [
+            {
+              "index": 38,
+              "name": "catwalk1"
+            },
+            {
+              "index": 40,
+              "name": "catwalk2"
+            },
+            {
+              "index": 58,
+              "name": "catwalk3"
+            },
+            {
+              "index": 65,
+              "name": "crates1"
+            },
+            {
+              "index": 79,
+              "name": "catwalk4"
+            }
+          ]
+        },
+        {
+          "name": "Moving platforms",
+          "objects": [
+            {
+              "index": 31,
+              "name": "rail1"
+            },
+            {
+              "index": 32,
+              "name": "lift1"
+            },
+            {
+              "index": 46,
+              "name": "rail2"
+            },
+            {
+              "index": 47,
+              "name": "lift2"
+            },
+            {
+              "index": 48,
+              "name": "rail3"
+            },
+            {
+              "index": 49,
+              "name": "lift3"
+            },
+            {
+              "index": 71,
+              "name": "rail4"
+            },
+            {
+              "index": 72,
+              "name": "lift4"
+            }
+          ]
+        },
+        {
+          "name": "Acid",
+          "objects": [
+            {
+              "index": 33,
+              "name": "acid1"
+            },
+            {
+              "index": 50,
+              "name": "acid2"
+            },
+            {
+              "index": 73,
+              "name": "acid3"
+            }
+          ]
+        },
+        {
+          "name": "Enemies",
+          "objects": [
+            {
+              "index": 20,
+              "name": "pistol1"
+            },
+            {
+              "index": 23,
+              "name": "shield1"
+            },
+            {
+              "index": 24,
+              "name": "shield2"
+            },
+            {
+              "index": 28,
+              "name": "smg1"
+            },
+            {
+              "index": 37,
+              "name": "pistol2"
+            },
+            {
+              "index": 39,
+              "name": "smg2"
+            },
+            {
+              "index": 42,
+              "name": "pistol3"
+            },
+            {
+              "index": 43,
+              "name": "shield3"
+            },
+            {
+              "index": 56,
+              "name": "shield4"
+            },
+            {
+              "index": 57,
+              "name": "smg3"
+            },
+            {
+              "index": 60,
+              "name": "shield5"
+            },
+            {
+              "index": 62,
+              "name": "pistol4"
+            },
+            {
+              "index": 66,
+              "name": "smg4"
+            },
+            {
+              "index": 69,
+              "name": "shield6"
+            },
+            {
+              "index": 70,
+              "name": "pistol5"
+            }
+          ]
+        },
+        {
+          "name": "Barrels",
+          "objects": [
+            {
+              "index": 25,
+              "name": "barrel1"
+            },
+            {
+              "index": 61,
+              "name": "barrel2"
+            },
+            {
+              "index": 81,
+              "name": "barrel3"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 29,
+              "name": "medkit1"
+            },
+            {
+              "index": 30,
+              "name": "radio1"
+            },
+            {
+              "index": 41,
+              "name": "medkit2"
+            },
+            {
+              "index": 52,
+              "name": "radio2"
+            },
+            {
+              "index": 59,
+              "name": "medkit3"
+            },
+            {
+              "index": 75,
+              "name": "radio3"
+            },
+            {
+              "index": 76,
+              "name": "medkit4"
+            },
+            {
+              "index": 80,
+              "name": "medkit5"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 86,
+              "name": "help"
+            },
+            {
+              "index": 87,
+              "name": "life1"
+            },
+            {
+              "index": 88,
+              "name": "life2"
+            },
+            {
+              "index": 89,
+              "name": "life3"
+            },
+            {
+              "index": 90,
+              "name": "life4"
+            },
+            {
+              "index": 91,
+              "name": "life5"
+            },
+            {
+              "index": 92,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level3": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            }
+          ]
+        },
+        {
+          "name": "Buildings",
+          "objects": [
+            {
+              "index": 3,
+              "name": "fence1"
+            },
+            {
+              "index": 4,
+              "name": "fence2"
+            },
+            {
+              "index": 5,
+              "name": "barracks1"
+            },
+            {
+              "index": 6,
+              "name": "tower1"
+            },
+            {
+              "index": 7,
+              "name": "radar1"
+            },
+            {
+              "index": 8,
+              "name": "bunker1"
+            },
+            {
+              "index": 9,
+              "name": "truck31"
+            },
+            {
+              "index": 10,
+              "name": "barracks2"
+            },
+            {
+              "index": 11,
+              "name": "fence3"
+            },
+            {
+              "index": 12,
+              "name": "tower2"
+            },
+            {
+              "index": 13,
+              "name": "lab1"
+            },
+            {
+              "index": 14,
+              "name": "silhouette1"
+            },
+            {
+              "index": 15,
+              "name": "silhouette3"
+            },
+            {
+              "index": 16,
+              "name": "bunker2"
+            },
+            {
+              "index": 17,
+              "name": "fence4"
+            },
+            {
+              "index": 18,
+              "name": "fence5"
+            },
+            {
+              "index": 19,
+              "name": "hangar1"
+            }
+          ]
+        },
+        {
+          "name": "Platforms",
+          "objects": [
+            {
+              "index": 20,
+              "name": "sandbags1"
+            },
+            {
+              "index": 26,
+              "name": "catwalk1"
+            },
+            {
+              "index": 33,
+              "name": "sandbags2"
+            },
+            {
+              "index": 38,
+              "name": "catwalk2"
+            },
+            {
+              "index": 40,
+              "name": "catwalk3"
+            },
+            {
+              "index": 43,
+              "name": "catwalk4"
+            },
+            {
+              "index": 50,
+              "name": "container1"
+            },
+            {
+              "index": 58,
+              "name": "slab1"
+            },
+            {
+              "index": 59,
+              "name": "slab2"
+            }
+          ]
+        },
+        {
+          "name": "Moving platforms",
+          "objects": [
+            {
+              "index": 34,
+              "name": "rail1"
+            },
+            {
+              "index": 35,
+              "name": "lift1"
+            },
+            {
+              "index": 53,
+              "name": "rail2"
+            },
+            {
+              "index": 54,
+              "name": "lift2"
+            }
+          ]
+        },
+        {
+          "name": "Mud",
+          "objects": [
+            {
+              "index": 36,
+              "name": "mud1"
+            },
+            {
+              "index": 55,
+              "name": "mud2"
+            }
+          ]
+        },
+        {
+          "name": "Enemies",
+          "objects": [
+            {
+              "index": 21,
+              "name": "pistol1"
+            },
+            {
+              "index": 22,
+              "name": "shield1"
+            },
+            {
+              "index": 23,
+              "name": "smg1"
+            },
+            {
+              "index": 24,
+              "name": "pistol2"
+            },
+            {
+              "index": 27,
+              "name": "smg2"
+            },
+            {
+              "index": 29,
+              "name": "shield2"
+            },
+            {
+              "index": 31,
+              "name": "pistol3"
+            },
+            {
+              "index": 37,
+              "name": "pistol4"
+            },
+            {
+              "index": 39,
+              "name": "shield3"
+            },
+            {
+              "index": 42,
+              "name": "smg3"
+            },
+            {
+              "index": 46,
+              "name": "shield4"
+            },
+            {
+              "index": 47,
+              "name": "pistol5"
+            },
+            {
+              "index": 48,
+              "name": "smg4"
+            },
+            {
+              "index": 49,
+              "name": "shield5"
+            },
+            {
+              "index": 51,
+              "name": "smg5"
+            }
+          ]
+        },
+        {
+          "name": "Barrels",
+          "objects": [
+            {
+              "index": 25,
+              "name": "barrel1"
+            },
+            {
+              "index": 30,
+              "name": "barrel2"
+            },
+            {
+              "index": 44,
+              "name": "barrel3"
+            },
+            {
+              "index": 61,
+              "name": "barrel4"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 28,
+              "name": "medkit1"
+            },
+            {
+              "index": 32,
+              "name": "radio1"
+            },
+            {
+              "index": 41,
+              "name": "medkit2"
+            },
+            {
+              "index": 45,
+              "name": "radio2"
+            },
+            {
+              "index": 52,
+              "name": "medkit3"
+            },
+            {
+              "index": 56,
+              "name": "radio3"
+            },
+            {
+              "index": 57,
+              "name": "medkit4"
+            },
+            {
+              "index": 60,
+              "name": "medkit5"
+            }
+          ]
+        },
+        {
+          "name": "Rain",
+          "objects": [
+            {
+              "index": 63,
+              "name": "rain1"
+            },
+            {
+              "index": 64,
+              "name": "rain2"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 65,
+              "name": "help"
+            },
+            {
+              "index": 66,
+              "name": "life1"
+            },
+            {
+              "index": 67,
+              "name": "life2"
+            },
+            {
+              "index": 68,
+              "name": "life3"
+            },
+            {
+              "index": 69,
+              "name": "life4"
+            },
+            {
+              "index": 70,
+              "name": "life5"
+            },
+            {
+              "index": 71,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level4": {
+      "folders": [
+        {
+          "name": "Room",
+          "objects": [
+            {
+              "index": 0,
+              "name": "floor"
+            },
+            {
+              "index": 1,
+              "name": "room"
+            },
+            {
+              "index": 2,
+              "name": "stain1"
+            },
+            {
+              "index": 3,
+              "name": "stain2"
+            },
+            {
+              "index": 4,
+              "name": "stain3"
+            },
+            {
+              "index": 5,
+              "name": "stain4"
+            },
+            {
+              "index": 6,
+              "name": "stain5"
+            },
+            {
+              "index": 7,
+              "name": "stain6"
+            },
+            {
+              "index": 8,
+              "name": "door1"
+            },
+            {
+              "index": 9,
+              "name": "door2"
+            },
+            {
+              "index": 10,
+              "name": "door3"
+            },
+            {
+              "index": 11,
+              "name": "door4"
+            },
+            {
+              "index": 12,
+              "name": "door5"
+            },
+            {
+              "index": 13,
+              "name": "door6"
+            }
+          ]
+        },
+        {
+          "name": "Lights",
+          "objects": [
+            {
+              "index": 14,
+              "name": "lamp1"
+            },
+            {
+              "index": 15,
+              "name": "lamp2"
+            },
+            {
+              "index": 16,
+              "name": "lamp3"
+            },
+            {
+              "index": 17,
+              "name": "lamp4"
+            },
+            {
+              "index": 18,
+              "name": "lamp5"
+            },
+            {
+              "index": 19,
+              "name": "vatLight1"
+            },
+            {
+              "index": 20,
+              "name": "vatLight2"
+            },
+            {
+              "index": 21,
+              "name": "vatLight3"
+            },
+            {
+              "index": 22,
+              "name": "vatLight4"
+            },
+            {
+              "index": 23,
+              "name": "vatLight5"
+            },
+            {
+              "index": 24,
+              "name": "vatLight6"
+            },
+            {
+              "index": 25,
+              "name": "vatLight7"
+            },
+            {
+              "index": 26,
+              "name": "alarm1"
+            },
+            {
+              "index": 27,
+              "name": "alarm2"
+            },
+            {
+              "index": 28,
+              "name": "alarm3"
+            },
+            {
+              "index": 29,
+              "name": "alarm4"
+            },
+            {
+              "index": 30,
+              "name": "alarm5"
+            },
+            {
+              "index": 31,
+              "name": "alarm6"
+            },
+            {
+              "index": 32,
+              "name": "torch"
+            },
+            {
+              "index": 33,
+              "name": "halo"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 34,
+              "name": "medkit1"
+            },
+            {
+              "index": 35,
+              "name": "medkit2"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 37,
+              "name": "help"
+            },
+            {
+              "index": 38,
+              "name": "life1"
+            },
+            {
+              "index": 39,
+              "name": "life2"
+            },
+            {
+              "index": 40,
+              "name": "life3"
+            },
+            {
+              "index": 41,
+              "name": "life4"
+            },
+            {
+              "index": 42,
+              "name": "life5"
+            },
+            {
+              "index": 43,
+              "name": "count"
+            },
+            {
+              "index": 44,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level5": {
+      "folders": [
+        {
+          "name": "Room",
+          "objects": [
+            {
+              "index": 0,
+              "name": "floor"
+            },
+            {
+              "index": 1,
+              "name": "room"
+            },
+            {
+              "index": 36,
+              "name": "stain1"
+            },
+            {
+              "index": 37,
+              "name": "stain2"
+            },
+            {
+              "index": 38,
+              "name": "stain3"
+            },
+            {
+              "index": 39,
+              "name": "stain4"
+            },
+            {
+              "index": 40,
+              "name": "stain5"
+            },
+            {
+              "index": 41,
+              "name": "stain6"
+            },
+            {
+              "index": 42,
+              "name": "door1"
+            },
+            {
+              "index": 43,
+              "name": "door2"
+            },
+            {
+              "index": 44,
+              "name": "door3"
+            },
+            {
+              "index": 45,
+              "name": "door4"
+            },
+            {
+              "index": 46,
+              "name": "door5"
+            },
+            {
+              "index": 47,
+              "name": "door6"
+            }
+          ]
+        },
+        {
+          "name": "Dead",
+          "objects": [
+            {
+              "index": 2,
+              "name": "dead1"
+            },
+            {
+              "index": 3,
+              "name": "dead2"
+            },
+            {
+              "index": 4,
+              "name": "dead3"
+            },
+            {
+              "index": 5,
+              "name": "dead4"
+            },
+            {
+              "index": 6,
+              "name": "dead5"
+            },
+            {
+              "index": 7,
+              "name": "dead6"
+            },
+            {
+              "index": 8,
+              "name": "dead7"
+            },
+            {
+              "index": 9,
+              "name": "dead8"
+            },
+            {
+              "index": 10,
+              "name": "dead9"
+            },
+            {
+              "index": 11,
+              "name": "dead10"
+            },
+            {
+              "index": 12,
+              "name": "dead11"
+            },
+            {
+              "index": 13,
+              "name": "dead12"
+            },
+            {
+              "index": 14,
+              "name": "dead13"
+            },
+            {
+              "index": 15,
+              "name": "dead14"
+            },
+            {
+              "index": 16,
+              "name": "dead15"
+            },
+            {
+              "index": 17,
+              "name": "dead16"
+            },
+            {
+              "index": 18,
+              "name": "dead17"
+            },
+            {
+              "index": 19,
+              "name": "dead18"
+            },
+            {
+              "index": 20,
+              "name": "dead19"
+            },
+            {
+              "index": 21,
+              "name": "dead20"
+            },
+            {
+              "index": 22,
+              "name": "dead21"
+            },
+            {
+              "index": 23,
+              "name": "dead22"
+            },
+            {
+              "index": 24,
+              "name": "dead23"
+            },
+            {
+              "index": 25,
+              "name": "dead24"
+            },
+            {
+              "index": 26,
+              "name": "dead25"
+            },
+            {
+              "index": 27,
+              "name": "dead26"
+            },
+            {
+              "index": 28,
+              "name": "dead27"
+            },
+            {
+              "index": 29,
+              "name": "dead28"
+            },
+            {
+              "index": 30,
+              "name": "dead29"
+            },
+            {
+              "index": 31,
+              "name": "dead30"
+            },
+            {
+              "index": 32,
+              "name": "dead31"
+            },
+            {
+              "index": 33,
+              "name": "dead32"
+            },
+            {
+              "index": 34,
+              "name": "dead33"
+            },
+            {
+              "index": 35,
+              "name": "dead34"
+            }
+          ]
+        },
+        {
+          "name": "Lights",
+          "objects": [
+            {
+              "index": 48,
+              "name": "lamp1"
+            },
+            {
+              "index": 49,
+              "name": "lamp2"
+            },
+            {
+              "index": 50,
+              "name": "lamp3"
+            },
+            {
+              "index": 51,
+              "name": "lamp4"
+            },
+            {
+              "index": 52,
+              "name": "lamp5"
+            },
+            {
+              "index": 53,
+              "name": "vatLight1"
+            },
+            {
+              "index": 54,
+              "name": "vatLight2"
+            },
+            {
+              "index": 55,
+              "name": "vatLight3"
+            },
+            {
+              "index": 56,
+              "name": "vatLight4"
+            },
+            {
+              "index": 57,
+              "name": "vatLight5"
+            },
+            {
+              "index": 58,
+              "name": "vatLight6"
+            },
+            {
+              "index": 59,
+              "name": "vatLight7"
+            },
+            {
+              "index": 60,
+              "name": "alarm1"
+            },
+            {
+              "index": 61,
+              "name": "alarm2"
+            },
+            {
+              "index": 62,
+              "name": "alarm3"
+            },
+            {
+              "index": 63,
+              "name": "alarm4"
+            },
+            {
+              "index": 64,
+              "name": "alarm5"
+            },
+            {
+              "index": 65,
+              "name": "alarm6"
+            },
+            {
+              "index": 66,
+              "name": "eye"
+            },
+            {
+              "index": 67,
+              "name": "torch"
+            },
+            {
+              "index": 68,
+              "name": "halo"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 69,
+              "name": "medkit1"
+            },
+            {
+              "index": 70,
+              "name": "medkit2"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 72,
+              "name": "help"
+            },
+            {
+              "index": 73,
+              "name": "life1"
+            },
+            {
+              "index": 74,
+              "name": "life2"
+            },
+            {
+              "index": 75,
+              "name": "life3"
+            },
+            {
+              "index": 76,
+              "name": "life4"
+            },
+            {
+              "index": 77,
+              "name": "life5"
+            },
+            {
+              "index": 78,
+              "name": "count"
+            },
+            {
+              "index": 79,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level6": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            },
+            {
+              "index": 2,
+              "name": "road"
+            },
+            {
+              "index": 3,
+              "name": "rail"
+            }
+          ]
+        },
+        {
+          "name": "Landscape",
+          "objects": [
+            {
+              "index": 4,
+              "name": "station1"
+            },
+            {
+              "index": 5,
+              "name": "rocks1"
+            },
+            {
+              "index": 6,
+              "name": "cactus1"
+            },
+            {
+              "index": 7,
+              "name": "rocks2"
+            },
+            {
+              "index": 8,
+              "name": "cactus2"
+            },
+            {
+              "index": 9,
+              "name": "rocks3"
+            },
+            {
+              "index": 10,
+              "name": "billboard1"
+            },
+            {
+              "index": 11,
+              "name": "rocks4"
+            },
+            {
+              "index": 12,
+              "name": "cactus3"
+            },
+            {
+              "index": 13,
+              "name": "rocks5"
+            },
+            {
+              "index": 14,
+              "name": "pole1"
+            },
+            {
+              "index": 15,
+              "name": "billboard2"
+            },
+            {
+              "index": 16,
+              "name": "rocks6"
+            },
+            {
+              "index": 17,
+              "name": "mesa1"
+            },
+            {
+              "index": 18,
+              "name": "rocks7"
+            },
+            {
+              "index": 19,
+              "name": "cactus4"
+            },
+            {
+              "index": 20,
+              "name": "mesa2"
+            },
+            {
+              "index": 21,
+              "name": "billboard3"
+            },
+            {
+              "index": 22,
+              "name": "rocks8"
+            },
+            {
+              "index": 23,
+              "name": "cactus5"
+            },
+            {
+              "index": 24,
+              "name": "rocks9"
+            },
+            {
+              "index": 25,
+              "name": "pole2"
+            },
+            {
+              "index": 26,
+              "name": "cactus6"
+            },
+            {
+              "index": 27,
+              "name": "mesa3"
+            },
+            {
+              "index": 28,
+              "name": "pole3"
+            },
+            {
+              "index": 29,
+              "name": "billboard4"
+            },
+            {
+              "index": 30,
+              "name": "cactus7"
+            },
+            {
+              "index": 31,
+              "name": "pole4"
+            },
+            {
+              "index": 32,
+              "name": "station2"
+            },
+            {
+              "index": 33,
+              "name": "cactus8"
+            },
+            {
+              "index": 34,
+              "name": "rocks10"
+            },
+            {
+              "index": 35,
+              "name": "pole5"
+            },
+            {
+              "index": 36,
+              "name": "cactus9"
+            },
+            {
+              "index": 37,
+              "name": "billboard5"
+            },
+            {
+              "index": 38,
+              "name": "cactus10"
+            },
+            {
+              "index": 39,
+              "name": "rocks11"
+            },
+            {
+              "index": 40,
+              "name": "cactus11"
+            },
+            {
+              "index": 41,
+              "name": "mesa4"
+            },
+            {
+              "index": 42,
+              "name": "billboard6"
+            },
+            {
+              "index": 43,
+              "name": "mesa5"
+            },
+            {
+              "index": 44,
+              "name": "pole6"
+            },
+            {
+              "index": 45,
+              "name": "mesa6"
+            },
+            {
+              "index": 46,
+              "name": "pole7"
+            },
+            {
+              "index": 47,
+              "name": "mesa7"
+            },
+            {
+              "index": 48,
+              "name": "rocks12"
+            },
+            {
+              "index": 49,
+              "name": "cactus12"
+            },
+            {
+              "index": 50,
+              "name": "pole8"
+            },
+            {
+              "index": 51,
+              "name": "rocks13"
+            },
+            {
+              "index": 52,
+              "name": "cactus13"
+            },
+            {
+              "index": 53,
+              "name": "pole9"
+            },
+            {
+              "index": 54,
+              "name": "mesa8"
+            },
+            {
+              "index": 55,
+              "name": "rocks14"
+            },
+            {
+              "index": 56,
+              "name": "pole10"
+            },
+            {
+              "index": 57,
+              "name": "mesa9"
+            },
+            {
+              "index": 58,
+              "name": "billboard7"
+            },
+            {
+              "index": 59,
+              "name": "mesa10"
+            },
+            {
+              "index": 60,
+              "name": "cactus14"
+            },
+            {
+              "index": 61,
+              "name": "billboard8"
+            },
+            {
+              "index": 62,
+              "name": "cactus15"
+            },
+            {
+              "index": 63,
+              "name": "rocks15"
+            },
+            {
+              "index": 64,
+              "name": "pole11"
+            },
+            {
+              "index": 65,
+              "name": "mesa11"
+            },
+            {
+              "index": 66,
+              "name": "cactus16"
+            },
+            {
+              "index": 67,
+              "name": "billboard9"
+            },
+            {
+              "index": 68,
+              "name": "cactus17"
+            },
+            {
+              "index": 69,
+              "name": "pole12"
+            },
+            {
+              "index": 70,
+              "name": "mesa12"
+            },
+            {
+              "index": 71,
+              "name": "billboard10"
+            },
+            {
+              "index": 72,
+              "name": "pole13"
+            },
+            {
+              "index": 73,
+              "name": "rocks16"
+            },
+            {
+              "index": 74,
+              "name": "cactus18"
+            },
+            {
+              "index": 75,
+              "name": "rocks17"
+            },
+            {
+              "index": 76,
+              "name": "pole14"
+            },
+            {
+              "index": 77,
+              "name": "rocks18"
+            },
+            {
+              "index": 78,
+              "name": "billboard11"
+            },
+            {
+              "index": 79,
+              "name": "cactus19"
+            }
+          ]
+        },
+        {
+          "name": "Obstacles",
+          "objects": [
+            {
+              "index": 80,
+              "name": "roadBlock1"
+            },
+            {
+              "index": 81,
+              "name": "roadWreck1"
+            },
+            {
+              "index": 83,
+              "name": "roadBlock2"
+            },
+            {
+              "index": 84,
+              "name": "roadBlock3"
+            },
+            {
+              "index": 86,
+              "name": "roadHole1"
+            },
+            {
+              "index": 87,
+              "name": "roadHole2"
+            },
+            {
+              "index": 94,
+              "name": "roadWreck2"
+            },
+            {
+              "index": 95,
+              "name": "roadBlock4"
+            },
+            {
+              "index": 98,
+              "name": "roadBlock5"
+            },
+            {
+              "index": 99,
+              "name": "roadBlock6"
+            },
+            {
+              "index": 100,
+              "name": "roadBlock7"
+            },
+            {
+              "index": 101,
+              "name": "roadBarrel1"
+            },
+            {
+              "index": 108,
+              "name": "roadWreck21"
+            },
+            {
+              "index": 109,
+              "name": "roadBlock8"
+            },
+            {
+              "index": 112,
+              "name": "roadBlock9"
+            },
+            {
+              "index": 113,
+              "name": "roadWreck3"
+            },
+            {
+              "index": 114,
+              "name": "roadHole3"
+            },
+            {
+              "index": 121,
+              "name": "roadBlock10"
+            },
+            {
+              "index": 122,
+              "name": "roadBlock11"
+            },
+            {
+              "index": 125,
+              "name": "roadHole4"
+            },
+            {
+              "index": 126,
+              "name": "roadBlock12"
+            },
+            {
+              "index": 127,
+              "name": "roadWreck4"
+            },
+            {
+              "index": 128,
+              "name": "roadBlock13"
+            },
+            {
+              "index": 136,
+              "name": "roadBlock14"
+            },
+            {
+              "index": 137,
+              "name": "roadBlock15"
+            },
+            {
+              "index": 138,
+              "name": "roadBlock16"
+            },
+            {
+              "index": 141,
+              "name": "roadHole5"
+            },
+            {
+              "index": 142,
+              "name": "roadHole6"
+            },
+            {
+              "index": 144,
+              "name": "roadWreck5"
+            },
+            {
+              "index": 145,
+              "name": "roadBlock17"
+            },
+            {
+              "index": 146,
+              "name": "roadBlock18"
+            },
+            {
+              "index": 147,
+              "name": "roadBlock19"
+            },
+            {
+              "index": 156,
+              "name": "roadWreck22"
+            },
+            {
+              "index": 158,
+              "name": "roadBlock20"
+            },
+            {
+              "index": 159,
+              "name": "roadHole7"
+            },
+            {
+              "index": 161,
+              "name": "roadBlock21"
+            },
+            {
+              "index": 162,
+              "name": "roadHole8"
+            },
+            {
+              "index": 169,
+              "name": "roadHole9"
+            },
+            {
+              "index": 170,
+              "name": "roadBlock22"
+            },
+            {
+              "index": 173,
+              "name": "roadBlock23"
+            },
+            {
+              "index": 174,
+              "name": "roadBlock24"
+            },
+            {
+              "index": 175,
+              "name": "roadWreck6"
+            },
+            {
+              "index": 179,
+              "name": "roadHole10"
+            },
+            {
+              "index": 180,
+              "name": "roadHole11"
+            },
+            {
+              "index": 181,
+              "name": "roadBlock25"
+            },
+            {
+              "index": 182,
+              "name": "roadBlock26"
+            },
+            {
+              "index": 192,
+              "name": "roadBlock27"
+            },
+            {
+              "index": 193,
+              "name": "roadBlock28"
+            },
+            {
+              "index": 195,
+              "name": "roadHole12"
+            },
+            {
+              "index": 203,
+              "name": "roadBarrel2"
+            },
+            {
+              "index": 204,
+              "name": "roadWreck7"
+            },
+            {
+              "index": 205,
+              "name": "roadBlock29"
+            },
+            {
+              "index": 206,
+              "name": "roadBlock30"
+            },
+            {
+              "index": 208,
+              "name": "roadBlock31"
+            },
+            {
+              "index": 209,
+              "name": "roadBlock32"
+            },
+            {
+              "index": 211,
+              "name": "roadBlock33"
+            },
+            {
+              "index": 212,
+              "name": "roadBlock34"
+            },
+            {
+              "index": 215,
+              "name": "roadBlock35"
+            },
+            {
+              "index": 216,
+              "name": "roadBlock36"
+            },
+            {
+              "index": 226,
+              "name": "roadBlock37"
+            },
+            {
+              "index": 227,
+              "name": "roadHole13"
+            },
+            {
+              "index": 228,
+              "name": "roadHole14"
+            }
+          ]
+        },
+        {
+          "name": "Enemies",
+          "objects": [
+            {
+              "index": 82,
+              "name": "biker1"
+            },
+            {
+              "index": 85,
+              "name": "biker2"
+            },
+            {
+              "index": 96,
+              "name": "biker3"
+            },
+            {
+              "index": 97,
+              "name": "biker4"
+            },
+            {
+              "index": 111,
+              "name": "buggy1"
+            },
+            {
+              "index": 123,
+              "name": "biker5"
+            },
+            {
+              "index": 124,
+              "name": "buggy2"
+            },
+            {
+              "index": 139,
+              "name": "biker6"
+            },
+            {
+              "index": 140,
+              "name": "biker7"
+            },
+            {
+              "index": 143,
+              "name": "buggy3"
+            },
+            {
+              "index": 157,
+              "name": "helicopter1"
+            },
+            {
+              "index": 160,
+              "name": "biker8"
+            },
+            {
+              "index": 171,
+              "name": "helicopter2"
+            },
+            {
+              "index": 172,
+              "name": "buggy4"
+            },
+            {
+              "index": 177,
+              "name": "helicopter3"
+            },
+            {
+              "index": 178,
+              "name": "helicopter4"
+            },
+            {
+              "index": 191,
+              "name": "truck1"
+            },
+            {
+              "index": 194,
+              "name": "biker9"
+            },
+            {
+              "index": 202,
+              "name": "truck2"
+            },
+            {
+              "index": 207,
+              "name": "buggy5"
+            },
+            {
+              "index": 210,
+              "name": "helicopter5"
+            },
+            {
+              "index": 213,
+              "name": "biker10"
+            },
+            {
+              "index": 214,
+              "name": "biker11"
+            },
+            {
+              "index": 225,
+              "name": "truck3"
+            }
+          ]
+        },
+        {
+          "name": "Drones",
+          "objects": [
+            {
+              "index": 88,
+              "name": "drone1"
+            },
+            {
+              "index": 89,
+              "name": "drone2"
+            },
+            {
+              "index": 90,
+              "name": "drone3"
+            },
+            {
+              "index": 91,
+              "name": "drone4"
+            },
+            {
+              "index": 92,
+              "name": "drone5"
+            },
+            {
+              "index": 93,
+              "name": "drone6"
+            },
+            {
+              "index": 102,
+              "name": "drone7"
+            },
+            {
+              "index": 103,
+              "name": "drone8"
+            },
+            {
+              "index": 104,
+              "name": "drone9"
+            },
+            {
+              "index": 105,
+              "name": "drone10"
+            },
+            {
+              "index": 106,
+              "name": "drone11"
+            },
+            {
+              "index": 107,
+              "name": "drone12"
+            },
+            {
+              "index": 115,
+              "name": "drone13"
+            },
+            {
+              "index": 116,
+              "name": "drone14"
+            },
+            {
+              "index": 117,
+              "name": "drone15"
+            },
+            {
+              "index": 118,
+              "name": "drone16"
+            },
+            {
+              "index": 119,
+              "name": "drone17"
+            },
+            {
+              "index": 120,
+              "name": "drone18"
+            },
+            {
+              "index": 129,
+              "name": "drone19"
+            },
+            {
+              "index": 130,
+              "name": "drone20"
+            },
+            {
+              "index": 131,
+              "name": "drone21"
+            },
+            {
+              "index": 132,
+              "name": "drone22"
+            },
+            {
+              "index": 133,
+              "name": "drone23"
+            },
+            {
+              "index": 134,
+              "name": "drone24"
+            },
+            {
+              "index": 135,
+              "name": "drone25"
+            },
+            {
+              "index": 148,
+              "name": "drone26"
+            },
+            {
+              "index": 149,
+              "name": "drone27"
+            },
+            {
+              "index": 150,
+              "name": "drone28"
+            },
+            {
+              "index": 151,
+              "name": "drone29"
+            },
+            {
+              "index": 152,
+              "name": "drone30"
+            },
+            {
+              "index": 153,
+              "name": "drone31"
+            },
+            {
+              "index": 154,
+              "name": "drone32"
+            },
+            {
+              "index": 155,
+              "name": "drone33"
+            },
+            {
+              "index": 163,
+              "name": "drone34"
+            },
+            {
+              "index": 164,
+              "name": "drone35"
+            },
+            {
+              "index": 165,
+              "name": "drone36"
+            },
+            {
+              "index": 166,
+              "name": "drone37"
+            },
+            {
+              "index": 167,
+              "name": "drone38"
+            },
+            {
+              "index": 168,
+              "name": "drone39"
+            },
+            {
+              "index": 183,
+              "name": "drone40"
+            },
+            {
+              "index": 184,
+              "name": "drone41"
+            },
+            {
+              "index": 185,
+              "name": "drone42"
+            },
+            {
+              "index": 186,
+              "name": "drone43"
+            },
+            {
+              "index": 187,
+              "name": "drone44"
+            },
+            {
+              "index": 188,
+              "name": "drone45"
+            },
+            {
+              "index": 189,
+              "name": "drone46"
+            },
+            {
+              "index": 190,
+              "name": "drone47"
+            },
+            {
+              "index": 196,
+              "name": "drone48"
+            },
+            {
+              "index": 197,
+              "name": "drone49"
+            },
+            {
+              "index": 198,
+              "name": "drone50"
+            },
+            {
+              "index": 199,
+              "name": "drone51"
+            },
+            {
+              "index": 200,
+              "name": "drone52"
+            },
+            {
+              "index": 201,
+              "name": "drone53"
+            },
+            {
+              "index": 217,
+              "name": "drone54"
+            },
+            {
+              "index": 218,
+              "name": "drone55"
+            },
+            {
+              "index": 219,
+              "name": "drone56"
+            },
+            {
+              "index": 220,
+              "name": "drone57"
+            },
+            {
+              "index": 221,
+              "name": "drone58"
+            },
+            {
+              "index": 222,
+              "name": "drone59"
+            },
+            {
+              "index": 223,
+              "name": "drone60"
+            },
+            {
+              "index": 224,
+              "name": "drone61"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 110,
+              "name": "rideRapid1"
+            },
+            {
+              "index": 176,
+              "name": "rideTriple1"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 230,
+              "name": "help"
+            },
+            {
+              "index": 231,
+              "name": "life1"
+            },
+            {
+              "index": 232,
+              "name": "life2"
+            },
+            {
+              "index": 233,
+              "name": "life3"
+            },
+            {
+              "index": 234,
+              "name": "life4"
+            },
+            {
+              "index": 235,
+              "name": "life5"
+            },
+            {
+              "index": 236,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "level7": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            },
+            {
+              "index": 2,
+              "name": "road"
+            },
+            {
+              "index": 3,
+              "name": "rail"
+            }
+          ]
+        },
+        {
+          "name": "Landscape",
+          "objects": [
+            {
+              "index": 4,
+              "name": "cactus1"
+            },
+            {
+              "index": 5,
+              "name": "mesa1"
+            },
+            {
+              "index": 6,
+              "name": "rocks1"
+            },
+            {
+              "index": 7,
+              "name": "mesa2"
+            },
+            {
+              "index": 8,
+              "name": "pole1"
+            },
+            {
+              "index": 9,
+              "name": "mesa3"
+            },
+            {
+              "index": 10,
+              "name": "rocks2"
+            },
+            {
+              "index": 11,
+              "name": "pole2"
+            },
+            {
+              "index": 12,
+              "name": "rocks3"
+            },
+            {
+              "index": 13,
+              "name": "mesa4"
+            },
+            {
+              "index": 14,
+              "name": "rocks4"
+            },
+            {
+              "index": 15,
+              "name": "pole3"
+            },
+            {
+              "index": 16,
+              "name": "billboard1"
+            }
+          ]
+        },
+        {
+          "name": "Obstacles",
+          "objects": [
+            {
+              "index": 17,
+              "name": "roadBlock1"
+            },
+            {
+              "index": 18,
+              "name": "roadHole1"
+            },
+            {
+              "index": 20,
+              "name": "roadWreck1"
+            },
+            {
+              "index": 21,
+              "name": "roadBlock2"
+            },
+            {
+              "index": 27,
+              "name": "roadBlock3"
+            },
+            {
+              "index": 29,
+              "name": "roadHole2"
+            },
+            {
+              "index": 30,
+              "name": "roadWreck21"
+            },
+            {
+              "index": 37,
+              "name": "roadBlock4"
+            },
+            {
+              "index": 39,
+              "name": "roadBlock5"
+            },
+            {
+              "index": 42,
+              "name": "roadHole3"
+            },
+            {
+              "index": 43,
+              "name": "roadWreck2"
+            },
+            {
+              "index": 50,
+              "name": "roadBlock6"
+            },
+            {
+              "index": 51,
+              "name": "roadHole4"
+            },
+            {
+              "index": 53,
+              "name": "roadBlock7"
+            },
+            {
+              "index": 54,
+              "name": "roadWreck22"
+            },
+            {
+              "index": 61,
+              "name": "roadBlock8"
+            },
+            {
+              "index": 62,
+              "name": "roadBlock9"
+            },
+            {
+              "index": 63,
+              "name": "roadHole5"
+            }
+          ]
+        },
+        {
+          "name": "Enemies",
+          "objects": [
+            {
+              "index": 19,
+              "name": "biker1"
+            },
+            {
+              "index": 28,
+              "name": "biker2"
+            },
+            {
+              "index": 40,
+              "name": "biker3"
+            },
+            {
+              "index": 41,
+              "name": "biker4"
+            },
+            {
+              "index": 52,
+              "name": "biker5"
+            }
+          ]
+        },
+        {
+          "name": "Drones",
+          "objects": [
+            {
+              "index": 22,
+              "name": "drone1"
+            },
+            {
+              "index": 23,
+              "name": "drone2"
+            },
+            {
+              "index": 24,
+              "name": "drone3"
+            },
+            {
+              "index": 25,
+              "name": "drone4"
+            },
+            {
+              "index": 26,
+              "name": "drone5"
+            },
+            {
+              "index": 31,
+              "name": "drone6"
+            },
+            {
+              "index": 32,
+              "name": "drone7"
+            },
+            {
+              "index": 33,
+              "name": "drone8"
+            },
+            {
+              "index": 34,
+              "name": "drone9"
+            },
+            {
+              "index": 35,
+              "name": "drone10"
+            },
+            {
+              "index": 36,
+              "name": "drone11"
+            },
+            {
+              "index": 44,
+              "name": "drone12"
+            },
+            {
+              "index": 45,
+              "name": "drone13"
+            },
+            {
+              "index": 46,
+              "name": "drone14"
+            },
+            {
+              "index": 47,
+              "name": "drone15"
+            },
+            {
+              "index": 48,
+              "name": "drone16"
+            },
+            {
+              "index": 49,
+              "name": "drone17"
+            },
+            {
+              "index": 55,
+              "name": "drone18"
+            },
+            {
+              "index": 56,
+              "name": "drone19"
+            },
+            {
+              "index": 57,
+              "name": "drone20"
+            },
+            {
+              "index": 58,
+              "name": "drone21"
+            },
+            {
+              "index": 59,
+              "name": "drone22"
+            },
+            {
+              "index": 60,
+              "name": "drone23"
+            }
+          ]
+        },
+        {
+          "name": "Items",
+          "objects": [
+            {
+              "index": 38,
+              "name": "rideTriple1"
+            }
+          ]
+        },
+        {
+          "name": "HUD",
+          "objects": [
+            {
+              "index": 65,
+              "name": "help"
+            },
+            {
+              "index": 66,
+              "name": "life1"
+            },
+            {
+              "index": 67,
+              "name": "life2"
+            },
+            {
+              "index": 68,
+              "name": "life3"
+            },
+            {
+              "index": 69,
+              "name": "life4"
+            },
+            {
+              "index": 70,
+              "name": "life5"
+            },
+            {
+              "index": 71,
+              "name": "banner"
+            }
+          ]
+        }
+      ]
+    },
+    "ending": {
+      "folders": [
+        {
+          "name": "Background",
+          "objects": [
+            {
+              "index": 0,
+              "name": "far"
+            },
+            {
+              "index": 1,
+              "name": "mid"
+            },
+            {
+              "index": 2,
+              "name": "road"
+            },
+            {
+              "index": 3,
+              "name": "rail"
+            }
+          ]
+        },
+        {
+          "name": "Landscape",
+          "objects": [
+            {
+              "index": 4,
+              "name": "cactus2"
+            },
+            {
+              "index": 5,
+              "name": "mesa5"
+            },
+            {
+              "index": 6,
+              "name": "rocks5"
+            },
+            {
+              "index": 7,
+              "name": "mesa6"
+            },
+            {
+              "index": 8,
+              "name": "pole4"
+            },
+            {
+              "index": 9,
+              "name": "mesa7"
+            },
+            {
+              "index": 10,
+              "name": "rocks6"
+            },
+            {
+              "index": 11,
+              "name": "pole5"
+            },
+            {
+              "index": 12,
+              "name": "rocks7"
+            },
+            {
+              "index": 13,
+              "name": "mesa8"
+            },
+            {
+              "index": 14,
+              "name": "rocks8"
+            },
+            {
+              "index": 15,
+              "name": "pole6"
+            },
+            {
+              "index": 16,
+              "name": "billboard2"
+            },
+            {
+              "index": 17,
+              "name": "rocks9"
+            },
+            {
+              "index": 18,
+              "name": "mesa9"
+            },
+            {
+              "index": 19,
+              "name": "cactus3"
+            },
+            {
+              "index": 20,
+              "name": "rocks10"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "tree": {
+    "closed": [
+      "sprites",
+      "sounds",
+      "templates",
+      "inputs"
+    ],
+    "closedObjects": [
+      "title",
+      "mainMenu",
+      "options",
+      "controls",
+      "pause",
+      "briefing",
+      "level1",
+      "complete",
+      "level3",
+      "level4",
+      "level5"
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+ "column": 8,
+ "row": 4,
+ "frame": [
+  172,
+  140
+ ],
+ "list": [
+  {
+   "name": "walk",
+   "start": 0,
+   "end": 7,
+   "frameRate": 7
+  },
+  {
+   "name": "still",
+   "start": 8,
+   "end": 8,
+   "frameRate": 1
+  },
+  {
+   "name": "spin",
+   "start": 16,
+   "end": 18,
+   "frameRate": 3
+  },
+  {
+   "name": "shoot",
+   "start": 24,
+   "end": 27,
+   "frameRate": 3
+  }
+ ]
+}

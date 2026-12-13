@@ -1,0 +1,16 @@
+{
+ "column": 4,
+ "row": 1,
+ "frame": [
+  28,
+  28
+ ],
+ "list": [
+  {
+   "name": "splash",
+   "start": 0,
+   "end": 3,
+   "frameRate": 3
+  }
+ ]
+}
