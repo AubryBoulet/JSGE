@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Collision shapes of Entity and GameElement (option shape), used for the overlaps (onCollision, overlaps()); the
 // blocking (blockedAt / elevation) always uses the hitBox, an axis-aligned box.
 //   "box" (default): the hitbox turning with the angle of the object, around its origin. At angle 0 it is the hitBox.

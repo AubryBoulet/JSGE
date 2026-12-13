@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Sounds: loaded once (decoded in memory), played as many times as needed, at the same time if needed.
 // Web Audio API: playback -> gain of the playback -> gain of the sound -> gain of its group (SoundGroup: music, sfx...)
 // -> master gain (Sound.volume / muted) -> speakers. The fades are automations of the gain of a playback: the audio clock

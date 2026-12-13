@@ -2,6 +2,16 @@
 
 What changes for the games made with JSGE, version by version. The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) tells how to adapt older code.
 
+## 1.0.0-beta.1.1 (2026-12-13)
+
+### Changed
+
+- **License**: JSGE is now under the [Mozilla Public License 2.0](LICENSE) instead of the GPL v3. A game made with JSGE can have the license you want, closed or sold; the changes made to the files of the engine stay open when they are distributed.
+
+### Fixed
+
+- The `easeInOutBack` transition threw an error.
+
 ## 1.0.0-beta.1 (2026-12-13)
 
 First beta. [War Dog](https://war-dog.netlify.app/), a complete game of seven levels, was made with it.

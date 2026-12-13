@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Saved data of the game: options, records, progress in slots. Everything is read once by Save.load() and kept in
 // memory: reading is immediate, writing goes to the storage right after (several changes, one write). The storage is
 // localStorage by default, or an adapter given by the game ({get, set, remove}, sync or async: a native storage of a

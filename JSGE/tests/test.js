@@ -2,6 +2,7 @@ import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElemen
 import JSGE from "../jsge.js";
 import { Gadget as GadgetModule } from "../classes/gadget.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
+import { Bezier } from "../classes/bezier.js";
 
 const results = [];
 window.__results = results; // Filled as the tests run (the runner shows the last one when the suite does not end)
@@ -6336,6 +6337,23 @@ await test('objects added while the scene is drawn', async () => {
     check('ajouts pendant une frame : une mise à jour par objet et par frame', updates.shooter === 5 && updates.hud === 20, JSON.stringify(updates));
     check('ajouts pendant une frame : dessinés ensuite', eq(px(c, 45, 65), RED) && eq(px(c, 85, 65), RED));
     cam.deleteCamera(cam); c.remove();
+});
+
+await test('easing functions', async () => {
+    const names = Object.getOwnPropertyNames(Bezier).filter((name) => typeof Bezier[name] === 'function');
+    check('Bezier : 31 fonctions', names.length === 31, String(names.length));
+    for (const name of names) {
+        let detail = '', ok = true;
+        // From the first value to the last one, going up and down
+        for (const [from, to] of [[0, 1], [10, 100], [100, 40]]) {
+            try {
+                const values = [0, 0.25, 0.5, 0.75, 1].map((t) => Bezier[name](t, from, to - from, 1));
+                const near = (a, b) => Math.abs(a - b) < 1e-6 * Math.abs(to - from);
+                if (!values.every(Number.isFinite) || !near(values[0], from) || !near(values[4], to)) { ok = false; detail = values.join(); }
+            } catch (e) { ok = false; detail = e.message; }
+        }
+        check(`Bezier.${name} : du départ à l'arrivée`, ok, detail);
+    }
 });
 
 window.__results = results;

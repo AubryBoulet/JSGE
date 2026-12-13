@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Rotation helpers shared by Entity and GameElement.
 // Angles are in degrees, clockwise (canvas convention, y goes down), normalized in [0, 360[.
 // The sprite rotates around its origin (frame pixels, default: center of the frame).

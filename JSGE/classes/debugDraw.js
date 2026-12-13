@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Debug drawing of the hitboxes for the developer tools (the JSGEE editor). Internal: never part of a game, the editor
 // turns it on with Camera._debug.hitboxes. Drawn by the camera in world space, after the scenes.
 //   Entities: physic blue, obstacle (elevation set) orange, others grey; filled when they touched an object of their

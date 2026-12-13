@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Shadows of the lights (Light shadows): the part of the light's square that the light reaches, as a visibility
 // polygon. The obstacles are the objects of the scenes drawn by the camera whose elevation reaches the blockedAt of
 // the light (as for an entity): GameElements, entities with an elevation, blocking cells of the tile maps (one-way ones

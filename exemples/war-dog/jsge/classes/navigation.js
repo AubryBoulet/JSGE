@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Menus with the keyboard or a gamepad (internal module, see Scene navigation): the gadgets of a scene are selected with
 // the directions and pressed with a key. The mouse still works: the last device used decides what is highlighted.
 import { Gadget } from "./gadget.js";

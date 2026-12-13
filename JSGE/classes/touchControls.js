@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Touch controls of a camera: round buttons and virtual sticks drawn over the camera, pressed with the fingers (or with
 // the mouse when they are shown on a computer, to try them). They give input codes like the keys: a button its code
 // ("TouchA"), the sticks "TouchLStickLeft"... (see Input). Positions are given from an anchor of the camera (a corner,

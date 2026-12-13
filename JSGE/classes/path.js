@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // A line drawn in a scene, followed by the entities (Entity followPath / path): patrols, moving platforms, waves of
 // enemies. It is an object of its scene (exported, made from a template), never drawn in the game: only with the debug
 // drawing of the hitboxes and in the visual editor.

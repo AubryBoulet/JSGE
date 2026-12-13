@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Counters of a game frame for the developer tools (the Stats overlay of the JSGEE editor). Off by default: a game
 // pays one boolean test at each counting place. Internal use: Camera._stats gives this class.
 // The tool calls reset() before a frame and reads snapshot() after it. Times are exclusive: a script called during the
