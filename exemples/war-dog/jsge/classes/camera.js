@@ -49,8 +49,9 @@ class Camera {
     #newFrame= true;
     #drawList = [];
     #objectView = null; // Part seen in the coordinates of the object being drawn (screen space, parallax), null: _view
-    #scenes = []; // {items, scene} of the scenes drawn during this frame (scene null: no Scene object)
+    #scenes = []; // {items, scene, over} of the scenes drawn during this frame (scene null: no Scene object, over: see _addToDrawScene)
     #frozen = false; // The object being drawn is paused (see Time.pause): drawn, not updated
+    #blocked = false; // The object being drawn is under a modal scene (see Project.openScene): its gadgets ignore the mouse
     #drawnScenes = []; // Scene objects drawn during this frame (their onUpdate is called)
     #visibleElements = []; // Elements of the scenes in the camera field, rebuilt at each new frame (used by entities collisions)
     #frameId = 0; // Incremented each time #visibleElements is rebuilt
@@ -486,18 +487,19 @@ class Camera {
             this.#applyScroll();
             // Process scenes drawing
             if(this.#scenes.length){
-                this.#scenes.forEach(({items, scene})=>{
-                    const frozen = Camera.#isFrozen(scene);
+                this.#scenes.forEach(({items, scene, over})=>{
+                    if(over) return; // Drawn last
+                    const frozen = Camera.#isFrozen(scene), blocked = scene?._blocked === true;
                     // A copy: the scripts can add objects to the scene meanwhile (the list is sorted again), they are drawn on the next frame
                     [...items].forEach((item) =>{
                         if(this.#lightEngine && !item.el._isLight){ // A light is given to the engine whatever its zOrder
                             if(item.zOrder > this.#lightEngine.zOrder){
-                                drawAfterLight.push({el: item.el, frozen})
+                                drawAfterLight.push({el: item.el, frozen, blocked})
                             } else{
-                                this.#drawObject(item.el, frozen)
+                                this.#drawObject(item.el, frozen, blocked)
                             }
                         }else{
-                            this.#drawObject(item.el, frozen);
+                            this.#drawObject(item.el, frozen, blocked);
                         }
                     });
                 });
@@ -532,8 +534,8 @@ class Camera {
             // Process drawing of element with a zOrder > to the light mask zOrder
             if(drawAfterLight.length){
                 this.#applyScroll();
-                for(const {el, frozen} of drawAfterLight){
-                    this.#drawObject(el, frozen);
+                for(const {el, frozen, blocked} of drawAfterLight){
+                    this.#drawObject(el, frozen, blocked);
                 }
                 this.#removeScroll();
             }
@@ -550,6 +552,13 @@ class Camera {
                     this.cameraCtx.drawImage(childCamera.cameraCanvas,childCamera.position.x,childCamera.position.y);
                 });
             }
+            // Scenes opened over another one in this camera: over the night and the child cameras
+            this.#scenes.filter(({over})=>over).forEach(({items, scene})=>{
+                const frozen = Camera.#isFrozen(scene), blocked = scene._blocked === true;
+                this.#applyScroll();
+                [...items].forEach((item)=>this.#drawObject(item.el, frozen, blocked));
+                this.#removeScroll();
+            });
             // Process postProcess function
             if(this.#postProcess && typeof this.#postProcess === 'function'){
                 this.#postProcess(this);
@@ -674,14 +683,25 @@ class Camera {
     _addToDrawList(elem,zOrder){
         this.#drawList.push({el:elem,zOrder:zOrder});
     }
-    // elements: the items of the scene, scene: the Scene object (its onUpdate is called on the next frame)
+    /**
+     * Draw again the last picture of the camera in the canvas (internal use: Project.draw, several main cameras over one
+     * another: each one has its own frame limiter, the pictures are put together again when one of them changes)
+     * @param {boolean} clear - The first camera of the canvas: its rectangle is cleared first
+     */
+    _present(clear){
+        const {x, y} = this.position;
+        if(clear) this.ctx.clearRect(x, y, this.dimensions.width, this.dimensions.height);
+        this.ctx.drawImage(this.cameraCanvas, x, y);
+    }
     // Scenes with a navigation (see Scene) drawn in this camera, then in its child cameras drawn over it
     #menuScenes(){
         return [...this.#drawnScenes.filter((scene)=>scene.navigation).map((scene)=>({scene, cam: this})),
             ...this.#childCameras.flatMap((childCamera)=>childCamera.#menuScenes())];
     }
-    _addToDrawScene(elements, scene = null){
-        this.#scenes.push({items: elements, scene});
+    // elements: the items of the scene, scene: the Scene object (its onUpdate is called on the next frame), over: drawn
+    // after everything else, whatever the zOrder (a scene opened over another one in the same camera)
+    _addToDrawScene(elements, scene = null, over = false){
+        this.#scenes.push({items: elements, scene, over});
         if(scene && !this.#drawnScenes.includes(scene)) this.#drawnScenes.push(scene);
     }
     // The drawn sprite (rotation included) or its hitbox (moved by the rotation) is in view
@@ -843,8 +863,9 @@ class Camera {
     static #isFrozen(scene){
         return Time.paused && scene?.pauseMode !== 'always';
     }
-    #drawObject(el, frozen = false){
+    #drawObject(el, frozen = false, blocked = false){
         this.#frozen = frozen;
+        this.#blocked = blocked;
         try {
             const parallax = el.space === 'screen' ? null : el.parallax;
             const moved = parallax && (parallax.x !== 1 || parallax.y !== 1);
@@ -875,6 +896,7 @@ class Camera {
             }
         } finally {
             this.#frozen = false;
+            this.#blocked = false;
         }
     }
     /**
@@ -883,6 +905,10 @@ class Camera {
      */
     get _frozen(){
         return this.#frozen;
+    }
+    /** The object being drawn is under a modal scene (internal use: see Project.openScene): the gadgets ignore the mouse */
+    get _blocked(){
+        return this.#blocked;
     }
     /**
      * Point of the world seen by this camera to its position in pixels of the camera (0, 0: top left corner), e.g. to

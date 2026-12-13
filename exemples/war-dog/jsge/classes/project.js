@@ -13,6 +13,8 @@ import { ParticleEmitter } from "./particleEmitter.js";
 import { TileMap } from "./tileMap.js";
 import { Path } from "./path.js";
 import { Gadget } from "./gadget.js";
+import { Time } from "./time.js";
+import { leaveMenu } from "./navigation.js";
 import { checkOptions, applyOptions, setTemplate } from "./options.js";
 
 // Gadgets: their text (value) is never taken from a template
@@ -218,6 +220,7 @@ class Project {
     #scenes = [];
     #startScene = null;
     #currentScene = null;
+    #openScenes = []; // Scenes opened over the current one, from the bottom to the top: {scene, modal, hidePrevious, paused}
     #scenesJSON = new Map(); // Scene -> its JSON, for the scenes made by Project.load (goTo with reset)
     #handlers = {};
     #baseUrl;
@@ -395,6 +398,7 @@ class Project {
      * Make a scene the current scene of the game (the game loop draws project.currentScene): calls the onLeave of
      * the current scene, then the onEnter of the new one. Going to the current scene again does nothing, unless
      * reset is true. The objects of a scene keep their state when the game leaves it and comes back.
+     * The scenes opened over the current one (openScene) are closed first, going to the current scene included.
      * @param {Scene|string} scene - The scene or its name, one of the project scenes
      * @param {object} options
      * @param {boolean} options.reset - Rebuild the scene from the JSON it was loaded from, as at the start of the
@@ -409,20 +413,143 @@ class Project {
         });
         const { reset = false } = options;
         if (typeof reset !== 'boolean') throw new Error('Project.goTo: reset must be a boolean');
-        let target = typeof scene === 'string' ? this.scene(scene) : scene;
-        if (!(target instanceof Scene) || !this.#scenes.includes(target))
-            throw new Error(`Project.goTo: ${typeof scene === 'string' ? `scene "${scene}" not found` : 'not one of the project scenes'}`);
+        let target = this.#findScene(scene, 'goTo');
+        if (reset) this.#checkReset(target, 'goTo');
+        this.#closeFrom(0, target);
         const previous = this.#currentScene;
         if (target === previous && !reset) return target;
-        if (reset) {
-            if (!this.#scenesJSON.has(target))
-                throw new Error(`Project.goTo: the scene${target.name ? ` "${target.name}"` : ''} cannot be reset, it was not made by Project.load`);
-            target = this.#resetScene(target);
-        }
+        if (reset) target = this.#resetScene(target);
+        if (previous) this.#silence(previous);
         previous?._leave(target);
         this.#currentScene = target;
         target._enter(previous === target ? null : previous);
         return target;
+    }
+
+    /**
+     * Open a scene over the current one, which stays drawn under it: pause menu, dialog box, results, HUD... (see draw).
+     * Calls its onEnter(scene, sceneUnderIt); the scenes under it are not left. A scene already open stays where it is.
+     * A scene with its own camera does not follow the scrolling, the zoom nor the effects of the game; in the same camera
+     * its objects are drawn over the game whatever their zOrder (give them space: "screen" if the camera moves).
+     * @param {Scene|string} scene - The scene or its name, one of the project scenes, with a camera
+     * @param {object} options
+     * @param {boolean} options.modal - The gadgets of the scenes under it ignore the mouse and the menu keys (default
+     *   true). false for a HUD
+     * @param {boolean} options.pause - Pause the game (Time.pause) until the scene is closed, nothing if it is already
+     *   paused (default false). The scene needs pauseMode "always" to keep running meanwhile.
+     * @param {boolean} options.hidePrevious - The open scene just under it is not drawn until this one is closed, e.g. the
+     *   options over a pause menu (default false). The current scene is always drawn.
+     * @param {boolean} options.reset - Rebuild the scene first, as at the start of the game (default false, see goTo)
+     * @returns {Scene} The open scene
+     */
+    openScene(scene, options) {
+        options = checkOptions(options, 'Project.openScene');
+        const { modal = true, pause = false, hidePrevious = false, reset = false, ...unknown } = options;
+        Object.keys(unknown).forEach((key) => console.warn(`[JSGE] Project.openScene: unknown option "${key}" ignored`));
+        Object.entries({ modal, pause, hidePrevious, reset }).forEach(([key, value]) => {
+            if (typeof value !== 'boolean') throw new Error(`Project.openScene: ${key} must be a boolean`);
+        });
+        if (!this.#currentScene) throw new Error('Project.openScene: no current scene, call goTo() first');
+        let target = this.#findScene(scene, 'openScene');
+        if (target === this.#currentScene) throw new Error('Project.openScene: this scene is the current scene');
+        if (!target.camera) throw new Error(`Project.openScene: the scene${target.name ? ` "${target.name}"` : ''} has no camera`);
+        if (this.#openScenes.some((open) => open.scene === target)) return target;
+        if (reset) {
+            this.#checkReset(target, 'openScene');
+            target = this.#resetScene(target);
+        }
+        const under = this.#openScenes.at(-1)?.scene ?? this.#currentScene;
+        if (hidePrevious && this.#openScenes.length) this.#silence(under);
+        const paused = pause && !Time.paused;
+        if (paused) Time.pause();
+        target._navigation.frameId = -Infinity; // The menu opens: its firstFocus is selected
+        this.#openScenes.push({ scene: target, modal, hidePrevious, paused });
+        target._enter(under);
+        return target;
+    }
+
+    /**
+     * Close a scene opened by openScene, with the ones opened over it: calls their onLeave(scene, sceneUnderIt), from the
+     * top. The game resumes if the scene paused it.
+     * @param {Scene|string} scene - The scene or its name (default: the last one opened)
+     * @returns {boolean} false if it was not open
+     */
+    closeScene(scene) {
+        const index = scene === undefined ? this.#openScenes.length - 1
+            : this.#openScenes.indexOf(this.#openScenes.find((open) => open.scene === this.#findScene(scene, 'closeScene')));
+        if (index < 0) return false;
+        this.#closeFrom(index);
+        return true;
+    }
+
+    /**
+     * Draw one frame of the game: the current scene, then the scenes opened over it. To be called on every frame:
+     * the cameras of these scenes are cleared, the scenes drawn and the cameras shown on their canvas.
+     * @returns {boolean} false if there was no new frame to draw yet (see the targetFPS of the cameras)
+     */
+    draw() {
+        if (!this.#currentScene) throw new Error('Project.draw: no current scene, call goTo() first');
+        const shown = [{ scene: this.#currentScene, modal: false }];
+        this.#openScenes.forEach((open, i) => {
+            if (!this.#openScenes[i + 1]?.hidePrevious) return shown.push(open);
+            // Hidden, not closed: its menu keeps its selection
+            const { camera } = open.scene._navigation;
+            if (camera) open.scene._navigation.frameId = camera._frameId;
+        });
+        let blocked = false;
+        for (const { scene, modal } of [...shown].reverse()) {
+            if (!scene.camera) throw new Error(`Project.draw: the scene${scene.name ? ` "${scene.name}"` : ''} has no camera`);
+            scene._blocked = blocked;
+            blocked ||= modal;
+        }
+        // Main cameras, from the bottom to the top: a scene drawn in a child camera is shown by its parent
+        const mains = [...new Set(shown.map(({ scene }) => {
+            let cam = scene.camera;
+            while (cam._parentCamera) cam = cam._parentCamera;
+            return cam;
+        }))];
+        mains.forEach((cam) => cam.clear());
+        const used = new Set();
+        shown.forEach(({ scene }) => {
+            if (used.has(scene.camera)) scene._drawOver();
+            else scene.draw();
+            used.add(scene.camera);
+        });
+        const drawn = mains.map((cam) => cam.flipBuffer()).includes(true);
+        // Several main cameras: each one may have drawn a frame or not, their pictures are put together again
+        if (drawn && mains.length > 1) {
+            const canvases = new Set();
+            mains.forEach((cam) => {
+                cam._present(!canvases.has(cam.canvas));
+                canvases.add(cam.canvas);
+            });
+        }
+        return drawn;
+    }
+
+    #findScene(scene, method) {
+        const target = typeof scene === 'string' ? this.scene(scene) : scene;
+        if (!(target instanceof Scene) || !this.#scenes.includes(target))
+            throw new Error(`Project.${method}: ${typeof scene === 'string' ? `scene "${scene}" not found` : 'not one of the project scenes'}`);
+        return target;
+    }
+    #checkReset(scene, method) {
+        if (!this.#scenesJSON.has(scene))
+            throw new Error(`Project.${method}: the scene${scene.name ? ` "${scene.name}"` : ''} cannot be reset, it was not made by Project.load`);
+    }
+    // A scene no longer shown: its gadgets and its menu receive nothing more (its camera may not draw any more frame)
+    #silence(scene) {
+        scene._items.forEach(({ el }) => { if (el instanceof Gadget) el._silence(); });
+        leaveMenu(scene);
+    }
+    // Close the open scenes from the top down to this index. next: scene the game goes to (default: the one under each)
+    #closeFrom(index, next = null) {
+        for (let count = this.#openScenes.length - index; count > 0; count--) {
+            const { scene, paused } = this.#openScenes.pop();
+            this.#silence(scene);
+            if (paused) Time.resume();
+            scene._leave(next ?? this.#openScenes.at(-1)?.scene ?? this.#currentScene);
+        }
     }
 
     // Private methods
@@ -884,6 +1011,8 @@ class Project {
     get startScene() { return this.#startScene ?? this.#scenes[0] ?? null; }
     /** Current scene of the game, set by goTo() (null until the first goTo) */
     get currentScene() { return this.#currentScene; }
+    /** Scenes opened over the current one by openScene(), from the bottom to the top (a copy) */
+    get openScenes() { return this.#openScenes.map(({ scene }) => scene); }
     get handlers() { return { ...this.#handlers }; }
     /**
      * Templates of objects (a copy): [{name, type, ...options of the create() of the type, assigns}], as in a project

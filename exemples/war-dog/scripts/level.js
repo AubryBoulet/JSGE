@@ -126,12 +126,11 @@ export function finishLevel(scene, next) {
     const best = Save.best(key, Math.round(run.time), { lower: true });
     if (next) reachLevel(next);
     const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
-    const menu = openMenu('complete');
+    const menu = openMenu('complete', { pause: true });
     menu.get('results').value = [
         ['TIME', time(run.time)], ['BEST TIME', time(Save.get(key)) + (best ? ' NEW!' : '')],
         ['ENEMIES', `${run.kills} / ${run.total}`], ['DEATHS', String(run.deaths)],
     ].map(([label, value]) => column(label, 14) + column(value, 9)).join('\n');
     menu.get('next').value = next === 'ending' ? 'CONTINUE' : next ? 'NEXT MISSION' : 'TITLE SCREEN';
     run.next = next;
-    Time.pause(); // The level stops behind the results
 }

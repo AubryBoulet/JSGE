@@ -1,6 +1,6 @@
 // Shared by the scripts of the game: fonts, settings (volumes, controls), menus, screens.
 // It is not the script of an item of project.json (no handler in it): the other scripts import it.
-import { Camera, Input, Save, Sound, Time } from 'jsge';
+import { Input, Save, Sound, Time } from 'jsge';
 
 // The fonts are loaded before the project: this file is imported first, the texts are drawn once with the right font
 await Promise.all([['Black Ops One', 'BlackOpsOne-Regular.ttf'], ['VT323', 'VT323-Regular.ttf']].map(async ([family, file]) => {
@@ -16,12 +16,6 @@ export function setup(loaded) {
     project = loaded;
     camera = project.camera('main');
     applySettings();
-    // The game draws the current scene only (main.js): the open menu is drawn over it, just before the picture is shown.
-    // The objects of the menus have a zOrder of 10 or more: above the night of the levels (light of the camera)
-    camera.flipBuffer = () => {
-        openMenus.at(-1)?.draw(camera);
-        return Camera.prototype.flipBuffer.call(camera);
-    };
 }
 
 // ============ Sounds =====================================
@@ -31,18 +25,14 @@ export function play(name) {
 
 // ============ Menus =====================================
 // A menu is a scene with navigation drawn over the current one. Opening another one hides it until this one is closed.
-const openMenus = [];
-
-export function openMenu(name) {
-    const menu = project.scene(name);
-    openMenus.push(menu);
-    return menu;
+export function openMenu(name, options) {
+    return project.openScene(name, { hidePrevious: true, ...options });
 }
 export function closeMenu() {
-    openMenus.pop();
+    project.closeScene();
 }
 export function closeMenus() {
-    openMenus.length = 0;
+    while (project.closeScene());
 }
 
 /** Texts in columns: spaces that are kept (several normal spaces are drawn as one) */
@@ -63,8 +53,6 @@ function fadeTo(name, duration) {
         duration,
         onEnd: () => queueMicrotask(() => { // After this frame: the current scene is still running
             leaving = false;
-            closeMenus();
-            Time.resume();
             project.goTo(name, { reset: true });
             camera.fadeIn({ duration });
         }),

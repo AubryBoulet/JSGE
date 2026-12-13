@@ -1,5 +1,5 @@
 // Script of the scene "pause": the menu of a paused level (pauseMode "always": it runs while the game is paused)
-import { Input, Time } from 'jsge';
+import { Input } from 'jsge';
 import { newRun } from './game.js';
 import { openMenu, closeMenu, closeMenus, goTo, play, isLeaving } from './common.js';
 
@@ -11,9 +11,8 @@ export function init(loaded) {
 /** Called by the levels when the pause key is pressed */
 export function pauseGame() {
     if (isLeaving()) return;
-    Time.pause();
     play('menu_select');
-    openMenu('pause');
+    openMenu('pause', { pause: true });
 }
 
 export function update() {
@@ -26,7 +25,6 @@ export function resume() {
     if (isLeaving()) return;
     play('menu_back');
     closeMenus();
-    Time.resume();
 }
 export function options() {
     play('menu_select');

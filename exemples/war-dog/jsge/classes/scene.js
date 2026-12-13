@@ -30,6 +30,7 @@ class Scene {
     #onFocus = null;
     #onCancel = null;
     _navigation = navigationState(); // Selected gadget (internal use: navigation.js)
+    _blocked = false; // Under a modal scene: no mouse on its gadgets, no menu keys (internal use: Project.openScene)
     // Use Scene.create()
     constructor(){
         this.#elements=[];
@@ -152,6 +153,10 @@ class Scene {
     draw(cam = this.#camera){
         if(!cam) throw new Error('Scene.draw: no camera, give one to draw() or set the camera option of the scene');
         cam._addToDrawScene(this.#elements, this);
+    }
+    // Draw the scene over the other ones of its camera: after their night and whatever the zOrder (internal use: Project.draw)
+    _drawOver(){
+        this.#camera._addToDrawScene(this.#elements, this, true);
     }
     // Called by the camera on each of its frames (internal use)
     _update(){

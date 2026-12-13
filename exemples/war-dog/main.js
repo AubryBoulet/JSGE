@@ -90,16 +90,13 @@ for (const module of Object.values(scripts)) {
     if (typeof module.init === "function") await module.init(project);
 }
 
-// Screens: the game draws the current scene, a script changes it with project.goTo("sceneName")
+// Screens: the game draws the current scene, a script changes it with project.goTo("sceneName"), and the scenes opened
+// over it with project.openScene("sceneName") (pause menu, dialog box...)
 if (!project.startScene) throw new Error("The project has no scene");
 project.goTo(project.startScene);
 
 function mainLoop() {
-    const scene = project.currentScene;
-    if (!scene.camera) throw new Error(`Scene "${scene.name}" has no camera`);
-    scene.camera.clear();
-    scene.draw();
-    scene.camera.flipBuffer();
+    project.draw();
     requestAnimationFrame(mainLoop);
 }
 mainLoop();
