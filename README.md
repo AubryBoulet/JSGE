@@ -1,6 +1,6 @@
 # 🎮 JSGE - Lightweight 2D JavaScript Game Engine
 
-[![Version](https://img.shields.io/badge/version-0.2%20alpha-orange.svg)](https://github.com/AubryBoulet/JSGE)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.1-blue.svg)](https://github.com/AubryBoulet/JSGE)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL%20v3-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-online-brightgreen)](https://jsgedocumentation.netlify.app/)
 ![JavaScript](https://img.shields.io/badge/javascript-ES6%2B-yellow.svg)
@@ -16,6 +16,8 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 ✅ **Personal projects** and small HTML5 games
 ✅ **Experiments** with canvas, particles and lights
 
+🐕 **See it in action: [play War Dog](https://war-dog.netlify.app/)**, a game of seven levels made with JSGE, directly in your browser ([source code](exemples/war-dog)).
+
 ---
 
 ## ⚡ Key Features
@@ -23,19 +25,24 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 | Feature | Description | Docs |
 |---------|-------------|------|
 | 🎮 **Entities** | Game objects with sprites, animations, velocity, rotation, scale, opacity and their own behaviour (`onUpdate`). They can be cloned, and anchored to another entity (a hat on a player, a torch in its hand). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
-| 💥 **Collisions** | Objects belong to a `group`, entities list the groups they collide with (`collidesWith`) and receive `onCollision`. Big groups use a spatial grid (thousands of objects at 60 FPS). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
-| 🧱 **Blocking and gravity** | Terrain heights, entities blocked by walls, floors and other entities, gravity on any axis, jumps, landing and planes (bridges). One-way platforms crossed from below, moving platforms carrying the entities. | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
-| 🗺️ **Tile maps** | Tilesets and maps with several layers, only the visible cells are drawn. | [View](https://jsgedocumentation.netlify.app/pages/tileMap.html) |
+| 💥 **Collisions** | Objects belong to a `group`, entities list the groups they collide with (`collidesWith`) and receive `onCollision`. Turning boxes and circles. Big groups use a spatial grid (thousands of objects at 60 FPS). | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🧱 **Blocking and gravity** | Terrain heights, entities blocked by walls, floors and other entities, gravity on any axis, jumps, landing, slopes and planes (bridges). One-way platforms crossed from below, moving platforms carrying the entities. | [View](https://jsgedocumentation.netlify.app/pages/entity.html) |
+| 🗺️ **Tile maps** | Tilesets and maps with several layers, only the visible cells are drawn. Pathfinding around the walls, flow fields for hordes. | [View](https://jsgedocumentation.netlify.app/pages/tileMap.html) |
+| 🛤️ **Paths** | Lines, straight or curved, followed by the entities: patrols, moving platforms, waves of enemies. | [View](https://jsgedocumentation.netlify.app/pages/path.html) |
 | 🖼️ **Sprites and animations** | Sprite sheets, named animations, hitboxes per frame. | [View](https://jsgedocumentation.netlify.app/pages/sprite.html) |
-| 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, nested cameras for parallax and filters, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
-| 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
+| 📹 **Cameras** | Scrolling, an entity followed with a dead zone and smoothing, zoom, shake, flash and fades, parallax layers, nested cameras, animated backgrounds. | [View](https://jsgedocumentation.netlify.app/pages/camera.html) |
+| 🎭 **Scenes** | Objects sorted by z-order, scene changes (`project.goTo`), menus and dialogs over the game (`project.openScene`), bounds of the level. | [View](https://jsgedocumentation.netlify.app/pages/scene.html) |
 | 📦 **Projects** | A whole game (sprites, sounds, input actions, cameras, scenes, templates) saved to and loaded from JSON. | [View](https://jsgedocumentation.netlify.app/pages/project.html) |
-| 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, pause and resume, end callback, volumes and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
+| 🔊 **Sounds** | Sound effects and music: several playbacks at once, loops, fades, pause and resume, end callback, volumes by group and mute, audio unlocked at the first click of the player. | [View](https://jsgedocumentation.netlify.app/pages/sound.html) |
 | 🎮 **Input** | Keyboard, mouse buttons, touches, wheel and gamepads read once per frame (held, just pressed, just released), actions bound to several keys, analog sticks and triggers, gamepad vibration, up to 4 players with their own gamepad, on-screen touch buttons and sticks, gestures (tap, double tap, swipe), keys released when the window loses the focus. | [View](https://jsgedocumentation.netlify.app/pages/input.html) |
 | 🎇 **Particles** | Fire, smoke, explosions, with control over speed, color, lifetime and trails. | [View](https://jsgedocumentation.netlify.app/pages/particleEmitter.html) |
-| 💡 **Lights** | Night on a camera and lights as scene objects: circles and cones, tint, gradient, soft edge, following an entity, saved in projects. Mask-based, without shadow casting yet. | [View](https://jsgedocumentation.netlify.app/pages/light.html) |
+| 💡 **Lights** | Night on a camera and lights as scene objects: circles and cones, tint, gradient, soft edge, following an entity, shadows cast by the obstacles, saved in projects. | [View](https://jsgedocumentation.netlify.app/pages/light.html) |
 | 🔤 **Texts and buttons** | Texts with effects (wave, shake, blink, colors), buttons and text areas. | [View](https://jsgedocumentation.netlify.app/pages/text.html) |
+| 🕹️ **Menus** | Title screens, options and pause menus used with the keyboard, a gamepad or the mouse. | [View](https://jsgedocumentation.netlify.app/pages/menus.html) |
 | 🔄 **Transitions** | A large library of easing functions. | [View](https://jsgedocumentation.netlify.app/pages/transition.html) |
+| ⏱️ **Game clock** | Game time, timers and a pause in one line. | [View](https://jsgedocumentation.netlify.app/pages/time.html) |
+| 🖥️ **Display** | The game fills the window keeping its ratio, whole scales for sharp pixel art, fullscreen on a key. | [View](https://jsgedocumentation.netlify.app/pages/display.html) |
+| 💾 **Save** | Options, best scores and save slots kept by the browser, older saves migrated. | [View](https://jsgedocumentation.netlify.app/pages/save.html) |
 
 The game keeps its frame rate (`targetFPS`, 60 by default) on every screen: a game runs at the same speed on a 60 Hz, 75 Hz or 144 Hz screen.
 
@@ -97,7 +104,7 @@ The game keeps its frame rate (`targetFPS`, 60 by default) on every screen: a ga
 </html>
 ```
 
-`@main` always serves the latest version. To keep a game on a fixed version, use a commit or a tag instead of `main` in the URL.
+`@main` always serves the latest stable version. To keep a game on a fixed version, put its tag instead of `main` in the URL: `JSGE@v1.0.0-beta.1`. The [changelog](CHANGELOG.md) lists what each version changes.
 
 ### Via GitHub (for development)
 
@@ -158,6 +165,7 @@ The [exemples](exemples) folder holds small games and tests, to run through a lo
 
 | Sample | Shows |
 |--------|-------|
+| [War Dog](exemples/war-dog) ([play online](https://war-dog.netlify.app/)) | A complete game of seven levels in several genres: menus, pause menu over the game, bosses, sounds, saved progress |
 | [platformer](exemples/platformer) | Tile map, gravity and jumps, blocking, one-way and moving platforms, groups and collisions, scene bounds, camera following the player |
 | [flappy](exemples/flappy) | A game described in a JSON project (`Project.load`), animated sprites, collisions, particles, texts |
 | [brick break](exemples/brick%20break) | The first game tutorial of the documentation: collisions, particles, mouse |
@@ -183,7 +191,7 @@ It holds a page per class with live demos, a first game tutorial and a migration
 
 - **Private members**: methods and properties starting with `_` or `#` are internal. They can change at any time and misusing them can break the engine.
 - **`moveCamera()` for scrolling**: it moves the camera on the canvas, not the view of the world.
-- **Deprecated APIs**: they still work in 0.2 and log a warning (for example `addColisionWithEntity()`, replaced by `group` / `collidesWith` / `onCollision`). The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) lists them.
+- **Deprecated APIs**: they still work and log a warning (for example `addColisionWithEntity()`, replaced by `group` / `collidesWith` / `onCollision`). The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) lists them.
 
 ## 🗺️ Roadmap
 
@@ -191,17 +199,18 @@ It holds a page per class with live demos, a first game tutorial and a migration
 | :--- | :--- | :--- |
 | **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
 | **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Done |
-| **0.2.x alpha** | One-way platforms crossed from below (`dropThrough()`), anchoring (`attachTo()`: an object attached to another), moving platforms carrying entities | ✅ Current |
-| **Beta** | Sound, input (keyboard, mouse, touch, gamepads, touch controls, gestures) | 🚧 In progress |
-| **Later** | Lighting with raycast shadows, particle improvements | ⏳ Future |
-| **1.0** | Stable version with the full feature set | ⏳ Future |
+| **1.0 beta 1** | Sound, input (keyboard, mouse, touch, gamepads), saves, game clock, screen scaling, menus, scenes over the game, paths and pathfinding, slopes, one-way and moving platforms, collision shapes, lights with shadows, camera effects, parallax | ✅ Current |
+| **Next betas** | Fixes, and improvements on the [known limitations](https://jsgedocumentation.netlify.app/pages/limitations.html) | ⏳ Future |
+| **1.0** | Stable version: the API no longer changes | ⏳ Future |
 
 > This roadmap is flexible and may change based on community feedback and contributions.
 
-## ⚠️ Version 0.2 - Alpha
+## ⚠️ Version 1.0 - Beta 1
 
-- JSGE is in **alpha**: the main features are there, the API may still change before 1.0 (deprecated APIs log a warning before they are removed).
-- Use it for prototypes, game jams and personal projects. It is not recommended for production yet.
+- JSGE is in **beta**: the main features are there and a complete game was made with it. The API may still change a little before 1.0 (deprecated APIs log a warning before they are removed).
+- For a game you publish, use the URL of a fixed version rather than `@main`.
+- The [known limitations](https://jsgedocumentation.netlify.app/pages/limitations.html) tell what is still missing.
+- I develop JSGE alone, in my free time: an answer to an issue can take some time.
 
 ## 🤝 Contributing
 

@@ -1,0 +1,67 @@
+# Changelog
+
+What changes for the games made with JSGE, version by version. The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) tells how to adapt older code.
+
+## 1.0.0-beta.1 (2026-12-13)
+
+First beta. [War Dog](https://war-dog.netlify.app/), a complete game of seven levels, was made with it.
+
+To keep a game on this version, import `https://cdn.jsdelivr.net/gh/AubryBoulet/JSGE@v1.0.0-beta.1/JSGE/jsge.js`.
+
+### Added
+
+**Game**
+
+- **Sound**: effects and music, loops, pause, fades, volume by group of sounds, unlocked at the first action of the player.
+- **Input**: keyboard, mouse, touch, wheel and up to 4 gamepads, actions bound to several keys, on-screen touch controls, gestures (tap, double tap, swipe).
+- **Save**: options, best scores and save slots, kept by the browser or by a storage of your own.
+- **Time**: a game clock with timers (`Time.after()`, `Time.every()`) and pause.
+- **Display**: the game fills the window keeping its ratio, whole scales for pixel art, fullscreen.
+- **Scenes over the game**: `project.openScene()` and `closeScene()` for pause menus and dialogs, `project.draw()` to draw them all.
+- **Menus** used with the keyboard or a gamepad: the `navigation` option of a scene.
+
+**World**
+
+- **Path**: lines, straight or curved, followed by the entities.
+- **Pathfinding** on the tile maps: `findPath()`, `flowField()`, and the entities that follow them.
+- **Slopes** on the tiles, **one-way** platforms (`dropThrough()` to go down), moving platforms carrying the entities.
+- **Collision shapes**: turning box, fixed box or circle, `overlaps()`, and the details of a contact given to `onCollision`.
+- **Anchoring**: `attachTo()` fixes an object to an entity.
+
+**Picture**
+
+- **Light**: lights as objects of the scenes, with shadows cast by the obstacles.
+- **Camera**: zoom, shake, flash, fades.
+- **Parallax** and repeated layers, objects fixed on the screen (`space: "screen"`).
+- Particles with a tail.
+
+### Changed
+
+- The collisions of a turned object now use a box turning with it. `shape: "fixedBox"` gives the former behavior.
+- Durations (transitions, timers, effects) follow the game clock: they stop while the game is paused.
+- `path` and `onArrive` are now names of the entities: rename your own properties using them.
+- The blocking uses a spatial grid: faster with many obstacles.
+
+### Fixed
+
+- Objects skipped for a frame when a script added others to the scene while it was drawn.
+- The mouse zone of the buttons is exactly their rectangle: it went over their edges.
+- The space between the lines of a text no longer depends on its baseline.
+- Invalid values of `opacity`.
+
+### Deprecated
+
+- Nothing new. The former API of the lights (`camera.initMaskLightEngine()`) still works, prefer `Light`.
+
+## 0.2 alpha (2026-12-05)
+
+- Options API: every class is created with `create({ ... })`. The former calls still work and log a warning, except `Element`, renamed `GameElement`.
+- Projects: a whole game saved to and loaded from JSON, templates, scene changes.
+- Tile maps, blocking by elevation, gravity.
+- Collision groups (`group`, `collidesWith`, `onCollision`) with a spatial grid. `addColisionWithEntity()` is deprecated.
+- Camera following an entity, rotation and opacity of the objects, clones, text areas.
+- Same game speed on every screen, whatever its refresh rate.
+
+## 0.1
+
+- Core engine: cameras, scenes, entities, sprites and animations, texts and buttons, particles, basic lighting, transitions.
