@@ -3097,6 +3097,1149 @@
       ]
     }
   },
+  "lists": {
+    "sprites": {
+      "folders": [
+        {
+          "name": "Menus and portraits",
+          "items": [
+            {
+              "index": 0,
+              "name": "title"
+            },
+            {
+              "index": 1,
+              "name": "logo"
+            },
+            {
+              "index": 2,
+              "name": "commander"
+            },
+            {
+              "index": 3,
+              "name": "jack"
+            },
+            {
+              "index": 135,
+              "name": "krall"
+            }
+          ]
+        },
+        {
+          "name": "Common",
+          "items": [
+            {
+              "index": 24,
+              "name": "medkit"
+            },
+            {
+              "index": 27,
+              "name": "life"
+            },
+            {
+              "index": 30,
+              "name": "explosion_big"
+            },
+            {
+              "index": 32,
+              "name": "bullet_enemy"
+            },
+            {
+              "index": 53,
+              "name": "spark"
+            },
+            {
+              "index": 67,
+              "name": "target"
+            },
+            {
+              "index": 68,
+              "name": "smoke"
+            },
+            {
+              "index": 73,
+              "name": "explosion_small"
+            },
+            {
+              "index": 87,
+              "name": "bonus_triple"
+            },
+            {
+              "index": 88,
+              "name": "bonus_rapid"
+            },
+            {
+              "index": 97,
+              "name": "tracer"
+            },
+            {
+              "index": 99,
+              "name": "missile"
+            },
+            {
+              "index": 100,
+              "name": "explosion_top"
+            }
+          ]
+        },
+        {
+          "name": "Levels 1-3",
+          "items": [
+            {
+              "index": 8,
+              "name": "barrel"
+            },
+            {
+              "index": 9,
+              "name": "hero"
+            },
+            {
+              "index": 18,
+              "name": "slab"
+            },
+            {
+              "index": 20,
+              "name": "container"
+            },
+            {
+              "index": 22,
+              "name": "sandbags"
+            },
+            {
+              "index": 25,
+              "name": "radio"
+            },
+            {
+              "index": 26,
+              "name": "barrel_wreck"
+            },
+            {
+              "index": 28,
+              "name": "enemy_pistol"
+            },
+            {
+              "index": 29,
+              "name": "enemy_smg"
+            },
+            {
+              "index": 31,
+              "name": "bullet_hero"
+            },
+            {
+              "index": 46,
+              "name": "lift"
+            },
+            {
+              "index": 48,
+              "name": "catwalk"
+            },
+            {
+              "index": 52,
+              "name": "enemy_shield"
+            }
+          ]
+        },
+        {
+          "name": "Level 1",
+          "items": [
+            {
+              "index": 4,
+              "name": "road1"
+            },
+            {
+              "index": 5,
+              "name": "road2"
+            },
+            {
+              "index": 6,
+              "name": "ruin_block1"
+            },
+            {
+              "index": 7,
+              "name": "ruin_house"
+            },
+            {
+              "index": 10,
+              "name": "road3"
+            },
+            {
+              "index": 11,
+              "name": "ruin_block2"
+            },
+            {
+              "index": 12,
+              "name": "building1"
+            },
+            {
+              "index": 13,
+              "name": "building2"
+            },
+            {
+              "index": 14,
+              "name": "shop"
+            },
+            {
+              "index": 15,
+              "name": "gas_station"
+            },
+            {
+              "index": 16,
+              "name": "far"
+            },
+            {
+              "index": 17,
+              "name": "mid"
+            },
+            {
+              "index": 19,
+              "name": "slab_small"
+            },
+            {
+              "index": 21,
+              "name": "container_b"
+            },
+            {
+              "index": 23,
+              "name": "car"
+            }
+          ]
+        },
+        {
+          "name": "Level 2",
+          "items": [
+            {
+              "index": 33,
+              "name": "far2"
+            },
+            {
+              "index": 34,
+              "name": "mid2"
+            },
+            {
+              "index": 35,
+              "name": "factory"
+            },
+            {
+              "index": 36,
+              "name": "factory_b"
+            },
+            {
+              "index": 37,
+              "name": "hall"
+            },
+            {
+              "index": 38,
+              "name": "hall_b"
+            },
+            {
+              "index": 39,
+              "name": "silos"
+            },
+            {
+              "index": 40,
+              "name": "crane"
+            },
+            {
+              "index": 41,
+              "name": "cage"
+            },
+            {
+              "index": 42,
+              "name": "cage_b"
+            },
+            {
+              "index": 43,
+              "name": "posters"
+            },
+            {
+              "index": 44,
+              "name": "vat"
+            },
+            {
+              "index": 45,
+              "name": "crates"
+            },
+            {
+              "index": 47,
+              "name": "lamp"
+            },
+            {
+              "index": 49,
+              "name": "acid_256"
+            },
+            {
+              "index": 50,
+              "name": "acid_448"
+            },
+            {
+              "index": 51,
+              "name": "tiles2"
+            }
+          ]
+        },
+        {
+          "name": "Level 3",
+          "items": [
+            {
+              "index": 54,
+              "name": "far3"
+            },
+            {
+              "index": 55,
+              "name": "mid3"
+            },
+            {
+              "index": 56,
+              "name": "hangar"
+            },
+            {
+              "index": 57,
+              "name": "bunker"
+            },
+            {
+              "index": 58,
+              "name": "tower"
+            },
+            {
+              "index": 59,
+              "name": "barracks"
+            },
+            {
+              "index": 60,
+              "name": "lab"
+            },
+            {
+              "index": 61,
+              "name": "fence"
+            },
+            {
+              "index": 62,
+              "name": "radar"
+            },
+            {
+              "index": 63,
+              "name": "truck3"
+            },
+            {
+              "index": 64,
+              "name": "mud_280"
+            },
+            {
+              "index": 65,
+              "name": "rain1"
+            },
+            {
+              "index": 66,
+              "name": "rain2"
+            },
+            {
+              "index": 69,
+              "name": "flash"
+            },
+            {
+              "index": 70,
+              "name": "tank_wreck"
+            },
+            {
+              "index": 71,
+              "name": "tiles3"
+            },
+            {
+              "index": 72,
+              "name": "tank"
+            },
+            {
+              "index": 74,
+              "name": "shell"
+            },
+            {
+              "index": 75,
+              "name": "silhouettes"
+            }
+          ]
+        },
+        {
+          "name": "Levels 4-5",
+          "items": [
+            {
+              "index": 76,
+              "name": "tiles4"
+            },
+            {
+              "index": 77,
+              "name": "top_hero"
+            },
+            {
+              "index": 78,
+              "name": "zombie_doctor"
+            },
+            {
+              "index": 79,
+              "name": "zombie_woman"
+            },
+            {
+              "index": 80,
+              "name": "zombie_worker"
+            },
+            {
+              "index": 81,
+              "name": "zombie_brute"
+            },
+            {
+              "index": 82,
+              "name": "zombie_doctor_dead"
+            },
+            {
+              "index": 83,
+              "name": "zombie_woman_dead"
+            },
+            {
+              "index": 84,
+              "name": "zombie_worker_dead"
+            },
+            {
+              "index": 85,
+              "name": "zombie_brute_dead"
+            },
+            {
+              "index": 86,
+              "name": "top_hero_dead"
+            },
+            {
+              "index": 89,
+              "name": "stain1"
+            },
+            {
+              "index": 90,
+              "name": "stain2"
+            },
+            {
+              "index": 91,
+              "name": "stain3"
+            },
+            {
+              "index": 92,
+              "name": "door1"
+            },
+            {
+              "index": 93,
+              "name": "door2"
+            },
+            {
+              "index": 94,
+              "name": "door3"
+            },
+            {
+              "index": 95,
+              "name": "door4"
+            },
+            {
+              "index": 96,
+              "name": "blood"
+            }
+          ]
+        },
+        {
+          "name": "Level 5",
+          "items": [
+            {
+              "index": 98,
+              "name": "robot"
+            },
+            {
+              "index": 101,
+              "name": "robot_wreck"
+            },
+            {
+              "index": 102,
+              "name": "target_top"
+            },
+            {
+              "index": 103,
+              "name": "debris_wood"
+            },
+            {
+              "index": 104,
+              "name": "debris_metal"
+            },
+            {
+              "index": 105,
+              "name": "debris_bed"
+            },
+            {
+              "index": 106,
+              "name": "scorch"
+            }
+          ]
+        },
+        {
+          "name": "Levels 6-7",
+          "items": [
+            {
+              "index": 107,
+              "name": "bike_hero"
+            },
+            {
+              "index": 108,
+              "name": "biker"
+            },
+            {
+              "index": 109,
+              "name": "buggy"
+            },
+            {
+              "index": 110,
+              "name": "truck6"
+            },
+            {
+              "index": 111,
+              "name": "helicopter"
+            },
+            {
+              "index": 112,
+              "name": "drone"
+            },
+            {
+              "index": 113,
+              "name": "bomb"
+            },
+            {
+              "index": 124,
+              "name": "block"
+            },
+            {
+              "index": 125,
+              "name": "wreck1"
+            },
+            {
+              "index": 126,
+              "name": "wreck2"
+            },
+            {
+              "index": 127,
+              "name": "hole"
+            },
+            {
+              "index": 128,
+              "name": "barrel6"
+            },
+            {
+              "index": 129,
+              "name": "shadow_big"
+            }
+          ]
+        },
+        {
+          "name": "Level 6",
+          "items": [
+            {
+              "index": 114,
+              "name": "far6"
+            },
+            {
+              "index": 115,
+              "name": "mid6"
+            },
+            {
+              "index": 116,
+              "name": "road6"
+            },
+            {
+              "index": 117,
+              "name": "rail6"
+            },
+            {
+              "index": 118,
+              "name": "cactus"
+            },
+            {
+              "index": 119,
+              "name": "rocks"
+            },
+            {
+              "index": 120,
+              "name": "mesa"
+            },
+            {
+              "index": 121,
+              "name": "billboard"
+            },
+            {
+              "index": 122,
+              "name": "station"
+            },
+            {
+              "index": 123,
+              "name": "pole"
+            }
+          ]
+        },
+        {
+          "name": "Level 7",
+          "items": [
+            {
+              "index": 130,
+              "name": "krall_chase"
+            },
+            {
+              "index": 131,
+              "name": "krall_duel"
+            },
+            {
+              "index": 132,
+              "name": "bullet_cyan"
+            },
+            {
+              "index": 133,
+              "name": "bullet_gold"
+            },
+            {
+              "index": 134,
+              "name": "bullet_big"
+            },
+            {
+              "index": 136,
+              "name": "far7"
+            },
+            {
+              "index": 137,
+              "name": "mid7"
+            },
+            {
+              "index": 138,
+              "name": "road7"
+            },
+            {
+              "index": 139,
+              "name": "rail7"
+            },
+            {
+              "index": 140,
+              "name": "cactus7"
+            },
+            {
+              "index": 141,
+              "name": "rocks7"
+            },
+            {
+              "index": 142,
+              "name": "mesa7"
+            },
+            {
+              "index": 143,
+              "name": "pole7"
+            },
+            {
+              "index": 144,
+              "name": "billboard7"
+            }
+          ]
+        }
+      ]
+    },
+    "sounds": {
+      "folders": [
+        {
+          "name": "Music",
+          "items": [
+            {
+              "index": 0,
+              "name": "title_music"
+            },
+            {
+              "index": 8,
+              "name": "level_music"
+            },
+            {
+              "index": 19,
+              "name": "level2_music"
+            },
+            {
+              "index": 23,
+              "name": "level3_music"
+            },
+            {
+              "index": 24,
+              "name": "boss_music"
+            },
+            {
+              "index": 30,
+              "name": "level4_music"
+            },
+            {
+              "index": 37,
+              "name": "level5_music"
+            },
+            {
+              "index": 45,
+              "name": "level6_music"
+            },
+            {
+              "index": 47,
+              "name": "chase_music"
+            },
+            {
+              "index": 48,
+              "name": "final_music"
+            }
+          ]
+        },
+        {
+          "name": "Menus",
+          "items": [
+            {
+              "index": 1,
+              "name": "menu_move"
+            },
+            {
+              "index": 2,
+              "name": "menu_select"
+            },
+            {
+              "index": 3,
+              "name": "menu_back"
+            }
+          ]
+        },
+        {
+          "name": "Dialogs",
+          "items": [
+            {
+              "index": 4,
+              "name": "codec_call"
+            },
+            {
+              "index": 5,
+              "name": "codec_static"
+            },
+            {
+              "index": 6,
+              "name": "blip_commander"
+            },
+            {
+              "index": 7,
+              "name": "blip_jack"
+            },
+            {
+              "index": 49,
+              "name": "blip_krall"
+            }
+          ]
+        },
+        {
+          "name": "Common",
+          "items": [
+            {
+              "index": 10,
+              "name": "enemy_shot"
+            },
+            {
+              "index": 12,
+              "name": "enemy_hit"
+            },
+            {
+              "index": 13,
+              "name": "enemy_down"
+            },
+            {
+              "index": 14,
+              "name": "jack_hurt"
+            },
+            {
+              "index": 15,
+              "name": "explosion"
+            },
+            {
+              "index": 16,
+              "name": "pickup"
+            },
+            {
+              "index": 17,
+              "name": "checkpoint"
+            },
+            {
+              "index": 18,
+              "name": "mission_complete"
+            },
+            {
+              "index": 25,
+              "name": "cannon"
+            },
+            {
+              "index": 26,
+              "name": "blast"
+            },
+            {
+              "index": 28,
+              "name": "engine"
+            },
+            {
+              "index": 31,
+              "name": "smg"
+            },
+            {
+              "index": 35,
+              "name": "bonus"
+            },
+            {
+              "index": 44,
+              "name": "missile"
+            }
+          ]
+        },
+        {
+          "name": "Levels 1-3",
+          "items": [
+            {
+              "index": 9,
+              "name": "shot"
+            },
+            {
+              "index": 11,
+              "name": "knife"
+            },
+            {
+              "index": 20,
+              "name": "shield_hit"
+            },
+            {
+              "index": 21,
+              "name": "guard_broken"
+            },
+            {
+              "index": 22,
+              "name": "bash"
+            },
+            {
+              "index": 27,
+              "name": "whistle"
+            },
+            {
+              "index": 29,
+              "name": "thunder"
+            }
+          ]
+        },
+        {
+          "name": "Levels 4-5",
+          "items": [
+            {
+              "index": 32,
+              "name": "zombie1"
+            },
+            {
+              "index": 33,
+              "name": "zombie2"
+            },
+            {
+              "index": 34,
+              "name": "brute"
+            },
+            {
+              "index": 36,
+              "name": "alarm"
+            },
+            {
+              "index": 38,
+              "name": "thud"
+            },
+            {
+              "index": 39,
+              "name": "step"
+            },
+            {
+              "index": 40,
+              "name": "power_off"
+            },
+            {
+              "index": 41,
+              "name": "buzz"
+            },
+            {
+              "index": 42,
+              "name": "spin"
+            },
+            {
+              "index": 43,
+              "name": "crush"
+            }
+          ]
+        },
+        {
+          "name": "Levels 6-7",
+          "items": [
+            {
+              "index": 46,
+              "name": "bike"
+            },
+            {
+              "index": 50,
+              "name": "roar"
+            }
+          ]
+        }
+      ]
+    },
+    "templates": {
+      "folders": [
+        {
+          "name": "Common",
+          "items": [
+            {
+              "index": 4,
+              "name": "explosion"
+            },
+            {
+              "index": 6,
+              "name": "enemyBullet"
+            },
+            {
+              "index": 10,
+              "name": "spark"
+            },
+            {
+              "index": 13,
+              "name": "explosionSmall"
+            },
+            {
+              "index": 16,
+              "name": "smoke"
+            },
+            {
+              "index": 22,
+              "name": "tracer"
+            },
+            {
+              "index": 30,
+              "name": "missile"
+            },
+            {
+              "index": 32,
+              "name": "explosionTop"
+            }
+          ]
+        },
+        {
+          "name": "Levels 1-3",
+          "items": [
+            {
+              "index": 0,
+              "name": "enemyPistol"
+            },
+            {
+              "index": 1,
+              "name": "enemySmg"
+            },
+            {
+              "index": 2,
+              "name": "barrel"
+            },
+            {
+              "index": 3,
+              "name": "barrelWreck"
+            },
+            {
+              "index": 5,
+              "name": "jackBullet"
+            },
+            {
+              "index": 7,
+              "name": "medkit"
+            },
+            {
+              "index": 8,
+              "name": "checkpoint"
+            },
+            {
+              "index": 9,
+              "name": "enemyShield"
+            },
+            {
+              "index": 25,
+              "name": "bloodTail"
+            }
+          ]
+        },
+        {
+          "name": "Level 3",
+          "items": [
+            {
+              "index": 11,
+              "name": "enemyTank"
+            },
+            {
+              "index": 12,
+              "name": "tankWreck"
+            },
+            {
+              "index": 14,
+              "name": "shell"
+            },
+            {
+              "index": 15,
+              "name": "target"
+            },
+            {
+              "index": 17,
+              "name": "flash"
+            }
+          ]
+        },
+        {
+          "name": "Levels 4-5",
+          "items": [
+            {
+              "index": 18,
+              "name": "zombieDoctor"
+            },
+            {
+              "index": 19,
+              "name": "zombieWoman"
+            },
+            {
+              "index": 20,
+              "name": "zombieWorker"
+            },
+            {
+              "index": 21,
+              "name": "zombieBrute"
+            },
+            {
+              "index": 23,
+              "name": "corpse"
+            },
+            {
+              "index": 24,
+              "name": "blood"
+            },
+            {
+              "index": 26,
+              "name": "bonusTriple"
+            },
+            {
+              "index": 27,
+              "name": "bonusRapid"
+            },
+            {
+              "index": 28,
+              "name": "medkitTop"
+            }
+          ]
+        },
+        {
+          "name": "Level 5",
+          "items": [
+            {
+              "index": 29,
+              "name": "robot"
+            },
+            {
+              "index": 31,
+              "name": "targetTop"
+            }
+          ]
+        },
+        {
+          "name": "Levels 6-7",
+          "items": [
+            {
+              "index": 33,
+              "name": "bikeShot"
+            },
+            {
+              "index": 34,
+              "name": "roadBullet"
+            },
+            {
+              "index": 35,
+              "name": "roadBlock"
+            },
+            {
+              "index": 36,
+              "name": "roadWreck"
+            },
+            {
+              "index": 37,
+              "name": "roadWreck2"
+            },
+            {
+              "index": 38,
+              "name": "roadHole"
+            },
+            {
+              "index": 39,
+              "name": "roadBarrel"
+            },
+            {
+              "index": 40,
+              "name": "biker"
+            },
+            {
+              "index": 41,
+              "name": "buggy"
+            },
+            {
+              "index": 42,
+              "name": "truck"
+            },
+            {
+              "index": 43,
+              "name": "helicopter"
+            },
+            {
+              "index": 44,
+              "name": "drone"
+            },
+            {
+              "index": 45,
+              "name": "rideTriple"
+            },
+            {
+              "index": 46,
+              "name": "rideRapid"
+            },
+            {
+              "index": 47,
+              "name": "rideLife"
+            },
+            {
+              "index": 48,
+              "name": "roadBomb"
+            },
+            {
+              "index": 49,
+              "name": "roadTarget"
+            },
+            {
+              "index": 50,
+              "name": "roadShadow"
+            }
+          ]
+        },
+        {
+          "name": "Level 7",
+          "items": [
+            {
+              "index": 51,
+              "name": "krall"
+            },
+            {
+              "index": 52,
+              "name": "hellCyan"
+            },
+            {
+              "index": 53,
+              "name": "hellGold"
+            },
+            {
+              "index": 54,
+              "name": "hellBig"
+            }
+          ]
+        }
+      ]
+    }
+  },
   "tree": {
     "closed": [
       "sprites",
@@ -3116,6 +4259,39 @@
       "level3",
       "level4",
       "level5"
-    ]
+    ],
+    "closedListFolders": {
+      "sprites": [
+        "Menus and portraits",
+        "Common",
+        "Levels 1-3",
+        "Level 1",
+        "Level 2",
+        "Level 3",
+        "Levels 4-5",
+        "Level 5",
+        "Levels 6-7",
+        "Level 6",
+        "Level 7"
+      ],
+      "sounds": [
+        "Music",
+        "Menus",
+        "Dialogs",
+        "Common",
+        "Levels 1-3",
+        "Levels 4-5",
+        "Levels 6-7"
+      ],
+      "templates": [
+        "Common",
+        "Levels 1-3",
+        "Level 3",
+        "Levels 4-5",
+        "Level 5",
+        "Levels 6-7",
+        "Level 7"
+      ]
+    }
   }
 }
