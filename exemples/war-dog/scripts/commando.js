@@ -1,10 +1,11 @@
 // Script of the object "jack" of the level seen from above (level4): he walks in all directions and turns to where he aims.
 // Three ways to aim: the mouse (its left button shoots), the right stick of a gamepad (pushed: it shoots), or the keys only:
 // he looks where he walks, and the shoot key keeps this direction, to walk backwards while shooting.
-// State (assigns): life, invincible, aim (degrees), cooldown, triple and rapid (frames left of the bonuses), fromAbove (see hurtJack).
+// State (assigns): life, invincible, aim (degrees), cooldown, triple and rapid (shots left of the bonuses, see bonus.js), fromAbove (see hurtJack).
 import { Input } from 'jsge';
 import { run, spawn, hurtJack } from './game.js';
 import { play } from './common.js';
+import { useBonuses } from './bonus.js';
 
 const SPEED = 2.3;
 const TURN = 0.4;               // Part of the angle left covered on each frame
@@ -27,7 +28,7 @@ export function update(jack) {
     if (jack.dying) return fall(jack);
     if (jack.invincible > 0) jack.invincible--;
     jack.opacity = jack.invincible > 0 && Math.floor(jack.invincible / 5) % 2 ? 0.35 : 1;
-    for (const bonus of ['triple', 'rapid', 'cooldown']) if (jack[bonus] > 0) jack[bonus]--;
+    if (jack.cooldown > 0) jack.cooldown--;
 
     const walk = jack.safe ? { x: 0, y: 0 } : { x: Input.axis('left', 'right'), y: Input.axis('up', 'down') };
     const length = Math.hypot(walk.x, walk.y);
@@ -85,6 +86,7 @@ function shoot(jack) {
         });
         bullet.rotate(angle);
     }
+    useBonuses(jack);
 }
 
 function fall(jack) {

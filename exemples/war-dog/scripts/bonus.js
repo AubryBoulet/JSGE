@@ -2,7 +2,8 @@
 import { run, spawn, LIFE } from './game.js';
 import { play } from './common.js';
 
-export const BONUS_FRAMES = 480;
+/** Shots given by each bonus: it is used up by shooting, not by the time. The same 8 seconds of shooting for both */
+export const BONUS_SHOTS = { triple: 80, rapid: 160 };
 const CHANCE = 0.05, MOST = 16;     // Chance of a bonus for each zombie; there is one after 16 zombies without any
 const SHOWN = 720, LAST = 180;      // Frames on the ground, the last ones it blinks
 
@@ -28,21 +29,26 @@ export function take(jack, bonus) {
         jack.life = Math.min(LIFE, jack.life + 2);
         play('pickup');
     } else {
-        jack[bonus.kind] = BONUS_FRAMES;
+        jack[bonus.kind] = BONUS_SHOTS[bonus.kind];
         play('bonus');
     }
     bonus.taken = true;
     bonus.destroy();
 }
 
-/** The time left of each bonus, at the bottom of the screen (postProcess of the camera) */
+/** A shot was fired: it uses each bonus he has (a triple shot is one shot) */
+export function useBonuses(jack) {
+    for (const kind of Object.keys(BONUS_SHOTS)) if (jack[kind] > 0) jack[kind]--;
+}
+
+/** The shots left of each bonus, at the bottom of the screen (postProcess of the camera) */
 export function drawBonusBars(ctx) {
     [['triple', 'TRIPLE SHOT', '#ff9d52'], ['rapid', 'RAPID FIRE', '#6cc4ff']].filter(([kind]) => run.jack[kind] > 0).forEach(([kind, label, color], i) => {
         const y = 332 - i * 24;
         ctx.fillStyle = '#140d10cc';
         ctx.fillRect(10, y - 4, 152, 20);
         ctx.fillStyle = color;
-        ctx.fillRect(14, y + 10, Math.round(144 * run.jack[kind] / BONUS_FRAMES), 3);
+        ctx.fillRect(14, y + 10, Math.ceil(144 * run.jack[kind] / BONUS_SHOTS[kind]), 3);
         ctx.font = '16px VT323, monospace';
         ctx.textBaseline = 'alphabetic';
         ctx.textAlign = 'left';

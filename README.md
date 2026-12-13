@@ -240,7 +240,7 @@ JSGE is licensed under the **Mozilla Public License 2.0**: see the [LICENSE](LIC
 
 This summary does not replace the license. Contributions to this repository are accepted under the same license. Version 1.0.0-beta.1 and the older ones were published under the GPL v3.
 
-The easing functions ([bezier.js](JSGE/classes/bezier.js)) are by [Robert Penner](http://robertpenner.com/easing/), under the MIT License.
+The easing functions ([bezier.js](JSGE/classes/bezier.js)) are by [Robert Penner](http://robertpenner.com/easing/), under the MIT License. The images and sounds of the samples are not covered by the MPL: most were generated with AI models, listed in [ASSETS.md](exemples/ASSETS.md) with their licenses.
 
 ## 🙏 Acknowledgments
 
