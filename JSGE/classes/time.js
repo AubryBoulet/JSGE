@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 import { FrameStats } from "./frameStats.js";
 
 // The game clock: the time of the game, moved by the frames of the cameras by a whole frame duration (not by the real

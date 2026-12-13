@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Geometry of the slopes of the tile maps (see Sprite tiles slopes), for the blocking of the entities (internal use).
 // A slope cell is a rectangle {left, right, top, bottom, slope: {kind, left, right}}: kind "floor" is solid under the
 // line going from the height left (at its left side) to the height right (at its right side), the heights being

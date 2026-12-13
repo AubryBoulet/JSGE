@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // A light of a scene: a circle (or a cone) cut in the night of the cameras having a light option (Camera light).
 // It is an object of its scene: each scene has its own lights, it can be anchored to an entity, made from a template,
 // cloned, and given a behaviour (onUpdate) and a state (assign).

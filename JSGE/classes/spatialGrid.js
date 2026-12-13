@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 /**
  * Uniform grid of the objects of a group (internal use: Entity collidesWith). Instead of testing every object of
  * the group, an entity tests the objects of the cells its hitbox covers. Built by the camera from the hitboxes of

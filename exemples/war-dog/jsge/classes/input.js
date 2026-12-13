@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Inputs: keyboard keys, mouse buttons (and touches), mouse wheel, gamepads, touch controls, read once per game frame.
 // The events only collect what happens: at the start of each game frame (Input._frame, called by the camera) the keys
 // pressed and released since the previous frame become the ones of this frame. A press shorter than a frame is not

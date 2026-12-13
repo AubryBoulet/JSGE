@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // Pathfinding on the grid of a TileMap (see TileMap.findPath and Entity.followPath)
 import { checkOptions } from "./options.js";
 

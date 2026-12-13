@@ -1,7 +1,7 @@
 # 🎮 JSGE - Lightweight 2D JavaScript Game Engine
 
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.1-blue.svg)](https://github.com/AubryBoulet/JSGE)
-[![License: GPL v3](https://img.shields.io/badge/license-GPL%20v3-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.1.1-blue.svg)](https://github.com/AubryBoulet/JSGE)
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL%202.0-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-online-brightgreen)](https://jsgedocumentation.netlify.app/)
 ![JavaScript](https://img.shields.io/badge/javascript-ES6%2B-yellow.svg)
 ![No Dependencies](https://img.shields.io/badge/dependencies-0-lightgrey.svg)
@@ -104,7 +104,7 @@ The game keeps its frame rate (`targetFPS`, 60 by default) on every screen: a ga
 </html>
 ```
 
-`@main` always serves the latest stable version. To keep a game on a fixed version, put its tag instead of `main` in the URL: `JSGE@v1.0.0-beta.1`. The [changelog](CHANGELOG.md) lists what each version changes.
+`@main` always serves the latest stable version. To keep a game on a fixed version, put its tag instead of `main` in the URL: `JSGE@v1.0.0-beta.1.1`. The [changelog](CHANGELOG.md) lists what each version changes.
 
 ### Via GitHub (for development)
 
@@ -232,7 +232,15 @@ The engine tests run in a browser: see [JSGE/tests/README.md](JSGE/tests/README.
 
 ## 📜 License
 
-This project is licensed under the **GNU General Public License v3.0**: see the [LICENSE](LICENSE) file.
+JSGE is licensed under the **Mozilla Public License 2.0**: see the [LICENSE](LICENSE) file. In short:
+
+- **Your game is yours**: make it free or paid, open or closed, under the license you want.
+- **The engine stays open**: if you change the files of JSGE and distribute them, in a game for example, the changed files stay under the MPL 2.0 and their source must be available.
+- Keep the license notices at the top of the files of the engine, and tell the players where to find its source, with a link to this repository for example.
+
+This summary does not replace the license. Contributions to this repository are accepted under the same license. Version 1.0.0-beta.1 and the older ones were published under the GPL v3.
+
+The easing functions ([bezier.js](JSGE/classes/bezier.js)) are by [Robert Penner](http://robertpenner.com/easing/), under the MIT License.
 
 ## 🙏 Acknowledgments
 
