@@ -1,11 +1,12 @@
 // Script of the object "jack" of the levels on the road: he rides a motorbike, its machine gun shoots straight ahead. Only Jack
 // can be shot (hitbox of his animation): the bullets go through the motorbike, the wheels are what meets the obstacles.
-// State (assigns): life, invincible, cooldown, triple and rapid (frames left of the bonuses), feet (from the top of the picture
+// State (assigns): life, invincible, cooldown, triple and rapid (shots left of the bonuses, see bonus.js), feet (from the top of the picture
 // to the road), wide (the wheels), fromAbove (see hurtJack). Set here: x (in the view)
 // Also the script of the template "bikeShot", his bullets. State: damage, life (frames)
 import { Input } from 'jsge';
 import { run, spawn, hurtEnemy, lightFuse, blast } from './game.js';
 import { play } from './common.js';
+import { useBonuses } from './bonus.js';
 import { ROAD, WIDTH, depth } from './ride.js';
 
 const SPEED = { x: 3.8, y: 3.1 };
@@ -24,7 +25,7 @@ export function update(jack) {
     jack.x ??= jack.position.x;
     if (jack.invincible > 0) jack.invincible--;
     jack.opacity = jack.invincible > 0 && Math.floor(jack.invincible / 5) % 2 ? 0.35 : 1;
-    for (const bonus of ['triple', 'rapid', 'cooldown']) if (jack[bonus] > 0) jack[bonus]--;
+    if (jack.cooldown > 0) jack.cooldown--;
 
     const ride = jack.safe ? { x: 1.4, y: 0 } : { x: Input.axis('left', 'right'), y: Input.axis('up', 'down') };
     const length = Math.max(1, Math.hypot(ride.x, ride.y));     // Not faster diagonally
@@ -48,6 +49,7 @@ function shoot(jack) {
         // The bullets leave a gun that moves: the speed of the view is added
         spawn('bikeShot', { x: gun.x - 11, y: gun.y - 4 }, { angle, velocity: { x: Math.cos(radians) * BULLET_SPEED + run.speed, y: Math.sin(radians) * BULLET_SPEED } });
     }
+    useBonuses(jack);
 }
 
 function crash(jack) {
