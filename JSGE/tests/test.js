@@ -5311,6 +5311,23 @@ await test('slopes', async () => {
         check('pentes : gravité vers le haut', states.slice(1).every((st) => st.grounded && !st.blocked.right) && states.every(onCeiling) && states.at(-1).top === 32,
             JSON.stringify(states.filter((st) => !st.grounded || !onCeiling(st)).slice(0, 3)));
 
+        // ---- The side of the hitbox right at the edge of the next cell, the feet in the ground by a rounding error (left by a
+        // knock-back in a game): the next cell is not a wall
+        const atEdge = async (rows, position, gravity, vx, error) => (await play(rows, { position, gravity: { y: gravity } }, 30, (e, i) => {
+            if (i === 10) { e.position.y += error * gravity; e.velocity = { x: vx, y: 0 }; }
+        })).states;
+        for (const [name, rows, position, gravity, vx] of [
+            ['pente douce vers la droite', gentle, { x: 104, y: 98 }, 1, 2],
+            ['pente raide vers la gauche', ['', '', '', '', '', '', '#######\\', ground], { x: 112, y: 92 }, 1, -2],
+            ['gravité vers le haut', upside, { x: 120, y: 28 }, -1, 2],
+        ]) {
+            for (const error of [0, 1e-12, 1e-9]) {
+                states = await atEdge(rows, { ...position }, gravity, vx, error);
+                check(`pentes : bord de case, erreur d'arrondi ${error} (${name})`, states[9].left === position.x && states.slice(1).every((st) => st.grounded) &&
+                    Math.abs(states.at(-1).left - position.x - 20 * vx) < EPS, JSON.stringify([states[9], states.at(-1)]));
+            }
+        }
+
         // ---- One-way slope: jumped through from below, stood on, dropped through
         const oneWay = ['', '', '', '', '.......o', '', '', ground];
         let dropAt = -1;

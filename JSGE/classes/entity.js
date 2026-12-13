@@ -811,7 +811,8 @@ class Entity {
                 obstacle = g ? footRect(obstacle, axis, forward, footX) : boxRect(obstacle, axis, forward, box);
                 if(!obstacle) return;
             }
-            if(stepUp && cell !== undefined && (g > 0 ? obstacle.top >= box.bottom - stepUp : obstacle.bottom <= box.top + stepUp)) return;
+            // At the edge of a cell the step is exactly stepUp high: without the margin, a rounding error makes it a wall
+            if(stepUp && cell !== undefined && (g > 0 ? obstacle.top >= box.bottom - stepUp - EPSILON : obstacle.bottom <= box.top + stepUp + EPSILON)) return;
             // The foot on a slope: the cells beside it do not hold the entity (its hitbox goes in them, see stepUp)
             if(footOnSlope && cell !== undefined && !obstacle.slope && (footX < obstacle.left || footX > obstacle.right)) return;
             if(!(obstacle[crossStart] < box[crossEnd] && obstacle[crossEnd] > box[crossStart])) return; // Not on the way
