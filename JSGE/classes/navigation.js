@@ -67,21 +67,21 @@ function drop() {
     repeat = null;
 }
 
+/** A scene is no longer shown (Project.closeScene...): its menu loses the keys and its highlight */
+export function leaveMenu(scene) {
+    if (current !== scene) return;
+    drop();
+    owner = current = null;
+    Gadget._focus(null);
+}
+
 /**
  * One frame of the menus
  * @param {Camera} root - Main camera starting its frame
  * @param {object[]} scenes - Scenes with a navigation drawn by this camera and its child cameras, from the bottom to the
- *   top: [{scene, cam}]. Only the last one receives the keys.
+ *   top: [{scene, cam}]. Only the last one receives the keys, none under a modal scene (see Project.openScene).
  */
 export function navigate(root, scenes) {
-    if (!scenes.length) {
-        if (owner === root) { // No menu any more
-            drop();
-            owner = current = null;
-            Gadget._focus(null);
-        }
-        return;
-    }
     for (const { scene } of scenes) {
         const state = scene._navigation;
         // The menu opens: not drawn during the previous frame
@@ -89,7 +89,12 @@ export function navigate(root, scenes) {
         state.camera = root;
         state.frameId = root._frameId;
     }
-    const { scene, cam } = scenes[scenes.length - 1];
+    const top = scenes.findLast(({ scene }) => !scene._blocked);
+    if (!top) {
+        if (owner === root) leaveMenu(current); // No menu any more
+        return;
+    }
+    const { scene, cam } = top;
     const state = scene._navigation;
     if (current !== scene || owner !== root) drop();
     owner = root;

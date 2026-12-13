@@ -5940,6 +5940,158 @@ await test('path', async () => {
     check('projet : tracé introuvable signalé', message.includes('path "rail" not found'), message);
 });
 
+// ---------------------------------------------------------------- Scenes opened over the current one: openScene, closeScene, draw
+await test('scenes superposees', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+    const color = (c) => rectSprite(20, 20, c);
+    const calls = [];
+    const take = () => calls.splice(0).join('|');
+    const named = { onEnter: (scene, previous) => calls.push(`enter ${scene.name} from ${previous?.name ?? null}`), onLeave: (scene, next) => calls.push(`leave ${scene.name} to ${next.name}`) };
+    const c = makeCanvas(200, 100, 'openScene');
+    c.scrollIntoView(); // The mouse tests need real positions
+    const main = Camera.create({ name: 'main', canvas: c, dimensions: { width: 200, height: 100 }, backgroundColor: '#000000', light: { color: 'rgba(0, 0, 0, 1)' } });
+    const ui = Camera.create({ name: 'ui', canvas: c, dimensions: { width: 200, height: 100 } });
+    const button = (name, x, options = {}) => Button.create({ name, value: '', position: { x, y: 40 }, dimensions: { width: 40, height: 20 }, backgroundColor: '#00ff00',
+        hoverStyle: null, activeStyle: null, onClick: () => calls.push(`click ${name}`), ...options });
+    const element = (c, x, y = 0) => GameElement.create({ sprite: color(c), position: { x, y } });
+
+    const game = Scene.create({ name: 'game', camera: main, onUpdate: () => calls.push('update game'), ...named });
+    game.add(element('#ff0000', 0), 0); // In the night
+    game.add(button('shop', 140), 1000);
+    const pause = Scene.create({ name: 'pause', camera: main, pauseMode: 'always', navigation: true, onUpdate: () => calls.push('update pause'), ...named });
+    pause.add(element('#0000ff', 0, 40), 0);
+    pause.add(button('resume', 100, { space: 'screen' }), 1);
+    pause.add(button('quit', 50, { space: 'screen' }), 1);
+    pause.firstFocus = 'resume';
+    const options = Scene.create({ name: 'options', camera: ui, navigation: true, ...named });
+    options.add(element('#ffffff', 100, 80));
+    options.add(button('back', 10));
+    const hud = Scene.create({ name: 'hud', camera: ui, ...named });
+    hud.add(element('#ffff00', 180, 0));
+    const naked = Scene.create({ name: 'naked' });
+    const project = Project.create({ scenes: [game, pause, options, hud, naked] });
+    await sleep(1100); // The camera of another test is no longer the clock of the inputs
+    const step = async () => { await sleep(20); return project.draw(); };
+    const tap = async (code) => { key('keydown', code); await step(); key('keyup', code); await step(); };
+    const click = async (x, y) => {
+        const box = c.getBoundingClientRect();
+        const at = { clientX: box.left + x * box.width / c.width, clientY: box.top + y * box.height / c.height, bubbles: true };
+        for (const [Type, type] of [[PointerEvent, 'pointermove'], [MouseEvent, 'mousemove'], [PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']])
+            c.dispatchEvent(new Type(type, at));
+        await step();
+    };
+    const clicks = async (x, y) => { await click(x, y); return calls.splice(0).filter((call) => call.startsWith('click')).join('|'); };
+    try {
+        check('openScene : sans scène courante', throws(() => project.openScene('pause')).includes('goTo() first') && throws(() => project.draw()).includes('goTo() first') && project.closeScene() === false);
+        project.goTo('game');
+        check('openScene : arguments refusés', throws(() => project.openScene('x')).includes('scene "x" not found') && throws(() => project.openScene('game')).includes('current scene') &&
+            throws(() => project.openScene('naked')).includes('no camera') && throws(() => project.openScene('pause', { pause: 1 })).includes('pause must be a boolean') &&
+            throws(() => project.openScene('pause', { reset: true })).includes('cannot be reset') && project.openScenes.length === 0 && !Time.paused);
+        await step();
+        check('draw : la scène courante seule (nuit comprise)', eq(px(c, 5, 5), [0, 0, 0, 255]) && eq(px(c, 150, 50), [0, 255, 0, 255]), px(c, 5, 5).join());
+        check('draw : le bouton du jeu se clique', await clicks(150, 50) === 'click shop');
+        check('draw : false entre deux frames', await step() === true && project.draw() === false);
+        take();
+
+        // Same camera: over the night whatever the zOrder, the game still drawn, paused and under the menu
+        check('openScene : rend la scène, onEnter', project.openScene('pause', { pause: true }) === pause && take() === 'enter pause from game' && same(project.openScenes.map((s) => s.name), ['pause']) &&
+            project.currentScene === game && Time.paused);
+        await step();
+        check('openScene : dessinée par-dessus la nuit, le jeu reste dessous', eq(px(c, 5, 45), [0, 0, 255, 255]) && eq(px(c, 150, 50), [0, 255, 0, 255]), px(c, 5, 45).join());
+        check('openScene : jeu en pause, scène ouverte en marche', take() === 'update pause');
+        check('openScene : déjà ouverte = rien', project.openScene('pause') === pause && take() === '' && project.openScenes.length === 1);
+        check('openScene : pas de clic sous une scène modale', await clicks(150, 50) === '' && await clicks(60, 50) === 'click quit');
+        await tap('ArrowRight');
+        check('openScene : menu au clavier', pause.focused.name === 'resume');
+        await tap('ArrowLeft');
+        take();
+
+        // Own camera, hiding the pause menu
+        project.openScene('options', { hidePrevious: true });
+        check('openScene : deux scènes, onEnter depuis celle du dessous', take() === 'enter options from pause' && same(project.openScenes.map((s) => s.name), ['pause', 'options']));
+        await step();
+        check('openScene : hidePrevious cache la précédente, pas le jeu', eq(px(c, 5, 45), [0, 0, 0, 255]) && eq(px(c, 150, 50), [0, 255, 0, 255]) && eq(px(c, 105, 85), [255, 255, 255, 255]),
+            [px(c, 5, 45), px(c, 150, 50), px(c, 105, 85)].join(' '));
+        check('openScene : clic sur la scène du dessus seulement', await clicks(60, 50) === '' && await clicks(20, 50) === 'click back');
+        // One of the two cameras has no new frame: the picture stays whole
+        main.clear(); main.flipBuffer();
+        await sleep(1);
+        ui.targetFPS = 10;
+        await step(); await step();
+        check('draw : images gardées quand une caméra n\'a pas de nouvelle frame', eq(px(c, 105, 85), [255, 255, 255, 255]) && eq(px(c, 150, 50), [0, 255, 0, 255]), px(c, 105, 85).join());
+        ui.targetFPS = 60;
+        await sleep(120);
+        take();
+        check('closeScene : la dernière ouverte, onLeave', project.closeScene() === true && take() === 'leave options to pause' && Time.paused);
+        key('keydown', 'F9'); key('keyup', 'F9');
+        await step();
+        check('closeScene : le menu du dessous revient avec sa sélection', eq(px(c, 5, 45), [0, 0, 255, 255]) && eq(px(c, 105, 85), [0, 0, 0, 255]) && pause.focused.name === 'quit', pause.focused?.name);
+        check('closeScene : les boutons fermés ne se cliquent plus', await clicks(20, 50) === '');
+        check('closeScene : reprend le jeu', project.closeScene('pause') === true && !Time.paused && project.openScenes.length === 0 && project.closeScene('pause') === false);
+        await step();
+        check('closeScene : le jeu reçoit de nouveau les clics', await clicks(60, 50) === '' && await clicks(150, 50) === 'click shop');
+        project.openScene('pause');
+        await tap('F9');
+        check('openScene : firstFocus à chaque ouverture', pause.focused.name === 'resume' && !Time.paused, pause.focused?.name);
+        project.closeScene();
+
+        // Own camera opened again: its frame counter did not move while it was closed
+        options.firstFocus = 'back';
+        options.add(button('other', 60));
+        project.openScene('options'); await step(); options.focused = options.get('other'); await step();
+        project.closeScene(); project.openScene('options'); await step();
+        check('openScene : firstFocus avec sa propre caméra', options.focused.name === 'back');
+        project.closeScene();
+        take();
+
+        // Not modal: HUD
+        project.openScene('hud', { modal: false });
+        await step();
+        check('openScene : modal false laisse les clics au jeu', eq(px(c, 185, 5), [255, 255, 0, 255]) && await clicks(150, 50) === 'click shop');
+
+        // Closing one closes the ones over it; a pause already there is kept
+        Time.pause();
+        project.openScene('pause', { pause: true }); project.openScene('options', { pause: true });
+        take();
+        project.closeScene('pause');
+        check('closeScene : ferme aussi celles du dessus', take() === 'leave options to pause|leave pause to hud' && same(project.openScenes.map((s) => s.name), ['hud']));
+        check('closeScene : une pause déjà là reste', Time.paused);
+        Time.resume();
+
+        // goTo closes everything
+        project.openScene('pause', { pause: true });
+        take();
+        check('goTo : la scène courante ferme les autres', project.goTo('game') === game && take() === 'leave pause to game|leave hud to game' && !Time.paused && project.openScenes.length === 0);
+        project.openScene('pause', { pause: true });
+        take();
+        project.goTo('options');
+        check('goTo : ferme les scènes ouvertes puis quitte', take() === 'leave pause to options|leave game to options|enter options from game' && !Time.paused && project.openScenes.length === 0);
+        await step();
+        check('goTo : les boutons de la scène quittée ne se cliquent plus', await clicks(150, 50) === '');
+
+        // Loaded project: reset, and an open scene closing itself in its onUpdate
+        const json = { format: 'jsge', version: 1, cameras: [{ name: 'main', dimensions: { width: 20, height: 10 } }], scenes: [{ name: 'game', camera: 'main' },
+            { name: 'message', camera: 'main', onUpdate: 'm.update', objects: [{ type: 'Button', name: 'ok', value: 'a' }] }] };
+        let loaded;
+        loaded = await Project.load(json, { canvas: makeCanvas(20, 10, 'openScene reset'), handlers: { 'm.update': () => loaded.closeScene() } });
+        loaded.goTo('game');
+        const old = loaded.openScene('message');
+        old.get('ok').value = 'b';
+        loaded.draw();
+        check('closeScene : dans le onUpdate de la scène', loaded.openScenes.length === 0);
+        const fresh = loaded.openScene('message', { reset: true });
+        check('openScene reset : scène neuve', fresh !== old && fresh.get('ok').value === 'a' && loaded.openScenes[0] === fresh && loaded.scene('message') === fresh);
+        loaded.closeScene();
+        loaded.cameras[0].deleteCamera(loaded.cameras[0]);
+    } finally {
+        Time.resume();
+        [game, pause, options].forEach((scene) => scene._items.forEach(({ el }) => { if (el instanceof Button) el.destroy(); }));
+        main.deleteCamera(main); ui.deleteCamera(ui);
+    }
+});
+
 // ---------------------------------------------------------------- Menus with the keyboard and the gamepads (Scene navigation)
 await test('navigation', async () => {
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

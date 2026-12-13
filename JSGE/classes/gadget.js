@@ -145,6 +145,7 @@ class Gadget {
     #focusStyle = null;                 // override applied while selected in a menu, null: hoverStyle
     #focusable = true;
     #mouseOver = false;
+    #inert = false;                     // under a modal scene, or in a scene closed by the project: the mouse does nothing
     #active = false;
     #onMouseOver;
     #onMouseEnter;
@@ -328,6 +329,13 @@ class Gadget {
         if (typeof this.onPress === 'function') this.onPress();
     }
 
+    /** Its scene is no longer shown (internal use: Project): no mouse until it is drawn again */
+    _silence() {
+        if (this.#mouseOver || this.#active) this.#dirty = true;
+        this.#mouseOver = this.#active = false;
+        this.#inert = true;
+    }
+
     // Frame processing
     _processDraw(cam) {
         if (!(cam instanceof Camera)) throw new Error('Invalid camera object');
@@ -339,6 +347,7 @@ class Gadget {
         if (this.#textValue && !cam._frozen && this.#textValue._update(cam._frameDuration)) this.#dirty = true;
         this.#lastCam = cam;
         this.#lastFrameId = cam._frameId;
+        this.#inert = cam._blocked;
         this.#update(cam);
         if (this.#dirty) {
             this.#dirty = false;
@@ -354,7 +363,7 @@ class Gadget {
     }
     #update(cam) {
         const { x: mouseX, y: mouseY } = this.#space === 'screen' ? cam.cameraMousePosition : cam.worldMousePosition;
-        const over = cam.isMouseOver && Gadget.#device !== 'keys' && // A menu used with the keys: the mouse waits for its next move
+        const over = !this.#inert && cam.isMouseOver && Gadget.#device !== 'keys' && // A menu used with the keys: the mouse waits for its next move
             mouseX >= this.position.x &&
             mouseX < this.position.x + this.dimensions.width && // Two gadgets side by side are never both under the mouse
             mouseY >= this.position.y &&
