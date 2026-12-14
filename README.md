@@ -18,6 +18,8 @@ It draws on an HTML canvas and runs in any modern browser, without a build step.
 
 🐕 **See it in action: [play War Dog](https://war-dog.netlify.app/)**, a game of seven levels made with JSGE, directly in your browser ([source code](exemples/war-dog)).
 
+🛠️ **Prefer a visual editor? [Download JSGEE](https://bobybobe.itch.io/jsgee)**, free for Windows and Linux.
+
 ---
 
 ## ⚡ Key Features
@@ -118,6 +120,12 @@ import { Camera, Scene, Entity } from "./JSGE/jsge.js";
 ```
 
 The engine uses ES modules: open your page through a local web server (for example `npx serve`), not as a `file://` page.
+
+### With the visual editor
+
+[**JSGEE**](https://bobybobe.itch.io/jsgee) is the editor I make for JSGE: place the objects of a scene, paint tile maps, set the lights, write the scripts and preview the game in one window. War Dog comes with it as an example to open.
+
+It is free, for Windows and Linux. Unlike the engine, it is not open source, but the games you make with it are yours.
 
 ## 🔥 Example: Fire Effect
 
@@ -251,6 +259,7 @@ The easing functions ([bezier.js](JSGE/classes/bezier.js)) are by [Robert Penner
 ## 📢 Stay in Touch
 
 - GitHub: [AubryBoulet/JSGE](https://github.com/AubryBoulet/JSGE)
+- Visual editor: [JSGEE on itch.io](https://bobybobe.itch.io/jsgee)
 - Documentation: [jsgedocumentation.netlify.app](https://jsgedocumentation.netlify.app/)
 - Questions: open an [issue](https://github.com/AubryBoulet/JSGE/issues)
 
