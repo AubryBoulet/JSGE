@@ -3,7 +3,8 @@
     "version": 1,
     "startScene": "title",
     "display": {
-        "smoothing": false
+        "smoothing": false,
+        "fullscreenKey": "TouchFull"
     },
     "sprites": [
         {
@@ -1786,40 +1787,47 @@
             "ArrowLeft",
             "KeyA",
             "PadLStickLeft",
-            "PadLeft"
+            "PadLeft",
+            "TouchLStickLeft"
         ],
         "right": [
             "ArrowRight",
             "KeyD",
             "PadLStickRight",
-            "PadRight"
+            "PadRight",
+            "TouchLStickRight"
         ],
         "up": [
             "ArrowUp",
             "KeyW",
             "PadLStickUp",
-            "PadUp"
+            "PadUp",
+            "TouchLStickUp"
         ],
         "down": [
             "ArrowDown",
             "KeyS",
             "PadLStickDown",
-            "PadDown"
+            "PadDown",
+            "TouchLStickDown"
         ],
         "jump": [
             "Space",
             "ArrowUp",
-            "PadSouth"
+            "PadSouth",
+            "TouchJump"
         ],
         "crouch": [
             "ArrowDown",
             "KeyS",
             "PadLStickDown",
-            "PadDown"
+            "PadDown",
+            "TouchLStickDown"
         ],
         "shoot": [
             "KeyX",
-            "PadWest"
+            "PadWest",
+            "TouchShoot"
         ],
         "knife": [
             "KeyC",
@@ -1830,6 +1838,126 @@
             "PadStart"
         ]
     },
+    "touchLayouts": {
+        "menu": {
+            "controls": [
+                {
+                    "type": "button",
+                    "code": "TouchFull",
+                    "label": "[ ]",
+                    "anchor": "top-right",
+                    "offset": {
+                        "x": 24,
+                        "y": 24
+                    },
+                    "radius": 16
+                }
+            ]
+        },
+        "dialog": {
+            "controls": [
+                {
+                    "type": "button",
+                    "code": "TouchFull",
+                    "label": "[ ]",
+                    "anchor": "top-right",
+                    "offset": {
+                        "x": 24,
+                        "y": 24
+                    },
+                    "radius": 16
+                },
+                {
+                    "type": "button",
+                    "code": "TouchSkip",
+                    "label": "SKIP"
+                }
+            ]
+        },
+        "platform": {
+            "controls": [
+                {
+                    "type": "button",
+                    "code": "TouchFull",
+                    "label": "[ ]",
+                    "anchor": "top-right",
+                    "offset": {
+                        "x": 24,
+                        "y": 24
+                    },
+                    "radius": 16
+                },
+                {
+                    "type": "stick"
+                },
+                {
+                    "type": "button",
+                    "code": "TouchJump",
+                    "label": "▲",
+                    "offset": {
+                        "x": 50,
+                        "y": 95
+                    },
+                    "radius": 30
+                },
+                {
+                    "type": "button",
+                    "code": "TouchShoot",
+                    "label": "●",
+                    "offset": {
+                        "x": 115,
+                        "y": 55
+                    },
+                    "radius": 30
+                }
+            ]
+        },
+        "twinStick": {
+            "controls": [
+                {
+                    "type": "button",
+                    "code": "TouchFull",
+                    "label": "[ ]",
+                    "anchor": "top-right",
+                    "offset": {
+                        "x": 24,
+                        "y": 24
+                    },
+                    "radius": 16
+                },
+                {
+                    "type": "stick"
+                },
+                {
+                    "type": "stick",
+                    "side": "right"
+                }
+            ]
+        },
+        "ride": {
+            "controls": [
+                {
+                    "type": "button",
+                    "code": "TouchFull",
+                    "label": "[ ]",
+                    "anchor": "top-right",
+                    "offset": {
+                        "x": 24,
+                        "y": 56
+                    },
+                    "radius": 16
+                },
+                {
+                    "type": "stick"
+                },
+                {
+                    "type": "button",
+                    "code": "TouchShoot",
+                    "label": "●"
+                }
+            ]
+        }
+    },
     "cameras": [
         {
             "name": "main",
@@ -1838,7 +1966,8 @@
                 "height": 360
             },
             "smoothing": false,
-            "backgroundColor": "#000000"
+            "backgroundColor": "#000000",
+            "touchControls": "menu"
         }
     ],
     "scenes": [
@@ -2389,7 +2518,8 @@
                     "backgroundColor": "#00000099",
                     "space": "screen"
                 }
-            ]
+            ],
+            "touchControls": "menu"
         },
         {
             "name": "controls",
@@ -2859,7 +2989,8 @@
                     "backgroundColor": "#00000099",
                     "space": "screen"
                 }
-            ]
+            ],
+            "touchControls": "menu"
         },
         {
             "name": "pause",
@@ -3064,7 +3195,8 @@
                     "backgroundColor": "#00000099",
                     "space": "screen"
                 }
-            ]
+            ],
+            "touchControls": "menu"
         },
         {
             "name": "briefing",
@@ -3252,7 +3384,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "dialog"
         },
         {
             "name": "level1",
@@ -4244,7 +4377,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "platform"
         },
         {
             "name": "complete",
@@ -4396,7 +4530,8 @@
                     "backgroundColor": "#00000099",
                     "space": "screen"
                 }
-            ]
+            ],
+            "touchControls": "menu"
         },
         {
             "name": "level2",
@@ -5565,7 +5700,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "platform"
         },
         {
             "name": "level3",
@@ -6475,7 +6611,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "platform"
         },
         {
             "name": "level4",
@@ -7236,7 +7373,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "twinStick"
         },
         {
             "name": "level5",
@@ -8592,7 +8730,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "twinStick"
         },
         {
             "name": "level6",
@@ -10960,7 +11099,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "ride"
         },
         {
             "name": "level7",
@@ -11715,7 +11855,8 @@
                     "textBaseline": "middle",
                     "textAlign": "center"
                 }
-            ]
+            ],
+            "touchControls": "ride"
         },
         {
             "name": "ending",

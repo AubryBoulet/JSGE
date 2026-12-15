@@ -27,7 +27,7 @@ function askKey(action) {
 
 export function update() {
     if (!waiting || !Input.pressed.length) return;
-    const code = Input.pressed.find((name) => !/^(Mouse|Wheel)/.test(name));
+    const code = Input.pressed.find((name) => !/^(Mouse|Wheel|Touch)/.test(name));
     // Escape or a click: no change. Escape stays the key of the pause
     const cancelled = !code || (code === 'Escape' && waiting !== 'pause');
     if (!cancelled) setControl(waiting, code);

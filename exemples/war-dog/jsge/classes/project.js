@@ -5,6 +5,7 @@
 import { Camera } from "./camera.js";
 import { Sprite } from "./sprites.js";
 import { Sound } from "./sound.js";
+import { Font } from "./font.js";
 import { Input } from "./input.js";
 import { Display } from "./display.js";
 import { Light } from "./light.js";
@@ -17,6 +18,7 @@ import { ParticleEmitter } from "./particleEmitter.js";
 import { TileMap } from "./tileMap.js";
 import { Path } from "./path.js";
 import { Gadget } from "./gadget.js";
+import { TouchControls } from "./touchControls.js";
 import { Time } from "./time.js";
 import { leaveMenu } from "./navigation.js";
 import { checkOptions, applyOptions, setTemplate } from "./options.js";
@@ -46,7 +48,7 @@ const CALLBACKS = {
 };
 
 // Options holding an image path: relative to the JSON file
-const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
+const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Font: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
 // Styles of the gadgets that can hold an image path too
 const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle', 'focusStyle'], TextArea: ['hoverStyle', 'activeStyle', 'focusStyle'] };
 
@@ -168,6 +170,29 @@ function nameObjects(objects, prefix, all = objects) {
     });
 }
 
+/**
+ * Load the loading screen image of Project.load. Never rejects: a missing image is reported and gives null
+ */
+function loadLoadingImage(src) {
+    return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => {
+            console.warn(`[JSGE] Project.load: loadingImage ${src} could not be loaded, loading without it`);
+            resolve(null);
+        };
+        image.src = src;
+    });
+}
+
+// Two fonts of the same family, weight and style cannot be in a project
+function checkUniqueFonts(fonts, where) {
+    fonts.forEach((font, i) => {
+        const twin = fonts.findIndex((other) => other._sameFace(font));
+        if (twin !== i) throw new Error(`${where}: fonts[${twin}] and fonts[${i}] are the same font ("${font.family}", weight ${font.weight}, style ${font.style})`);
+    });
+}
+
 function checkUniqueNames(objects, what) {
     const seen = new Set();
     objects.forEach((obj) => {
@@ -218,7 +243,9 @@ class Project {
     static VERSION = 1;
     #sprites = [];
     #sounds = [];
+    #fonts = [];
     #inputs = {}; // Actions and their keys {action: [codes]}, bound by Project.load (see Input.bind)
+    #touchLayouts = {}; // Named layouts of touch controls {name: config}, registered by Project.load (see Camera.touchLayout)
     #display = null; // Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
     #cameras = [];
     #scenes = [];
@@ -241,7 +268,10 @@ class Project {
      * @param {object} options
      * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
      * @param {Sound[]} options.sounds - Sounds to export (see Sound.load)
+     * @param {Font[]} options.fonts - Fonts to export (see Font.load)
      * @param {object} options.inputs - Actions and their keys {action: [codes]} to export (see Input.bind)
+     * @param {object} options.touchLayouts - Layouts of touch controls {name: {visible, opacity, controls}} to export (see
+     *   Camera.touchLayout; the layouts named by the cameras and the scenes are added automatically)
      * @param {object|null} options.display - Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
      * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
@@ -254,47 +284,62 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'sounds', 'inputs', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'sounds', 'fonts', 'inputs', 'touchLayouts', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
-     * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, cameras and scenes.
-     * Its actions (inputs) are bound (Input.bind).
+     * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, fonts, cameras and scenes.
+     * Its actions (inputs) are bound (Input.bind), its touchLayouts registered (Camera.touchLayout).
      * @param {string|object} source - URL of the JSON file, or the parsed JSON object
      * @param {object} options
      * @param {HTMLCanvasElement|object} options.canvas - Canvas of the cameras, or {cameraName: canvas} (child cameras use their parent canvas)
      * @param {object} options.handlers - Callbacks by name {name: function}, used for the callbacks written as names in the file
      * @param {string} options.baseUrl - URL the image and sound paths are relative to (default: the JSON file URL, or the page URL for an object)
-     * @returns {Promise<Project>} Resolved once every sprite image and every sound is loaded
+     * @param {string} options.loadingImage - Image of the loading screen, loaded first, alone (path relative as the
+     *   project files). Given to onProgress; if it cannot be loaded, a warning is logged and the image is null
+     * @param {function} options.onProgress - Called with {loaded, total, ratio, file, image}: once with loaded 0 when
+     *   the JSON and the loading image are ready, then after each file (sprite image, sound or font). loaded / total count
+     *   files; ratio is loaded / total, from 0 to 1 (1 when there is no file); file is the path of the file just loaded
+     *   as written in the project (null on the first call); image is the loading image (null without loadingImage).
+     *   The last call (ratio 1) comes before the promise resolves; no call after a failure
+     * @returns {Promise<Project>} Resolved once every sprite image, every sound and every font is loaded
      */
     static async load(source, options) {
         options = checkOptions(options, 'Project');
-        const known = ['canvas', 'handlers', 'baseUrl'];
+        const known = ['canvas', 'handlers', 'baseUrl', 'loadingImage', 'onProgress'];
         Object.keys(options).forEach((key) => {
             if (!known.includes(key)) console.warn(`[JSGE] Project.load: unknown option "${key}" ignored`);
         });
-        let json, baseUrl = options.baseUrl;
+        const { loadingImage, onProgress } = options;
+        if (loadingImage !== undefined && (typeof loadingImage !== 'string' || loadingImage === ''))
+            throw new Error('Project.load: loadingImage must be a non empty string');
+        if (onProgress !== undefined && typeof onProgress !== 'function')
+            throw new Error('Project.load: onProgress must be a function');
+        let baseUrl = options.baseUrl, url = null;
         if (typeof source === 'string') {
-            const url = new URL(source, document.baseURI).href;
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Project.load: failed to load ${url} (${response.status})`);
-            json = await response.json();
+            url = new URL(source, document.baseURI).href;
             baseUrl ??= url;
-        } else if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
-            json = source;
-        } else {
+        } else if (source === null || typeof source !== 'object' || Array.isArray(source)) {
             throw new Error('Project.load: source must be a URL or a JSON object');
         }
         const project = new Project();
         if (baseUrl !== undefined) project.baseUrl = new URL(baseUrl, document.baseURI).href;
         if (options.handlers !== undefined) project.handlers = options.handlers;
-        await project.#load(json, options.canvas);
+        // The loading image is downloaded with the JSON, before the other files
+        const image = loadingImage === undefined ? Promise.resolve(null) : loadLoadingImage(resolvePath(loadingImage, project.#baseUrl));
+        let json = source;
+        if (url !== null) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Project.load: failed to load ${url} (${response.status})`);
+            json = await response.json();
+        }
+        await project.#load(json, options.canvas, { image: await image, onProgress });
         return project;
     }
 
     /**
-     * Export the project: {format, version, startScene, sprites, sounds, inputs, display, cameras, scenes}, ready for JSON.stringify
-     * (sounds and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
+     * Export the project: {format, version, startScene, sprites, sounds, fonts, inputs, touchLayouts, display, cameras, scenes}, ready for JSON.stringify
+     * (sounds, fonts and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
      * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
      * @returns {object}
@@ -313,6 +358,7 @@ class Project {
         }
         checkUniqueNames(sprites, 'sprites');
         checkUniqueNames(this.#sounds, 'sounds');
+        checkUniqueFonts(this.#fonts, 'Project.toJSON');
         checkUniqueNames(cameras.filter((cam) => cam.name !== null), 'cameras');
         checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
 
@@ -373,7 +419,19 @@ class Project {
                 if (blanks && soundJSON.group === 'sfx') delete soundJSON.group;
                 return soundJSON;
             });
+            if (this.#fonts.length || !blanks) json.fonts = this.#fonts.map((font) => {
+                const fontJSON = this.#exportPaths('Font', font.toJSON());
+                if (blanks && fontJSON.weight === 'normal') delete fontJSON.weight;
+                if (blanks && fontJSON.style === 'normal') delete fontJSON.style;
+                return fontJSON;
+            });
             if (Object.keys(this.#inputs).length || !blanks) json.inputs = this.inputs;
+            // The layouts given, and the ones named by the cameras and the scenes exported
+            const layouts = this.touchLayouts;
+            [...camerasJSON, ...scenesJSON].forEach(({ touchControls }) => {
+                if (typeof touchControls === 'string' && !layouts[touchControls] && Camera.touchLayouts[touchControls]) layouts[touchControls] = Camera.touchLayouts[touchControls];
+            });
+            if (Object.keys(layouts).length || !blanks) json.touchLayouts = layouts;
             if (this.#display) json.display = this.display;
             return Object.assign(json, { cameras: camerasJSON, scenes: scenesJSON });
         } finally {
@@ -426,6 +484,7 @@ class Project {
         if (previous) this.#silence(previous);
         previous?._leave(target);
         this.#currentScene = target;
+        this.#applyTouch();
         target._enter(previous === target ? null : previous);
         return target;
     }
@@ -468,6 +527,7 @@ class Project {
         if (paused) Time.pause();
         target._navigation.frameId = -Infinity; // The menu opens: its firstFocus is selected
         this.#openScenes.push({ scene: target, modal, hidePrevious, paused });
+        this.#applyTouch();
         target._enter(under);
         return target;
     }
@@ -493,6 +553,7 @@ class Project {
      */
     draw() {
         if (!this.#currentScene) throw new Error('Project.draw: no current scene, call goTo() first');
+        this.#applyTouch(); // A scene touchControls changed while shown
         const shown = [{ scene: this.#currentScene, modal: false }];
         this.#openScenes.forEach((open, i) => {
             if (!this.#openScenes[i + 1]?.hidePrevious) return shown.push(open);
@@ -552,8 +613,23 @@ class Project {
             const { scene, paused } = this.#openScenes.pop();
             this.#silence(scene);
             if (paused) Time.resume();
+            this.#applyTouch();
             scene._leave(next ?? this.#openScenes.at(-1)?.scene ?? this.#currentScene);
         }
+    }
+    // The touch controls of each camera: those of the last scene shown in it having touchControls (open scenes from the
+    // top, then the current scene), else its own (see Scene touchControls)
+    #applyTouch() {
+        const shown = [this.#currentScene, ...this.#openScenes.map(({ scene }) => scene)].filter(Boolean).reverse();
+        const cameras = new Set([...this.#cameras, ...this.#scenes.map((scene) => scene.camera).filter(Boolean)]);
+        cameras.forEach((cam) => cam._setSceneTouch(shown.find((scene) => scene.camera === cam && scene._touchControls !== undefined)?._touchControls));
+    }
+    static #checkTouchLayouts(layouts, where) {
+        if (!layouts || typeof layouts !== 'object' || Array.isArray(layouts)) throw new Error(`${where} must be an object {name: {visible, opacity, controls}}`);
+        return Object.fromEntries(Object.entries(layouts).map(([name, config]) => {
+            if (name === '') throw new Error(`${where}: a layout name cannot be empty`);
+            return [name, TouchControls._check(config, `${where}.${name}`)];
+        }));
     }
 
     // Private methods
@@ -603,7 +679,7 @@ class Project {
         return this.#exportPaths(type, json);
     }
 
-    async #load(json, canvas) {
+    async #load(json, canvas, loading = {}) {
         if (json === null || typeof json !== 'object' || json.format !== Project.FORMAT)
             throw new Error(`Project.load: not a JSGE project (format must be "${Project.FORMAT}")`);
         if (!Number.isInteger(json.version) || json.version < 1 || json.version > Project.VERSION)
@@ -613,37 +689,79 @@ class Project {
             if (!Array.isArray(json[key])) throw new Error(`Project.load: ${key} must be an array`);
             return json[key];
         };
-        const spritesJSON = list('sprites'), soundsJSON = list('sounds'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
+        const spritesJSON = list('sprites'), soundsJSON = list('sounds'), fontsJSON = list('fonts'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
 
-        // Sprites and sounds: every file is loaded in parallel
+        // Progress of the loading (see the onProgress option of Project.load), counted in files
+        const { image = null, onProgress } = loading;
+        const total = spritesJSON.filter((spriteJSON) => spriteJSON?.src !== undefined).length + soundsJSON.length + fontsJSON.length;
+        let loadedFiles = 0, failed = false;
+        const progress = (file) => {
+            if (!onProgress || failed) return;
+            try {
+                onProgress({ loaded: loadedFiles, total, ratio: total === 0 ? 1 : loadedFiles / total, file, image });
+            } catch (error) {
+                console.error('[JSGE] Project.load: error in onProgress', error); // The loading screen never stops the game
+            }
+        };
+        const counted = (promise, file) => promise.then((result) => {
+            loadedFiles++;
+            progress(file);
+            return result;
+        }, (error) => {
+            failed = true;
+            throw error;
+        });
+        progress(null);
+
+        // Sprites, sounds and fonts: every file is loaded in parallel
         const sounds = Promise.all(soundsJSON.map((soundJSON, i) => {
             const where = `sounds[${i}]${soundJSON?.name ? ` ("${soundJSON.name}")` : ''}`;
             try {
                 if (soundJSON === null || typeof soundJSON !== 'object') throw new Error('must be an object {name, src, volume}');
-                return Sound.load({ ...soundJSON, src: resolvePath(soundJSON.src, this.#baseUrl) })
+                return counted(Sound.load({ ...soundJSON, src: resolvePath(soundJSON.src, this.#baseUrl) }), soundJSON.src)
                     .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
             } catch (error) {
+                failed = true;
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
         }));
         sounds.catch(() => {}); // Rejected while the sprites load: reported by the await below
+        const fonts = Promise.all(fontsJSON.map((fontJSON, i) => {
+            const where = `fonts[${i}]${fontJSON?.family ? ` ("${fontJSON.family}")` : ''}`;
+            try {
+                if (fontJSON === null || typeof fontJSON !== 'object') throw new Error('must be an object {family, src, weight, style}');
+                return counted(Font.load({ ...fontJSON, src: resolvePath(fontJSON.src, this.#baseUrl) }), fontJSON.src)
+                    .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
+            } catch (error) {
+                failed = true;
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        }));
+        fonts.catch(() => {});
         this.#sprites = await Promise.all(spritesJSON.map((spriteJSON, i) => {
             const where = `sprites[${i}]${spriteJSON?.name ? ` ("${spriteJSON.name}")` : ''}`;
             try {
                 if (spriteJSON?.src !== undefined)
-                    return Sprite.load({ ...spriteJSON, src: resolvePath(spriteJSON.src, this.#baseUrl) })
+                    return counted(Sprite.load({ ...spriteJSON, src: resolvePath(spriteJSON.src, this.#baseUrl) }), spriteJSON.src)
                         .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
                 return Sprite.create(spriteJSON);
             } catch (error) {
+                failed = true;
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
         }));
         checkUniqueNames(this.#sprites.filter((sprite) => sprite.name !== null), 'sprites');
         this.#sounds = await sounds;
         checkUniqueNames(this.#sounds.filter((sound) => sound.name !== null), 'sounds');
+        this.#fonts = await fonts;
+        checkUniqueFonts(this.#fonts, 'Project.load');
         if (json.inputs !== undefined) {
             this.#inputs = Input._checkBindings(json.inputs, 'Project.load: inputs');
             Object.entries(this.#inputs).forEach(([action, codes]) => Input.bind(action, codes));
+        }
+        if (json.touchLayouts !== undefined) {
+            this.#touchLayouts = Project.#checkTouchLayouts(json.touchLayouts, 'Project.load: touchLayouts');
+            Object.entries(this.#touchLayouts).forEach(([name, config]) => Camera.touchLayout(name, config));
         }
         if (json.display !== undefined && json.display !== null) this.#display = { ...Display._checkOptions(json.display, 'Project.load: display') };
 
@@ -731,7 +849,7 @@ class Project {
                 onLeaveBounds: sceneJSON.onLeaveBounds, onFocus: sceneJSON.onFocus, onCancel: sceneJSON.onCancel }, where);
             scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null,
                 pauseMode: sceneJSON.pauseMode ?? 'pause', navigation: sceneJSON.navigation ?? false,
-                firstFocus: sceneJSON.firstFocus ?? null, ...handlers });
+                firstFocus: sceneJSON.firstFocus ?? null, touchControls: sceneJSON.touchControls, ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }
@@ -964,9 +1082,19 @@ class Project {
             throw new Error('Invalid sounds, must be an array of Sound');
         this.#sounds = [...sounds];
     }
+    set fonts(fonts) {
+        if (!Array.isArray(fonts) || !fonts.every((font) => font instanceof Font))
+            throw new Error('Invalid fonts, must be an array of Font');
+        this.#fonts = [...fonts];
+    }
     set inputs(inputs) {
         this.#inputs = Input._checkBindings(inputs, 'Invalid inputs');
     }
+    /** Layouts of touch controls of the project {name: config} (see Camera.touchLayout); Project.load registers them */
+    set touchLayouts(layouts) {
+        this.#touchLayouts = Project.#checkTouchLayouts(layouts, 'Invalid touchLayouts');
+    }
+    get touchLayouts() { return structuredClone(this.#touchLayouts); }
     set display(display) {
         this.#display = display === null ? null : { ...Display._checkOptions(display, 'Invalid display') };
     }
@@ -1005,6 +1133,8 @@ class Project {
     // Getters
     get sprites() { return [...this.#sprites]; }
     get sounds() { return [...this.#sounds]; }
+    /** Fonts of the project (a copy), see Font.load */
+    get fonts() { return [...this.#fonts]; }
     /** Actions of the project and their keys (a copy): {action: [codes]}, bound by Project.load */
     get inputs() { return Object.fromEntries(Object.entries(this.#inputs).map(([action, codes]) => [action, [...codes]])); }
     /** Display settings of the game {mode, background, smoothing} (a copy), null: none. Not applied by the project: give them to Display.fit(canvas, project.display) */

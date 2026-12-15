@@ -142,7 +142,7 @@ No rigid body physics, polygon shape, raycast, isometric map, animated tile, Web
 ## Projects made with JSGEE
 
 ```
-project.json   sprites, sounds, inputs, cameras, scenes, templates and their objects
+project.json   sprites, sounds, inputs, touch layouts, cameras, scenes, templates and their objects
 scripts/       the code of the game: the only code to write
 assets/        images and sounds
 editor.json    folders of the editor tree: do not edit, the game does not read it

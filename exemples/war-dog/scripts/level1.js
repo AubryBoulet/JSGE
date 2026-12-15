@@ -16,5 +16,5 @@ export const { init, enter, leave, update } = createLevel({
         [['enemySmg', -1], ['enemySmg', 1], ['enemyPistol', -1], ['enemyPistol', 1], ['enemyPistol', 1]],
     ],
     next: 'level2',
-    help: (key) => `${key('left')} / ${key('right')}: MOVE\n${key('jump')}: JUMP\n${key('crouch')}: CROUCH\n${key('shoot')}: SHOOT\n${key('knife')}: KNIFE`,
+    help: (key, touch) => touch ? 'STICK: MOVE AND CROUCH\nBUTTONS: JUMP, SHOOT\nSHOOT UP CLOSE: KNIFE' : `${key('left')} / ${key('right')}: MOVE\n${key('jump')}: JUMP\n${key('crouch')}: CROUCH\n${key('shoot')}: SHOOT\n${key('knife')}: KNIFE`,
 });

@@ -1,13 +1,18 @@
 // What the levels share: start and checkpoints, HUD, ambush, end. Each level has its own script (level1.js...) which calls
 // createLevel with its settings. It is not the script of an item of project.json (no handler in it).
 import { Input, Save, Sound, Time } from 'jsge';
-import { reachLevel, openMenu, play, controlName, column } from './common.js';
+import { reachLevel, openMenu, play, controlName, column, touchShown } from './common.js';
 import { run, spawn, levelMusic, setupGame, LIFE } from './game.js';
 import { pauseGame } from './pause.js';
 
 const VIEW = { top: -160, height: 520 };    // The camera can go up to -160
 
 let project;
+
+// The actions on the touch controls of the levels 1 to 3 (touch layout "platform" of project.json): the shots of Jack use
+// the knife by themselves up close (see jack.js)
+const TOUCH_NAMES = { left: 'STICK', right: 'STICK', up: 'STICK UP', down: 'STICK DOWN', crouch: 'STICK DOWN',
+    jump: 'JUMP BUTTON', shoot: 'SHOOT BUTTON', knife: 'SHOOT UP CLOSE', pause: '-' };
 
 /** @returns {object} The handlers of the scene of a level: {init, enter, leave, update}
  * @param {object} level
@@ -20,9 +25,11 @@ let project;
  * @param {string} level.bossMusic - Music of the ambush (null: the same)
  * @param {string} level.warning - Text shown when it starts
  * @param {string} level.next - The level after this one (null: none yet)
- * @param {Function} level.help - Returns the text of the panel at the start
+ * @param {Function} level.help - Returns the text of the panel at the start: help(key, touch), key(action) names its key,
+ *   touch: the touch controls are shown
  * @param {object} level.light - Light option of the camera (the night), null: day
  */
+
 export function createLevel({ title, music, bossMusic = null, warning = 'AMBUSH!', floor, pit, arena, waves, next = null, help, light = null }) {
     let ambush;     // Number of the wave, -1: not started
     let waiting;    // Frames before the next wave, or before the end
@@ -49,7 +56,7 @@ export function createLevel({ title, music, bossMusic = null, warning = 'AMBUSH!
         jack.assign([{ limits: { left: 0, right: arena.right }, steps: [{ ...jack.position }] }], { overwrite: true });
         scene.camera.light = light;
         scene.camera.follow(jack, { deadZone: { width: 60, height: 90 }, lerp: 0.12, bounds: { x: 0, y: VIEW.top, width: arena.right, height: VIEW.height } });
-        scene.get('help').value = help(controlName);
+        scene.get('help').value = touchShown() ? help((action) => TOUCH_NAMES[action], true) : help(controlName);
         say(scene, run.checkpoint ? '' : title, 150);
         levelMusic(music);
         reachLevel(scene.name);

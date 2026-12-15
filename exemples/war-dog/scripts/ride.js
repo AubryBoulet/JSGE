@@ -4,7 +4,7 @@
 // The road is seen from the side with some depth: "feet" is the position y where something touches it, two things meet only
 // when their feet are close (see sameLane).
 import { Input, Time } from 'jsge';
-import { reachLevel, play, controlName, keyName } from './common.js';
+import { reachLevel, play, controlName, keyName, isKey, touchShown } from './common.js';
 import { run, levelMusic, setupGame, LIFE } from './game.js';
 import { finishLevel } from './level.js';
 import { pauseGame } from './pause.js';
@@ -73,8 +73,9 @@ export function createRide({ title, music, length, speed, checkpoints, help: hel
     }
 
     function help() {
+        if (touchShown()) return 'STICK: RIDE\nHOLD THE BUTTON TO SHOOT\nSTAY AWAY FROM THE WRECKS';
         if (Input.gamepads.length) return `LEFT STICK: RIDE\n${controlName('shoot', true)}: HOLD TO SHOOT\nSTAY AWAY FROM THE WRECKS`;
-        const keys = ['up', 'left', 'down', 'right'].map((action) => keyName(Input.keysOf(action).filter((code) => !code.startsWith('Pad')).at(-1) ?? '-')).join(' ');
+        const keys = ['up', 'left', 'down', 'right'].map((action) => keyName(Input.keysOf(action).filter(isKey).at(-1) ?? '-')).join(' ');
         return `RIDE: ${keys} OR ARROWS\n${controlName('shoot')} OR CLICK: HOLD TO SHOOT\nSTAY AWAY FROM THE WRECKS`;
     }
     function say(scene, text, time = 90) {

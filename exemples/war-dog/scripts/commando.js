@@ -4,7 +4,7 @@
 // State (assigns): life, invincible, aim (degrees), cooldown, triple and rapid (shots left of the bonuses, see bonus.js), fromAbove (see hurtJack).
 import { Input } from 'jsge';
 import { run, spawn, hurtJack } from './game.js';
-import { play } from './common.js';
+import { play, touchShown } from './common.js';
 import { useBonuses } from './bonus.js';
 
 const SPEED = 2.3;
@@ -58,7 +58,8 @@ function takeAim(jack, walk, length) {
         return true;
     }
     const mouse = run.scene.camera.cameraMousePosition;
-    if (lastMouse && Math.hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 2 || Input.wasPressed('MouseLeft')) keysOnly = false;
+    // On a touch screen the fingers on the sticks move the "mouse": it never aims there
+    if (!touchShown() && (lastMouse && Math.hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 2 || Input.wasPressed('MouseLeft'))) keysOnly = false;
     lastMouse = { x: mouse.x, y: mouse.y };
     const key = Input.isDown('shoot');
     if (key && Input.wasPressed('shoot')) keysOnly = true;

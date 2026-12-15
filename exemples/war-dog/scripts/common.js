@@ -68,7 +68,7 @@ const defaultControls = {};
 function applySettings() {
     Object.assign(settings, Save.get('settings', {}));
     for (const [action, codes] of Object.entries(project.inputs)) defaultControls[action] = codes;
-    for (const [action, codes] of Object.entries(settings.controls)) if (action in defaultControls) Input.bind(action, codes);
+    for (const [action, codes] of Object.entries(settings.controls)) if (action in defaultControls) bindControl(action, codes);
     for (const group of ['music', 'sfx']) Sound.group(group).volume = settings[group] / 10;
 }
 function saveSettings() {
@@ -83,12 +83,17 @@ export function setVolume(group, value) {
 }
 
 const isPad = (code) => code.startsWith('Pad');
+const isTouch = (code) => code.startsWith('Touch');
+/** A key of the keyboard (not a gamepad button, not a touch control) */
+export const isKey = (code) => !isPad(code) && !isTouch(code);
+/** The touch controls are shown (phone, tablet): the help texts talk about them */
+export const touchShown = () => !!camera?.touchControls?.shown;
 /**
  * Give a key or a gamepad button to an action: it replaces its keys of the same device. An action that had this key
- * takes the old ones in exchange, no action is left without a key.
+ * takes the old ones in exchange, no action is left without a key. The touch controls of the action are kept.
  */
 export function setControl(action, code) {
-    const sameDevice = (other) => isPad(other) === isPad(code);
+    const sameDevice = (other) => isPad(other) === isPad(code) && !isTouch(other);
     const old = Input.keysOf(action).filter(sameDevice);
     for (const other of Object.keys(defaultControls)) {
         const codes = Input.keysOf(other);
@@ -100,8 +105,12 @@ export function setControl(action, code) {
     saveSettings();
 }
 function changeControl(action, codes) {
-    settings.controls[action] = codes;
-    Input.bind(action, codes);
+    settings.controls[action] = codes.filter((code) => !isTouch(code));
+    bindControl(action, settings.controls[action]);
+}
+// The keys of the player and the touch controls of project.json (settings saved before them have none)
+function bindControl(action, codes) {
+    Input.bind(action, [...codes.filter((code) => !isTouch(code)), ...defaultControls[action].filter(isTouch)]);
 }
 export function resetControls() {
     settings.controls = {};
@@ -123,7 +132,7 @@ export function keyName(code) {
 }
 /** First key of an action on the keyboard, or on the gamepad */
 export function controlName(action, pad = false) {
-    const code = Input.keysOf(action)?.find((other) => isPad(other) === pad);
+    const code = Input.keysOf(action)?.find((other) => pad ? isPad(other) : isKey(other));
     return code ? keyName(code) : '-';
 }
 
