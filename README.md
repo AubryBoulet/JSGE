@@ -208,10 +208,12 @@ It holds a page per class with live demos, a first game tutorial and a migration
 | **0.1** | Core engine: particles, basic lighting, cameras, scenes | ✅ Done |
 | **0.2 alpha** | Options API (`create({...})`), tile maps, blocking and gravity, groups and collisions with a spatial grid, camera following, templates and JSON projects, same speed on every screen | ✅ Done |
 | **1.0 beta 1** | Sound, input (keyboard, mouse, touch, gamepads), saves, game clock, screen scaling, menus, scenes over the game, paths and pathfinding, slopes, one-way and moving platforms, collision shapes, lights with shadows, camera effects, parallax | ✅ Current |
-| **Next betas** | Fixes, and improvements on the [known limitations](https://jsgedocumentation.netlify.app/pages/limitations.html) | ⏳ Future |
+| **1.0 beta 2** | Loading progress and fonts in projects, sound speed and position, raycasts and line of sight, fast objects that no longer jump over thin targets, animated, flipped and turned tiles. *JSGEE: export of the game as a web zip* | 🚧 Next |
+| **1.0 beta 3** | Slow motion and slow devices, sharper drawing on high density screens, text field and translations, TypeScript types, tests in Firefox. *JSGEE: export as a desktop application (Windows, Linux)* | ⏳ Future |
+| **1.0 beta 4** | Tiled and Aseprite import, pathfinding around the objects, polygon shapes and slanted walls. *JSGEE: export as an installable web page* | ⏳ Future |
 | **1.0** | Stable version: the API no longer changes | ⏳ Future |
 
-> This roadmap is flexible and may change based on community feedback and contributions.
+> The next betas come from the [known limitations](https://jsgedocumentation.netlify.app/pages/limitations.html) of the engine, and also bring fixes. [JSGEE](https://bobybobe.itch.io/jsgee) is the visual editor. This roadmap has no dates: it is flexible and may change based on community feedback and contributions.
 
 ## ⚠️ Version 1.0 - Beta 1
 

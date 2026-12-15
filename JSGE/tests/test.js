@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save, Gadget, Path } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Font, Input, Light, Time, Save, Gadget, Path } from "../jsge.js";
 import JSGE from "../jsge.js";
 import { Gadget as GadgetModule } from "../classes/gadget.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
@@ -2830,6 +2830,96 @@ await test('touch controls', async () => {
     }
 });
 
+// ---------------------------------------------------------------- Touch layouts, touch controls of the scenes
+await test('touch layouts', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(200, 100, 'touch layouts');
+    const PLATFORM = { controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }] };
+    const TWIN = { opacity: 0.3, controls: [{ type: 'stick' }, { type: 'stick', side: 'right' }] };
+    const kinds = (cam) => cam.touchControls ? cam.touchControls.controls.map((ctl) => ctl.type === 'button' ? ctl.code : ctl.side).join() : 'none';
+    const created = [];
+    try {
+        // Registry
+        Camera.touchLayout('platform', PLATFORM);
+        Camera.touchLayout('twin', TWIN);
+        check('schémas : enregistrés (sans valeurs par défaut)', JSON.stringify(Camera.touchLayouts.platform) === JSON.stringify({ controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }] }) &&
+            Camera.touchLayouts.twin.opacity === 0.3, JSON.stringify(Camera.touchLayouts));
+        check('schémas : valeurs vérifiées', throws(() => Camera.touchLayout('', PLATFORM)).includes('name') &&
+            throws(() => Camera.touchLayout('bad', { controls: [{ type: 'pad' }] })).includes('Camera.touchLayout("bad")') &&
+            throws(() => Camera.create({ canvas: c, touchControls: 'nope' })).includes('no touch layout named "nope"') &&
+            throws(() => Scene.create({ touchControls: 'nope' })).includes('nope') && throws(() => Scene.create({ touchControls: true })).includes('touchControls'));
+        // A camera using a layout by its name
+        const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, touchControls: 'platform' });
+        created.push(cam);
+        check('schémas : caméra par nom', kinds(cam) === 'left,TouchA' && cam.toJSON().touchControls === 'platform');
+        Camera.touchLayout('platform', { controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }, { type: 'button', code: 'TouchB' }] });
+        check('schémas : changé, la caméra suit', kinds(cam) === 'left,TouchA,TouchB');
+        // Scenes: a layout, their own controls, none, the camera's
+        const level = Scene.create({ name: 'level', camera: cam, touchControls: 'twin' });
+        const own = Scene.create({ name: 'own', camera: cam, touchControls: { controls: [{ type: 'button', code: 'TouchX' }] } });
+        const menu = Scene.create({ name: 'menu', camera: cam, touchControls: false });
+        const plain = Scene.create({ name: 'plain', camera: cam });
+        const pause = Scene.create({ name: 'pause', camera: cam, touchControls: false });
+        const hud = Scene.create({ name: 'hud', camera: cam });
+        check('schémas : valeur de la scène', level.touchControls === 'twin' && menu.touchControls === false && plain.touchControls === undefined &&
+            JSON.stringify(own.touchControls) === '{"controls":[{"type":"button","code":"TouchX"}]}');
+        const project = Project.create({ cameras: [cam], scenes: [level, own, menu, plain, pause, hud] });
+        project.goTo('level');
+        check('scènes : goTo prend le schéma de la scène', kinds(cam) === 'left,right' && cam.touchControls.opacity === 0.3);
+        project.goTo('own');
+        check('scènes : contrôles propres à la scène', kinds(cam) === 'TouchX');
+        project.goTo('menu');
+        check('scènes : false, aucun contrôle', cam.touchControls === null);
+        project.goTo('plain');
+        check('scènes : sans touchControls, ceux de la caméra', kinds(cam) === 'left,TouchA,TouchB');
+        project.goTo('level');
+        cam.touchControls.setVisible('right', false);
+        const levelControls = cam.touchControls;
+        project.openScene('hud', { modal: false });
+        check('scènes : ouverte sans touchControls, ceux de la scène dessous restent', cam.touchControls === levelControls);
+        project.openScene('pause');
+        check('scènes : menu pause ouvert par-dessus, false', cam.touchControls === null);
+        project.closeScene('pause');
+        check('scènes : refermé, les mêmes contrôles reviennent (setVisible gardé)', cam.touchControls === levelControls &&
+            cam.touchControls.controls.find((ctl) => ctl.side === 'right').visible === false);
+        project.closeScene('hud');
+        let entered = null;
+        menu.onEnter = () => { entered = cam.touchControls; };
+        project.goTo('menu');
+        check('scènes : changés avant onEnter', entered === null && cam.touchControls === null);
+        menu.touchControls = 'platform';
+        check('scènes : changés en jeu, appliqués au prochain draw', cam.touchControls === null);
+        await sleep(20);
+        project.draw();
+        check('scènes : appliqués au draw', kinds(cam) === 'left,TouchA,TouchB');
+        menu.touchControls = false;
+        // Export and load: the layouts named are exported, the scenes keep their value
+        const json = project.toJSON();
+        check('export : touchLayouts nommés ajoutés, scènes et caméra', JSON.stringify(Object.keys(json.touchLayouts).sort()) === '["platform","twin"]' &&
+            json.cameras[0].touchControls === 'platform' && json.scenes[0].touchControls === 'twin' && json.scenes[2].touchControls === false &&
+            !('touchControls' in json.scenes[3]) && json.scenes[1].touchControls.controls[0].code === 'TouchX', JSON.stringify(json.touchLayouts));
+        json.touchLayouts.twin = { controls: [{ type: 'stick', side: 'right' }] };
+        const loaded = await Project.load(json, { canvas: c });
+        Camera.cameras.filter((other) => other.canvas === c && other !== cam).forEach((other) => created.push(other));
+        const cam2 = loaded.camera(json.cameras[0].name);
+        loaded.goTo('level');
+        check('chargement : schémas enregistrés, scènes', JSON.stringify(Camera.touchLayouts.twin) === '{"controls":[{"type":"stick","side":"right"}]}' &&
+            kinds(cam2) === 'right' && JSON.stringify(loaded.touchLayouts) === JSON.stringify(json.touchLayouts), kinds(cam2));
+        let error = '';
+        try { await Project.load({ format: 'jsge', version: 1, scenes: [{ name: 'x', touchControls: 'gone' }] }, { canvas: c }); } catch (e) { error = e.message; }
+        check('chargement : nom inconnu refusé', error.includes('no touch layout named "gone"'), error);
+        // A layout removed: no controls, warning
+        const warned = await warnings(() => Camera.touchLayout('platform', null));
+        project.goTo('plain');
+        check('schémas : retiré, plus de contrôles', cam.touchControls === null && !('platform' in Camera.touchLayouts));
+        const warned2 = await warnings(() => { project.goTo('level'); project.goTo('plain'); });
+        check('schémas : retiré, avertissement', warned.concat(warned2).some((w) => w.includes('platform')), warned.concat(warned2).join());
+    } finally {
+        Camera.touchLayout('platform', null); Camera.touchLayout('twin', null);
+        Camera.cameras.filter((other) => other.canvas === c).forEach((other) => other.deleteCamera(other));
+    }
+});
+
 await test('gestures', async () => {
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
     const c = makeCanvas(200, 100, 'gestures');
@@ -3081,6 +3171,150 @@ await test('sound', async () => {
     check('son : fichier manquant signalé', failure.includes('sounds[0] ("gone")') && failure.includes('Failed to load sound'), failure);
 });
 
+// ---------------------------------------------------------------- Project.load: loading image and progress
+await test('loading progress', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    // A short WAV file in a data URL (silence)
+    const wav = () => {
+        const count = 800, view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true);
+        view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const sound = wav();
+    const json = { format: 'jsge', version: 1,
+        sprites: [{ name: 'a', src: 'assets/red.png' }, { name: 'b', src: 'assets/red.png' }, { name: 'drawn', dimensions: { width: 2, height: 2 } }],
+        sounds: [{ name: 's', src: sound }] };
+
+    // Calls: the loading image is ready on the first call, before any project file starts loading
+    const order = [], calls = [];
+    const original = Sprite.load;
+    Sprite.load = (...args) => { order.push('sprite'); return original.apply(Sprite, args); };
+    let project;
+    try {
+        project = await Project.load(json, { baseUrl: 'fixtures/project/level.json', loadingImage: 'assets/red.png', onProgress: (p) => {
+            if (calls.length === 0) order.push('start');
+            calls.push({ ...p });
+        } });
+    } finally { Sprite.load = original; }
+    const first = calls[0], last = calls.at(-1);
+    check('progression : image prête au premier appel', first.loaded === 0 && first.file === null && first.image instanceof HTMLImageElement &&
+        first.image.complete && first.image.naturalWidth > 0 && first.image.src.endsWith('/JSGE/tests/fixtures/project/assets/red.png'), first.image?.src);
+    check('progression : image chargée avant les fichiers du projet', order[0] === 'start' && order.filter((o) => o === 'sprite').length === 2, order.join(','));
+    check('progression : un appel par fichier (sprite créé non compté)', calls.length === 4 && calls.every((c) => c.total === 3) &&
+        same(calls.map((c) => c.loaded), [0, 1, 2, 3]) && same(calls.map((c) => c.ratio), [0, 1 / 3, 2 / 3, 1]), JSON.stringify(calls.map((c) => [c.loaded, c.total])));
+    check('progression : file = chemin écrit dans le projet', same(calls.slice(1).map((c) => c.file).sort(), ['assets/red.png', 'assets/red.png', sound].sort()) &&
+        calls.every((c) => c.image === first.image));
+    check('progression : projet chargé', last.ratio === 1 && project.sprite('a').width === 4 && project.sound('s') !== null);
+
+    // From a file: the loading image is relative to the JSON file
+    const fileCalls = [];
+    const lw = await warnings(async () => {
+        const fromFile = await Project.load('fixtures/project/level.json', { canvas: makeCanvas(40, 20, 'progression (fichier)'), loadingImage: 'assets/red.png', onProgress: (p) => fileCalls.push(p) });
+        fromFile.scene('level1').get('play').destroy();
+        fromFile.cameras.forEach((camera) => camera.deleteCamera(camera));
+    });
+    check('progression : fichier JSON, image relative au JSON', fileCalls.length === 2 && fileCalls[0].image?.naturalWidth > 0 && fileCalls[1].ratio === 1 && fileCalls[1].file === 'assets/red.png',
+        JSON.stringify(fileCalls.map((c) => [c.loaded, c.total, c.file])) + lw.join('|'));
+
+    // Without a loading image, without any file
+    const bare = [];
+    await Project.load({ format: 'jsge', version: 1 }, { onProgress: (p) => bare.push(p) });
+    check('progression : sans fichier, un appel ratio 1, image null', bare.length === 1 && bare[0].total === 0 && bare[0].ratio === 1 && bare[0].image === null, JSON.stringify(bare));
+
+    // Missing loading image: warning, the game still loads
+    const missing = [];
+    const mw = await warnings(() => Project.load(json, { baseUrl: 'fixtures/project/level.json', loadingImage: 'assets/nope.png', onProgress: (p) => missing.push(p) }));
+    check('progression : image introuvable -> warning, image null', mw.some((m) => m.includes('loadingImage') && m.includes('nope.png')) && missing.length === 4 &&
+        missing.every((c) => c.image === null), mw.join('|'));
+
+    // An error in onProgress does not stop the loading
+    const errors = [], originalError = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    let survived;
+    try {
+        survived = await Project.load(json, { baseUrl: 'fixtures/project/level.json', onProgress: () => { throw new Error('boom'); } });
+    } finally { console.error = originalError; }
+    check('progression : erreur dans onProgress signalée, chargement continué', survived.sprite('b') !== null && errors.length === 4 && errors[0].includes('onProgress'), errors.join('|'));
+
+    // Failed file: rejected as before, no call after the failure
+    const failing = [];
+    const failure = await rejects(() => Project.load({ format: 'jsge', version: 1, sprites: [{ name: 'gone', src: 'missing.png' }] }, { onProgress: (p) => failing.push(p) }));
+    check('progression : fichier manquant, rejet, pas d\'appel après', failure.includes('sprites[0] ("gone")') && failing.length === 1 && failing[0].loaded === 0, failure);
+
+    // Invalid options
+    check('progression : options invalides refusées', (await rejects(() => Project.load(json, { loadingImage: 3 }))).includes('loadingImage') &&
+        (await rejects(() => Project.load(json, { loadingImage: '' }))).includes('loadingImage') &&
+        (await rejects(() => Project.load(json, { onProgress: 'go' }))).includes('onProgress'));
+});
+
+// ---------------------------------------------------------------- Fonts
+await test('fonts', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const SQUARE = 'fixtures/project/assets/square.ttf'; // "A" is a filled square, 1 em wide, 0.8 em high
+    // Draw "A" at 20px: with the square font, x 0..20, y 2..18 is filled
+    const drawA = (font) => {
+        const c = makeCanvas(30, 20, `police : ${font}`);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 30, 20);
+        ctx.fillStyle = '#f00'; ctx.font = font; ctx.textBaseline = 'alphabetic';
+        ctx.fillText('A', 0, 18);
+        return c;
+    };
+    const square = (c) => [[2, 4], [17, 4], [2, 16], [17, 16], [10, 10]].every(([x, y]) => eq(px(c, x, y), RED));
+
+    // ---- Font.load
+    check('police : pas encore chargée', !square(drawA('20px "JSGE Square 1"')));
+    const font = await Font.load({ family: 'JSGE Square 1', src: SQUARE });
+    check('police : chargée, propriétés', font.family === 'JSGE Square 1' && font.src === SQUARE && font.weight === 'normal' && font.style === 'normal' &&
+        font.face instanceof FontFace && document.fonts.has(font.face));
+    check('police : utilisée par le canvas', square(drawA('20px "JSGE Square 1"')));
+    check('police : toJSON', same(font.toJSON(), { family: 'JSGE Square 1', src: SQUARE, weight: 'normal', style: 'normal' }));
+    const bold = await Font.load({ family: 'JSGE Square 1', src: SQUARE, weight: 'bold', style: 'italic' });
+    check('police : variante grasse / italique', bold.weight === 'bold' && bold.style === 'italic' && square(drawA('italic bold 20px "JSGE Square 1"')));
+    const fw = await warnings(() => Font.load({ family: 'JSGE Square 9', src: SQUARE, size: 3 }));
+    check('police : option inconnue signalée', fw.some((m) => m.includes('"size"')), fw.join('|'));
+    check('police : options invalides refusées', (await rejects(() => Font.load({ src: SQUARE }))).includes('family') &&
+        (await rejects(() => Font.load({ family: 'X' }))).includes('src') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 0 }))).includes('weight') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 'heavy' }))).includes('weight') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 1001 }))).includes('weight') && (await Font.load({ family: 'JSGE Square 8', src: SQUARE, weight: '300' })).weight === '300' &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, style: 'bold' }))).includes('style'));
+    check('police : fichier manquant', (await rejects(() => Font.load({ family: 'X', src: 'fixtures/missing.woff2' }))).includes('Failed to load font fixtures/missing.woff2'));
+
+    // ---- Project.load: loaded with the other files, counted in the progress, path relative to the JSON
+    const json = { format: 'jsge', version: 1, fonts: [{ family: 'JSGE Square 2', src: 'assets/square.ttf' }, { family: 'JSGE Square 2', src: 'assets/square.ttf', weight: 700 }],
+        sprites: [{ name: 'red', src: 'assets/red.png' }] };
+    const calls = [];
+    const project = await Project.load(json, { baseUrl: 'fixtures/project/level.json', onProgress: (p) => calls.push([p.loaded, p.total, p.file]) });
+    check('police : Project.load', project.fonts.length === 2 && project.fonts[0].family === 'JSGE Square 2' && project.fonts[1].weight === 700 &&
+        project.fonts[0].src.endsWith('/JSGE/tests/fixtures/project/assets/square.ttf') && square(drawA('20px "JSGE Square 2"')));
+    check('police : comptée dans la progression', calls.length === 4 && calls.every((c) => c[1] === 3) && calls.filter((c) => c[2] === 'assets/square.ttf').length === 2, JSON.stringify(calls));
+    const out = Project.create({ fonts: project.fonts, sprites: project.sprites, baseUrl: 'fixtures/project/level.json' }).toJSON();
+    check('police : export, chemins relatifs, défauts omis', same(out.fonts, [{ family: 'JSGE Square 2', src: 'assets/square.ttf' }, { family: 'JSGE Square 2', src: 'assets/square.ttf', weight: 700 }]), JSON.stringify(out.fonts));
+    const full = Project.create({ fonts: [font], defaults: true }).toJSON();
+    check('police : export avec defaults', same(full.fonts[0], { family: 'JSGE Square 1', src: full.fonts[0].src, weight: 'normal', style: 'normal' }) &&
+        !('fonts' in Project.create({}).toJSON()) && Array.isArray(Project.create({ defaults: true }).toJSON().fonts));
+
+    // ---- Errors
+    const base = { format: 'jsge', version: 1 };
+    const missing = await rejects(() => Project.load({ ...base, fonts: [{ family: 'Gone', src: 'missing.woff2' }] }));
+    check('police : fichier manquant dans le projet', missing.includes('fonts[0] ("Gone")') && missing.includes('Failed to load font'), missing);
+    check('police : entrée invalide dans le projet', (await rejects(() => Project.load({ ...base, fonts: [3] }))).includes('fonts[0]') &&
+        (await rejects(() => Project.load({ ...base, fonts: {} }))).includes('fonts must be an array'));
+    const twin = await rejects(() => Project.load({ ...base, fonts: [{ family: 'JSGE Square 3', src: SQUARE }, { family: 'JSGE Square 3', src: SQUARE, weight: '400' }] }));
+    check('police : doublon refusé au chargement (normal = 400)', twin.includes('fonts[0] and fonts[1] are the same font'), twin);
+    const dupExport = (() => { try { Project.create({ fonts: [font, font] }).toJSON(); return ''; } catch (e) { return e.message; } })();
+    check('police : doublon refusé à l\'export', dupExport.includes('same font'), dupExport);
+    check('police : Project.create fonts invalide', (() => { try { Project.create({ fonts: ['x'] }); return ''; } catch (e) { return e.message; } })().includes('Font'));
+});
+
 // ---------------------------------------------------------------- Sound groups, fades, music
 await test('sound groups', async () => {
     const wav = (seconds, frequency = 440) => {
@@ -3178,6 +3412,131 @@ await test('sound groups', async () => {
     check('groupes : exportés ("sfx" omis)', !('group' in json.sounds[0]) && json.sounds[1].group === 'music' && theme.toJSON().group === 'music');
     const loaded = await Project.load({ format: 'jsge', version: 1, sounds: [{ name: 'song', src: tone, group: 'music' }], scenes: [] });
     check('groupes : chargés par Project.load', loaded.sound('song').group === 'music');
+});
+
+// ---------------------------------------------------------------- Sound speed, pan, place in the world
+await test('sound speed position', async () => {
+    const wav = (seconds, frequency = 440) => {
+        const rate = 8000, count = Math.round(seconds * rate);
+        const view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+        view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        for (let i = 0; i < count; i++) view.setInt16(44 + i * 2, Math.round(Math.sin(i / rate * frequency * 2 * Math.PI) * 8000), true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const throws = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const near = (a, b, eps = 0.01) => Math.abs(a - b) <= eps;
+    const tone = await Sound.load({ src: wav(2) });
+    // Speed
+    const plain = tone.play();
+    check('vitesse : 1 par défaut, pan 0, pas placée', plain.speed === 1 && plain.pan === 0 && plain.at === null && plain.range === 0 && plain.distanceVolume === 1);
+    plain.stop();
+    const fast = tone.play({ speed: 2 });
+    await sleep(200);
+    const p1 = fast.position;
+    check('vitesse : 2 avance deux fois plus vite', fast.speed === 2 && p1 > 0.3 && p1 < 0.6, p1);
+    fast.speed = 0.5;
+    const p2 = fast.position;
+    await sleep(200);
+    const p3 = fast.position;
+    check('vitesse : changée en cours, repart de sa position', near(p2, p1, 0.06) && p3 - p2 > 0.05 && p3 - p2 < 0.16, `${p1} ${p2} ${p3}`);
+    fast.pause();
+    fast.speed = 3;
+    const pausedAt = fast.position;
+    fast.resume();
+    await sleep(100);
+    check('vitesse : changée en pause, appliquée à la reprise', fast.speed === 3 && fast.position - pausedAt > 0.2, `${pausedAt} ${fast.position}`);
+    fast.stop();
+    const speeds = Array.from({ length: 20 }, () => { const pb = tone.play({ speed: [0.8, 1.2], volume: 0 }); pb.stop(); return pb.speed; });
+    check('vitesse : [min, max] tirée au hasard', speeds.every((v) => v >= 0.8 && v <= 1.2) && new Set(speeds).size > 1, speeds.join());
+    check('vitesse : valeurs vérifiées', (await throws(() => tone.play({ speed: 0 }))).includes('speed') && (await throws(() => tone.play({ speed: 11 }))).includes('speed') &&
+        (await throws(() => tone.play({ speed: [2, 1] }))).includes('speed') && (await throws(() => tone.play({ speed: '2' }))).includes('speed') &&
+        (await throws(() => { plain.speed = 20; })).includes('speed'));
+    // Pan
+    const left = tone.play({ pan: -0.5, volume: 0 });
+    check('pan : option', left.pan === -0.5);
+    left.pan = 1;
+    const later = tone.play({ volume: 0 });
+    later.pan = -1;
+    check('pan : propriété (aussi sur une lecture sans pan au départ)', left.pan === 1 && later.pan === -1 && later.playing);
+    check('pan : valeurs vérifiées', (await throws(() => tone.play({ pan: 2 }))).includes('pan') && (await throws(() => { left.pan = -1.5; })).includes('pan'));
+    left.stop(); later.stop();
+    // Place in the world, listener: the main camera (center 200, 100)
+    const savedCameras = Camera.cameras;
+    const c = makeCanvas(400, 200, 'sound at');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 400, height: 200 }, backgroundColor: '#000' });
+    Camera.cameras = [cam];
+    try {
+        const point = { x: 500, y: 100 };
+        const right = tone.play({ at: point, loop: true });
+        check('position : volume et pan depuis le centre de la caméra', right.at === point && right.range === 600 && near(right.distanceVolume, 0.5) && near(right.pan, 0.5),
+            `${right.distanceVolume} ${right.pan}`);
+        point.x = -100;
+        await frame(cam);
+        check('position : suit le point à chaque frame', near(right.distanceVolume, 0.5) && near(right.pan, -0.5), `${right.distanceVolume} ${right.pan}`);
+        point.x = 900;
+        await frame(cam);
+        check('position : au-delà de la portée, volume 0', right.distanceVolume === 0 && right.pan === 1);
+        cam.scroll.x = 500;
+        await frame(cam);
+        check('position : suit la caméra', near(right.distanceVolume, 1 - 200 / 600) && near(right.pan, 200 / 600), `${right.distanceVolume} ${right.pan}`);
+        cam.scroll.x = 0;
+        Time.pause();
+        point.x = 200;
+        await frame(cam);
+        check('position : mise à jour aussi en pause', right.distanceVolume === 1 && right.pan === 0);
+        Time.resume();
+        check('position : pan en lecture seule', (await throws(() => { right.pan = 0; })).includes('pan'));
+        right.stop();
+        point.x = 500;
+        await frame(cam);
+        check('position : arrêtée, plus mise à jour', right.distanceVolume === 1 && right.ended);
+        // Entity followed (center of its hitbox), range, falloffs
+        const enemy = Entity.create({ sprite: rectSprite(20, 20, 'red'), position: { x: 290, y: 90 } });
+        const step = tone.play({ at: enemy, range: 200, volume: 0 });
+        check('position : entité (centre de la hitbox), range', near(step.distanceVolume, 0.5) && near(step.pan, 0.5), `${step.distanceVolume} ${step.pan}`);
+        enemy.position = { x: 90, y: 90 };
+        await frame(cam);
+        check('position : entité suivie', near(step.distanceVolume, 0.5) && near(step.pan, -0.5), `${step.distanceVolume} ${step.pan}`);
+        step.stop();
+        const quad = tone.play({ at: { x: 500, y: 100 }, falloff: 'quadratic', volume: 0 });
+        const custom = tone.play({ at: { x: 500, y: 100 }, falloff: (distance, range) => distance / range / 10, volume: 0 });
+        check('position : falloff "quadratic" et fonction', near(quad.distanceVolume, 0.25) && near(custom.distanceVolume, 0.05), `${quad.distanceVolume} ${custom.distanceVolume}`);
+        quad.stop(); custom.stop();
+        // Defaults and listener
+        Sound.range = 300; Sound.falloff = 'quadratic';
+        const def = tone.play({ at: { x: 350, y: 100 }, volume: 0 });
+        check('position : Sound.range et Sound.falloff par défaut', def.range === 300 && near(def.distanceVolume, 0.25), def.distanceVolume);
+        Sound.listener = { x: 350, y: 100 };
+        await frame(cam);
+        check('position : Sound.listener', def.distanceVolume === 1 && def.pan === 0);
+        Sound.listener = enemy;
+        await frame(cam);
+        check('position : Sound.listener entité', near(def.distanceVolume, (1 - 250 / 300) ** 2), def.distanceVolume);
+        Sound.listener = null;
+        Camera.cameras = [];
+        await frame(cam);
+        check('position : sans caméra ni listener, entendu au listener', def.distanceVolume === 1 && def.pan === 0 && Sound.listener === null);
+        def.stop();
+        Sound.range = 600; Sound.falloff = 'linear';
+        const warned = await warnings(() => tone.play({ range: 100, volume: 0 }).stop());
+        const errors = [
+            await throws(() => tone.play({ at: { x: 1, y: 1 }, pan: 0 })), await throws(() => tone.play({ at: 'player' })),
+            await throws(() => tone.play({ at: { x: 1, y: 1 }, range: 0 })), await throws(() => tone.play({ at: { x: 1, y: 1 }, falloff: 'log' })),
+            await throws(() => { Sound.listener = { x: 0, y: 0 }; try { tone.play({ at: { x: 250, y: 100 }, falloff: () => NaN }); } finally { Sound.listener = null; } }), await throws(() => { Sound.range = -1; }),
+            await throws(() => { Sound.falloff = 3; }), await throws(() => { Sound.listener = 'cam'; })];
+        const expected = ['pan', 'at', 'range', 'falloff', 'falloff', 'Sound.range', 'Sound.falloff', 'Sound.listener'];
+        check('position : valeurs vérifiées', errors.every((error, i) => error.includes(expected[i])), errors.join(' | '));
+        check('position : range sans at, avertissement', warned.some((w) => w.includes('range')), warned.join());
+    } finally {
+        Sound.listener = null; Sound.range = 600; Sound.falloff = 'linear';
+        Camera.cameras = savedCameras;
+        Sound.stopAll();
+    }
 });
 
 await test('templates', async () => {

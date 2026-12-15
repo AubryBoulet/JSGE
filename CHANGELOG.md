@@ -2,6 +2,15 @@
 
 What changes for the games made with JSGE, version by version. The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) tells how to adapt older code.
 
+## Unreleased (beta 2)
+
+### Added
+
+- **Loading screen**: `Project.load()` takes a `loadingImage`, loaded first, and an `onProgress` function called after each file, to show a progress bar.
+- **Fonts**: `Font.load({ family, src, weight, style })` loads a font file, then its family can be used in the `font` of the texts. A project file can list its `fonts`, loaded by `Project.load()`.
+- **Touch controls per screen**: `Camera.touchLayout(name, config)` names a layout of touch buttons and sticks; a scene gets `touchControls` (a layout name, its own controls, or `false` for none) that replace those of its camera while it is shown (`goTo`, `openScene`). A project file lists its `touchLayouts`.
+- **Sound speed and place**: `play()` takes a `speed` (0.1 to 10, the pitch changes too, or `[min, max]` for a random one), a `pan` (-1 left to 1 right), or `at`: an entity or a point of the world whose sound gets lower with the distance and moves from left to right with its place (`range`, `falloff`). `Sound.listener` tells who hears them, the main camera by default. `speed` and `pan` can be changed while the sound plays.
+
 ## 1.0.0-beta.1.1 (2026-12-13)
 
 ### Changed

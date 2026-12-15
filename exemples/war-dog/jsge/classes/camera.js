@@ -71,7 +71,10 @@ class Camera {
     #lightEngine= false;
     #lightOption = null; // {color, zOrder}: the night made by the light option (see light), null: none
     #frameLights = []; // Light objects drawn during the current frame (given to the light engine)
-    #touchControls = null; // TouchControls drawn over the camera (see touchControls), null: none
+    #touchControls = null; // TouchControls drawn over the camera now (see touchControls), null: none
+    #touchOwn = null;      // Its own controls: null, a layout name or a config (see touchControls)
+    #touchScene;           // Controls of the scene shown in it (Project): undefined: its own, false: none, a name or a config
+    #touchCache = new Map(); // Value (name or config object) -> TouchControls: they keep their state (setVisible) when they come back
     // Effects (see shake, fadeOut, fadeIn, flash): they move on each frame of the camera, also while the game is paused
     #shake = null;          // {intensity, duration, elapsed} (ms), null: no shake
     #shakeOffset = {x: 0, y: 0}; // Offset of the world image in this frame (whole pixels)
@@ -133,7 +136,8 @@ class Camera {
      * @param {boolean} options.backgroundImageZoom - The background image is zoomed with the world, around the center of
      *   the camera (default false: it keeps its size)
      * @param {object} options.light - The night: {color, zOrder} (default null: no night), the Light objects of the scenes are cut in it (see light)
-     * @param {object} options.touchControls - Touch buttons and sticks drawn over the camera: {visible, opacity, controls} (default null, see touchControls)
+     * @param {object|string} options.touchControls - Touch buttons and sticks drawn over the camera: {visible, opacity, controls}
+     *   or the name of a layout (see Camera.touchLayout), default null, see touchControls
      * @param {Function} options.onUpdate - Called on every new frame, before drawing (also while the game is paused, see Time), null: none
      * @param {Function} options.postProcess - Called after the camera has drawn everything: postProcess(camera), null: none
      * @param {Function} options.onMouseMove - Called when the mouse moves over the camera: onMouseMove(cameraMousePosition), null: none
@@ -193,7 +197,7 @@ class Camera {
             zoom: this.#zoom,
             backgroundImageZoom: this.#backgroundImageZoom,
             light: this.light ?? undefined,
-            touchControls: this.#touchControls ? this.#touchControls.toJSON() : undefined,
+            touchControls: typeof this.#touchOwn === 'string' ? this.#touchOwn : this.#touchOwn ? this.#touchCache.get(this.#touchOwn).toJSON() : undefined,
             follow: this.#follow ? {
                 entity: this.#follow.entity.name,
                 deadZone: {...this.#follow.deadZone},
@@ -623,17 +627,76 @@ class Camera {
      * {type: "stick", side: "left" | "right", mode: "floating" (default: appears under the thumb, in the whole camera
      * or in its half with two sticks) | "fixed", anchor, offset, radius, color, visible}. anchor: "bottom-right",
      * "top-left", "center"... the point of the camera the offset {x, y} goes from (toward the inside of the camera).
-     * Get: the TouchControls (visible, opacity, controls, setVisible(id, visible)...), null without controls.
+     * A layout name (see Camera.touchLayout) uses the controls of this layout.
+     * In a Project, a scene with its own touchControls replaces them while it is shown in the camera (see Scene
+     * touchControls): set, they come back when the camera shows a scene without touchControls.
+     * Get: the TouchControls shown now (visible, opacity, controls, setVisible(id, visible)...), null without controls.
      */
     set touchControls(value) {
+        if(value !== null && typeof value !== 'string') TouchControls._check(value, 'Invalid touchControls');
+        else if(typeof value === 'string') TouchControls._checkValue(value, 'Invalid touchControls');
+        if(this.#touchOwn !== null && typeof this.#touchOwn === 'object') this.#touchCache.delete(this.#touchOwn);
+        this.#touchCache.delete(value); // A name set again: from its layout, as new
+        if(value !== null && typeof value === 'object'){ // The config itself is kept: its TouchControls is made now
+            const config = value;
+            value = {}; // A key of its own in the cache
+            this.#touchCache.set(value, new TouchControls(this, config));
+        }
+        this.#touchOwn = value;
+        this.#refreshTouch();
+    }
+    get touchControls() {
+        return this.#touchControls;
+    }
+    /**
+     * Register a named layout of touch controls, used by the cameras and the scenes by its name (touchControls:
+     * "twinStick"). Set again, the cameras and scenes using it get the new controls. A Project registers its touchLayouts.
+     * @param {string} name
+     * @param {object|null} config - {visible, opacity, controls} as camera.touchControls, null: removes the layout
+     */
+    static touchLayout(name, config) {
+        if(typeof name !== 'string' || name === '') throw new Error('Camera.touchLayout: name must be a non empty string');
+        if(config !== null) config = TouchControls._check(config, `Camera.touchLayout("${name}")`);
+        TouchControls._setLayout(name, config);
+        Camera.cameras.forEach((cam) => {
+            cam.#touchCache.delete(name);
+            cam.#refreshTouch();
+        });
+    }
+    /** The registered layouts {name: config} (copies), see Camera.touchLayout */
+    static get touchLayouts() {
+        return Object.fromEntries(TouchControls._layoutNames().map((name) => [name, TouchControls._layout(name)]));
+    }
+    /**
+     * Internal use (Project): the touch controls of the scene shown in the camera. undefined: its own, false: none, a
+     * layout name or a config object (the same object each time: its TouchControls is kept)
+     */
+    _setSceneTouch(value) {
+        if(value === this.#touchScene) return;
+        this.#touchScene = value;
+        this.#refreshTouch();
+    }
+    // The controls shown: the scene's, else its own; made once per value (a layout removed: none, with a warning)
+    #refreshTouch() {
+        const value = this.#touchScene !== undefined ? this.#touchScene : this.#touchOwn;
+        let next = null;
+        if(value !== null && value !== false){
+            next = this.#touchCache.get(value) ?? null;
+            if(!next){
+                const config = typeof value === 'string' ? TouchControls._layout(value) : value;
+                if(config === null) console.warn(`[JSGE] Camera${this.name ? ` "${this.name}"` : ''}: no touch layout named "${value}", no touch controls`);
+                else {
+                    next = new TouchControls(this, config);
+                    this.#touchCache.set(value, next);
+                }
+            }
+        }
+        if(next === this.#touchControls) return;
         if(this.#touchControls){
             this.#touchControls._releaseAll();
             this.#touchControls._hidden();
         }
-        this.#touchControls = value === null ? null : new TouchControls(this, value);
-    }
-    get touchControls() {
-        return this.#touchControls;
+        this.#touchControls = next;
     }
     /** Old way to make the night (see the light option): a new light engine, black, returned to add LightEmitters to it */
     initMaskLightEngine() {
@@ -1170,6 +1233,10 @@ class Camera {
     }
     get scroll() {
         return this.#scroll;
+    }
+    // A child camera (internal use: Sound, the main camera is the first camera that is not a child)
+    get _isChild() {
+        return this.#childCamera;
     }
     get ctx() {
         return this.#ctx;

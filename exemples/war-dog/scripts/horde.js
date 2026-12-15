@@ -2,7 +2,7 @@
 // he changed. Not the rules of level.js: no checkpoint but the waves. Jack: commando.js, the crowd: zombie.js. The room is in
 // project.json. It is not the script of an item of project.json (no handler in it).
 import { Input, Time } from 'jsge';
-import { reachLevel, play, controlName, keyName } from './common.js';
+import { reachLevel, play, controlName, keyName, isKey, touchShown } from './common.js';
 import { run, spawn, levelMusic, setupGame, LIFE } from './game.js';
 import { finishLevel } from './level.js';
 import { pauseGame } from './pause.js';
@@ -80,9 +80,9 @@ export function createHorde({ title, music, night, waves, next: nextLevel = null
     }
 
     function help() {
-        if (Input.gamepads.length) return 'LEFT STICK: WALK\nRIGHT STICK: AIM AND SHOOT';
+        if (Input.gamepads.length || touchShown()) return 'LEFT STICK: WALK\nRIGHT STICK: AIM AND SHOOT';
         // The last key of each direction: the letters, the arrows are the first ones
-        const walk = ['up', 'left', 'down', 'right'].map((action) => keyName(Input.keysOf(action).filter((code) => !code.startsWith('Pad')).at(-1) ?? '-')).join(' ');
+        const walk = ['up', 'left', 'down', 'right'].map((action) => keyName(Input.keysOf(action).filter(isKey).at(-1) ?? '-')).join(' ');
         return `WALK: ${walk} OR ARROWS\nMOUSE: AIM, CLICK: SHOOT\n${controlName('shoot')}: SHOOT STRAIGHT AHEAD`;
     }
     function say(scene, text, time = 90) {

@@ -65,6 +65,9 @@ function checkControl(control, index) {
     return result;
 }
 
+// Named layouts (Camera.touchLayout): name -> checked config, a copy
+const layouts = new Map();
+
 /**
  * Touch controls of a camera (camera.touchControls): round buttons and virtual sticks. Made by the touchControls option
  * of the camera: {visible, opacity, controls: [...]}.
@@ -156,7 +159,31 @@ class TouchControls {
         return json;
     }
 
-    // ---- Internal use (Input, Camera)
+    // ---- Internal use (Input, Camera, Scene, Project)
+    /** Check a config {visible, opacity, controls}: an error naming where it is, a config without the default values */
+    static _check(config, where) {
+        try {
+            return new TouchControls(null, config).toJSON();
+        } catch (error) {
+            throw new Error(`${where}: ${error.message}`);
+        }
+    }
+    /** A value of camera.touchControls / scene.touchControls: a registered layout name or a config (checked) */
+    static _checkValue(value, where) {
+        if (typeof value === 'string') {
+            if (!layouts.has(value)) throw new Error(`${where}: no touch layout named "${value}" (see Camera.touchLayout)`);
+            return value;
+        }
+        return TouchControls._check(value, where);
+    }
+    /** Named layouts (Camera.touchLayout) */
+    static _setLayout(name, config) {
+        if (config === null) return layouts.delete(name);
+        layouts.set(name, config);
+        return true;
+    }
+    static _layout(name) { return layouts.has(name) ? structuredClone(layouts.get(name)) : null; }
+    static _layoutNames() { return [...layouts.keys()]; }
     get _shown() {
         return this.#visible === 'always' || (this.#visible === 'auto' && Input._touchScreen);
     }

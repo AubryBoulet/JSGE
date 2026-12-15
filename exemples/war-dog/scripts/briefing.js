@@ -3,7 +3,7 @@
 // next one. The bubbles and the portrait are in project.json, the static over the picture is drawn here.
 import { GameElement, Input, Sound, Sprite } from 'jsge';
 import { newRun, run } from './game.js';
-import { goTo, play, isLeaving, keyName } from './common.js';
+import { goTo, play, isLeaving, keyName, touchShown } from './common.js';
 
 const COMMANDER = 'commander', JACK = 'jack';
 const KRALL = 'krall';          // He talks in the bubble of the commander, in red
@@ -104,7 +104,7 @@ const CALLS = {
 const BRIGHT = '#8dffba', DIM = '#2c6b47';
 const RED = '#ff7a5e', DARK_RED = '#6b2c22';
 const NEXT = ['Space', 'Enter', 'NumpadEnter', 'PadSouth', 'MouseLeft'];
-const SKIP = ['Escape', 'PadEast', 'PadStart'];
+const SKIP = ['Escape', 'PadEast', 'PadStart', 'TouchSkip']; // TouchSkip: button of the touch layout "dialog"
 const BLIP_FRAMES = 4;  // A blip every 4 frames: one letter out of two
 const CALL_FRAMES = 70; // The radio rings before the first line
 const SWITCH_FRAMES = 18; // Static while the picture goes from one speaker to the other
@@ -180,7 +180,7 @@ export function update(scene) {
     if (switching > 0) switching--;
     drawPicture(project.sprite(shown));
     const pad = Input.gamepads.length > 0;
-    const hint = `[${pad ? keyName('PadSouth') : 'SPACE'}] NEXT\u00a0\u00a0\u00a0\u00a0[${pad ? keyName('PadEast') : 'ESC'}] SKIP`;
+    const hint = touchShown() && !pad ? '[TAP] NEXT' : `[${pad ? keyName('PadSouth') : 'SPACE'}] NEXT\u00a0\u00a0\u00a0\u00a0[${pad ? keyName('PadEast') : 'ESC'}] SKIP`;
     if (scene.get('hint').value !== hint) scene.get('hint').value = hint;
     if (isLeaving()) return;
 
