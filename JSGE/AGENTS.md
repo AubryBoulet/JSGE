@@ -123,6 +123,8 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Sounds**: browsers stay silent until the first click or key. The engine handles it: call `play()` normally.
 
+**Touch controls per screen**: name the layouts once with `Camera.touchLayout("twinStick", { controls: [...] })` (or `touchLayouts` in `project.json`), then give each scene `touchControls: "twinStick"`, its own `{ controls }`, or `false` for none; without it, the scene uses the controls of its camera. `goTo()` and `openScene()` switch them: do not show and hide controls by script for that.
+
 **Sound speed and place**: `play({ speed: [0.9, 1.1] })` changes the speed and the pitch (a random one between min and max), `play({ pan: -1 })` plays on the left, `play({ at: enemy })` follows the enemy: pan and volume from the center of the main camera (`Sound.listener` to change it), silent beyond `range` (default 600 pixels).
 
 ## Already in the engine, do not write it again

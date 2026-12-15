@@ -18,6 +18,7 @@ import { ParticleEmitter } from "./particleEmitter.js";
 import { TileMap } from "./tileMap.js";
 import { Path } from "./path.js";
 import { Gadget } from "./gadget.js";
+import { TouchControls } from "./touchControls.js";
 import { Time } from "./time.js";
 import { leaveMenu } from "./navigation.js";
 import { checkOptions, applyOptions, setTemplate } from "./options.js";
@@ -244,6 +245,7 @@ class Project {
     #sounds = [];
     #fonts = [];
     #inputs = {}; // Actions and their keys {action: [codes]}, bound by Project.load (see Input.bind)
+    #touchLayouts = {}; // Named layouts of touch controls {name: config}, registered by Project.load (see Camera.touchLayout)
     #display = null; // Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
     #cameras = [];
     #scenes = [];
@@ -268,6 +270,8 @@ class Project {
      * @param {Sound[]} options.sounds - Sounds to export (see Sound.load)
      * @param {Font[]} options.fonts - Fonts to export (see Font.load)
      * @param {object} options.inputs - Actions and their keys {action: [codes]} to export (see Input.bind)
+     * @param {object} options.touchLayouts - Layouts of touch controls {name: {visible, opacity, controls}} to export (see
+     *   Camera.touchLayout; the layouts named by the cameras and the scenes are added automatically)
      * @param {object|null} options.display - Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
      * @param {Scene[]} options.scenes - Scenes to export (their cameras are added automatically)
@@ -280,12 +284,12 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'sounds', 'fonts', 'inputs', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'sounds', 'fonts', 'inputs', 'touchLayouts', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
      * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, fonts, cameras and scenes.
-     * Its actions (inputs) are bound (Input.bind).
+     * Its actions (inputs) are bound (Input.bind), its touchLayouts registered (Camera.touchLayout).
      * @param {string|object} source - URL of the JSON file, or the parsed JSON object
      * @param {object} options
      * @param {HTMLCanvasElement|object} options.canvas - Canvas of the cameras, or {cameraName: canvas} (child cameras use their parent canvas)
@@ -334,7 +338,7 @@ class Project {
     }
 
     /**
-     * Export the project: {format, version, startScene, sprites, sounds, fonts, inputs, display, cameras, scenes}, ready for JSON.stringify
+     * Export the project: {format, version, startScene, sprites, sounds, fonts, inputs, touchLayouts, display, cameras, scenes}, ready for JSON.stringify
      * (sounds, fonts and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
      * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
@@ -422,6 +426,12 @@ class Project {
                 return fontJSON;
             });
             if (Object.keys(this.#inputs).length || !blanks) json.inputs = this.inputs;
+            // The layouts given, and the ones named by the cameras and the scenes exported
+            const layouts = this.touchLayouts;
+            [...camerasJSON, ...scenesJSON].forEach(({ touchControls }) => {
+                if (typeof touchControls === 'string' && !layouts[touchControls] && Camera.touchLayouts[touchControls]) layouts[touchControls] = Camera.touchLayouts[touchControls];
+            });
+            if (Object.keys(layouts).length || !blanks) json.touchLayouts = layouts;
             if (this.#display) json.display = this.display;
             return Object.assign(json, { cameras: camerasJSON, scenes: scenesJSON });
         } finally {
@@ -474,6 +484,7 @@ class Project {
         if (previous) this.#silence(previous);
         previous?._leave(target);
         this.#currentScene = target;
+        this.#applyTouch();
         target._enter(previous === target ? null : previous);
         return target;
     }
@@ -516,6 +527,7 @@ class Project {
         if (paused) Time.pause();
         target._navigation.frameId = -Infinity; // The menu opens: its firstFocus is selected
         this.#openScenes.push({ scene: target, modal, hidePrevious, paused });
+        this.#applyTouch();
         target._enter(under);
         return target;
     }
@@ -541,6 +553,7 @@ class Project {
      */
     draw() {
         if (!this.#currentScene) throw new Error('Project.draw: no current scene, call goTo() first');
+        this.#applyTouch(); // A scene touchControls changed while shown
         const shown = [{ scene: this.#currentScene, modal: false }];
         this.#openScenes.forEach((open, i) => {
             if (!this.#openScenes[i + 1]?.hidePrevious) return shown.push(open);
@@ -600,8 +613,23 @@ class Project {
             const { scene, paused } = this.#openScenes.pop();
             this.#silence(scene);
             if (paused) Time.resume();
+            this.#applyTouch();
             scene._leave(next ?? this.#openScenes.at(-1)?.scene ?? this.#currentScene);
         }
+    }
+    // The touch controls of each camera: those of the last scene shown in it having touchControls (open scenes from the
+    // top, then the current scene), else its own (see Scene touchControls)
+    #applyTouch() {
+        const shown = [this.#currentScene, ...this.#openScenes.map(({ scene }) => scene)].filter(Boolean).reverse();
+        const cameras = new Set([...this.#cameras, ...this.#scenes.map((scene) => scene.camera).filter(Boolean)]);
+        cameras.forEach((cam) => cam._setSceneTouch(shown.find((scene) => scene.camera === cam && scene._touchControls !== undefined)?._touchControls));
+    }
+    static #checkTouchLayouts(layouts, where) {
+        if (!layouts || typeof layouts !== 'object' || Array.isArray(layouts)) throw new Error(`${where} must be an object {name: {visible, opacity, controls}}`);
+        return Object.fromEntries(Object.entries(layouts).map(([name, config]) => {
+            if (name === '') throw new Error(`${where}: a layout name cannot be empty`);
+            return [name, TouchControls._check(config, `${where}.${name}`)];
+        }));
     }
 
     // Private methods
@@ -731,6 +759,10 @@ class Project {
             this.#inputs = Input._checkBindings(json.inputs, 'Project.load: inputs');
             Object.entries(this.#inputs).forEach(([action, codes]) => Input.bind(action, codes));
         }
+        if (json.touchLayouts !== undefined) {
+            this.#touchLayouts = Project.#checkTouchLayouts(json.touchLayouts, 'Project.load: touchLayouts');
+            Object.entries(this.#touchLayouts).forEach(([name, config]) => Camera.touchLayout(name, config));
+        }
         if (json.display !== undefined && json.display !== null) this.#display = { ...Display._checkOptions(json.display, 'Project.load: display') };
 
         // Cameras: a parent must be created before its children
@@ -817,7 +849,7 @@ class Project {
                 onLeaveBounds: sceneJSON.onLeaveBounds, onFocus: sceneJSON.onFocus, onCancel: sceneJSON.onCancel }, where);
             scene = Scene.create({ name: sceneJSON.name ?? null, camera, script: sceneJSON.script ?? null, bounds: sceneJSON.bounds ?? null,
                 pauseMode: sceneJSON.pauseMode ?? 'pause', navigation: sceneJSON.navigation ?? false,
-                firstFocus: sceneJSON.firstFocus ?? null, ...handlers });
+                firstFocus: sceneJSON.firstFocus ?? null, touchControls: sceneJSON.touchControls, ...handlers });
         } catch (error) {
             throw new Error(`Project.load: ${where}: ${error.message}`);
         }
@@ -1058,6 +1090,11 @@ class Project {
     set inputs(inputs) {
         this.#inputs = Input._checkBindings(inputs, 'Invalid inputs');
     }
+    /** Layouts of touch controls of the project {name: config} (see Camera.touchLayout); Project.load registers them */
+    set touchLayouts(layouts) {
+        this.#touchLayouts = Project.#checkTouchLayouts(layouts, 'Invalid touchLayouts');
+    }
+    get touchLayouts() { return structuredClone(this.#touchLayouts); }
     set display(display) {
         this.#display = display === null ? null : { ...Display._checkOptions(display, 'Invalid display') };
     }

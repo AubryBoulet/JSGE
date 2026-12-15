@@ -9,6 +9,7 @@ import { FrameStats } from "./frameStats.js";
 import { Time } from "./time.js";
 import { Gadget } from "./gadget.js";
 import { navigationState } from "./navigation.js";
+import { TouchControls } from "./touchControls.js";
 
 function checkCallback(callback, name){
     if(callback !== null && typeof callback !== 'function')
@@ -31,6 +32,7 @@ class Scene {
     #pauseMode = 'pause'; // 'pause': its objects stop while the game is paused (Time.pause), 'always': they keep running
     #navigation = false; // Its gadgets are selected with the keyboard and the gamepads
     #firstFocus = null; // Name of the gadget selected when the scene opens
+    #touchControls;     // undefined: the controls of its camera, false: none, a layout name or a config (see touchControls)
     #onFocus = null;
     #onCancel = null;
     _navigation = navigationState(); // Selected gadget (internal use: navigation.js)
@@ -68,12 +70,15 @@ class Scene {
      *   to play a sound: onFocus(gadget, scene) (default null)
      * @param {Function} options.onCancel - Called when Escape or the right button of a gamepad (PadEast) is pressed in the
      *   menu, e.g. to close it: onCancel(scene) (default null)
+     * @param {object|string|boolean} options.touchControls - Touch controls of its camera while the scene is shown by a
+     *   Project: the name of a layout (see Camera.touchLayout), {visible, opacity, controls} (see Camera touchControls)
+     *   or false: none (default undefined: the controls of the camera)
      * @returns {Scene}
      */
     static create(options){
         options = checkOptions(options, 'Scene');
         return applyOptions(new Scene(), options, ['name', 'camera', 'script', 'bounds', 'pauseMode', 'onEnter', 'onLeave', 'onUpdate', 'onLeaveBounds',
-            'navigation', 'firstFocus', 'onFocus', 'onCancel'], 'Scene');
+            'navigation', 'firstFocus', 'onFocus', 'onCancel', 'touchControls'], 'Scene');
     }
     /**
      * Get the first object of the scene having this name
@@ -96,7 +101,8 @@ class Scene {
     }
     /**
      * Export the scene: its name and its objects, each one with its type and zOrder:
-     * {name, camera, script, bounds, pauseMode, navigation, firstFocus, objects:[{type, zOrder, ...object.toJSON()}]}, camera being the camera name.
+     * {name, camera, script, bounds, pauseMode, navigation, firstFocus, touchControls, objects:[{type, zOrder, ...object.toJSON()}]},
+     * camera being the camera name, touchControls only when the scene has some (see touchControls).
      * The callbacks (onEnter...) are not exported here, they are handled by Project.
      * Objects that cannot be exported (no toJSON / jsonType) are skipped with a warning.
      * @returns {object}
@@ -111,8 +117,11 @@ class Scene {
             }
             objects.push({type, zOrder, ...el.toJSON()});
         });
-        return {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, pauseMode: this.#pauseMode,
-            navigation: this.#navigation, firstFocus: this.#firstFocus, objects};
+        const json = {name: this.name, camera: this.#camera?.name ?? null, script: this.#script, bounds: this.bounds, pauseMode: this.#pauseMode,
+            navigation: this.#navigation, firstFocus: this.#firstFocus};
+        if(this.#touchControls !== undefined) json.touchControls = this.touchControls;
+        json.objects = objects;
+        return json;
     }
     add(elem,zOrder=0){
         if(this.#elements.some((el)=>el.el === elem)){
@@ -249,6 +258,22 @@ class Scene {
         this.#firstFocus = name;
     }
     get firstFocus(){ return this.#firstFocus; }
+    /**
+     * Touch controls of its camera while a Project shows the scene (goTo, openScene: the last scene opened in a camera
+     * wins): the name of a layout (see Camera.touchLayout), a config {visible, opacity, controls} or false (none).
+     * undefined (default): the controls of the camera. Set while shown: changed at the next project.draw(). The controls
+     * shown are camera.touchControls (setVisible...).
+     */
+    set touchControls(value){
+        if(value !== undefined && value !== false) value = TouchControls._checkValue(value, 'Invalid scene touchControls');
+        this.#touchControls = value;
+    }
+    get touchControls(){
+        const value = this.#touchControls;
+        return value !== null && typeof value === 'object' ? structuredClone(value) : value;
+    }
+    // The value itself, the same object each time (internal use: Project, the cameras keep its controls by it)
+    get _touchControls(){ return this.#touchControls; }
     /** Gadget selected in the menu, null: none (no navigation, or not drawn yet). Set it to select another gadget of the scene */
     get focused(){ return this._navigation.focused; }
     set focused(gadget){

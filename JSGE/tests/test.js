@@ -2830,6 +2830,96 @@ await test('touch controls', async () => {
     }
 });
 
+// ---------------------------------------------------------------- Touch layouts, touch controls of the scenes
+await test('touch layouts', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(200, 100, 'touch layouts');
+    const PLATFORM = { controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }] };
+    const TWIN = { opacity: 0.3, controls: [{ type: 'stick' }, { type: 'stick', side: 'right' }] };
+    const kinds = (cam) => cam.touchControls ? cam.touchControls.controls.map((ctl) => ctl.type === 'button' ? ctl.code : ctl.side).join() : 'none';
+    const created = [];
+    try {
+        // Registry
+        Camera.touchLayout('platform', PLATFORM);
+        Camera.touchLayout('twin', TWIN);
+        check('schémas : enregistrés (sans valeurs par défaut)', JSON.stringify(Camera.touchLayouts.platform) === JSON.stringify({ controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }] }) &&
+            Camera.touchLayouts.twin.opacity === 0.3, JSON.stringify(Camera.touchLayouts));
+        check('schémas : valeurs vérifiées', throws(() => Camera.touchLayout('', PLATFORM)).includes('name') &&
+            throws(() => Camera.touchLayout('bad', { controls: [{ type: 'pad' }] })).includes('Camera.touchLayout("bad")') &&
+            throws(() => Camera.create({ canvas: c, touchControls: 'nope' })).includes('no touch layout named "nope"') &&
+            throws(() => Scene.create({ touchControls: 'nope' })).includes('nope') && throws(() => Scene.create({ touchControls: true })).includes('touchControls'));
+        // A camera using a layout by its name
+        const cam = Camera.create({ canvas: c, dimensions: { width: 200, height: 100 }, touchControls: 'platform' });
+        created.push(cam);
+        check('schémas : caméra par nom', kinds(cam) === 'left,TouchA' && cam.toJSON().touchControls === 'platform');
+        Camera.touchLayout('platform', { controls: [{ type: 'stick' }, { type: 'button', code: 'TouchA' }, { type: 'button', code: 'TouchB' }] });
+        check('schémas : changé, la caméra suit', kinds(cam) === 'left,TouchA,TouchB');
+        // Scenes: a layout, their own controls, none, the camera's
+        const level = Scene.create({ name: 'level', camera: cam, touchControls: 'twin' });
+        const own = Scene.create({ name: 'own', camera: cam, touchControls: { controls: [{ type: 'button', code: 'TouchX' }] } });
+        const menu = Scene.create({ name: 'menu', camera: cam, touchControls: false });
+        const plain = Scene.create({ name: 'plain', camera: cam });
+        const pause = Scene.create({ name: 'pause', camera: cam, touchControls: false });
+        const hud = Scene.create({ name: 'hud', camera: cam });
+        check('schémas : valeur de la scène', level.touchControls === 'twin' && menu.touchControls === false && plain.touchControls === undefined &&
+            JSON.stringify(own.touchControls) === '{"controls":[{"type":"button","code":"TouchX"}]}');
+        const project = Project.create({ cameras: [cam], scenes: [level, own, menu, plain, pause, hud] });
+        project.goTo('level');
+        check('scènes : goTo prend le schéma de la scène', kinds(cam) === 'left,right' && cam.touchControls.opacity === 0.3);
+        project.goTo('own');
+        check('scènes : contrôles propres à la scène', kinds(cam) === 'TouchX');
+        project.goTo('menu');
+        check('scènes : false, aucun contrôle', cam.touchControls === null);
+        project.goTo('plain');
+        check('scènes : sans touchControls, ceux de la caméra', kinds(cam) === 'left,TouchA,TouchB');
+        project.goTo('level');
+        cam.touchControls.setVisible('right', false);
+        const levelControls = cam.touchControls;
+        project.openScene('hud', { modal: false });
+        check('scènes : ouverte sans touchControls, ceux de la scène dessous restent', cam.touchControls === levelControls);
+        project.openScene('pause');
+        check('scènes : menu pause ouvert par-dessus, false', cam.touchControls === null);
+        project.closeScene('pause');
+        check('scènes : refermé, les mêmes contrôles reviennent (setVisible gardé)', cam.touchControls === levelControls &&
+            cam.touchControls.controls.find((ctl) => ctl.side === 'right').visible === false);
+        project.closeScene('hud');
+        let entered = null;
+        menu.onEnter = () => { entered = cam.touchControls; };
+        project.goTo('menu');
+        check('scènes : changés avant onEnter', entered === null && cam.touchControls === null);
+        menu.touchControls = 'platform';
+        check('scènes : changés en jeu, appliqués au prochain draw', cam.touchControls === null);
+        await sleep(20);
+        project.draw();
+        check('scènes : appliqués au draw', kinds(cam) === 'left,TouchA,TouchB');
+        menu.touchControls = false;
+        // Export and load: the layouts named are exported, the scenes keep their value
+        const json = project.toJSON();
+        check('export : touchLayouts nommés ajoutés, scènes et caméra', JSON.stringify(Object.keys(json.touchLayouts).sort()) === '["platform","twin"]' &&
+            json.cameras[0].touchControls === 'platform' && json.scenes[0].touchControls === 'twin' && json.scenes[2].touchControls === false &&
+            !('touchControls' in json.scenes[3]) && json.scenes[1].touchControls.controls[0].code === 'TouchX', JSON.stringify(json.touchLayouts));
+        json.touchLayouts.twin = { controls: [{ type: 'stick', side: 'right' }] };
+        const loaded = await Project.load(json, { canvas: c });
+        Camera.cameras.filter((other) => other.canvas === c && other !== cam).forEach((other) => created.push(other));
+        const cam2 = loaded.camera(json.cameras[0].name);
+        loaded.goTo('level');
+        check('chargement : schémas enregistrés, scènes', JSON.stringify(Camera.touchLayouts.twin) === '{"controls":[{"type":"stick","side":"right"}]}' &&
+            kinds(cam2) === 'right' && JSON.stringify(loaded.touchLayouts) === JSON.stringify(json.touchLayouts), kinds(cam2));
+        let error = '';
+        try { await Project.load({ format: 'jsge', version: 1, scenes: [{ name: 'x', touchControls: 'gone' }] }, { canvas: c }); } catch (e) { error = e.message; }
+        check('chargement : nom inconnu refusé', error.includes('no touch layout named "gone"'), error);
+        // A layout removed: no controls, warning
+        const warned = await warnings(() => Camera.touchLayout('platform', null));
+        project.goTo('plain');
+        check('schémas : retiré, plus de contrôles', cam.touchControls === null && !('platform' in Camera.touchLayouts));
+        const warned2 = await warnings(() => { project.goTo('level'); project.goTo('plain'); });
+        check('schémas : retiré, avertissement', warned.concat(warned2).some((w) => w.includes('platform')), warned.concat(warned2).join());
+    } finally {
+        Camera.touchLayout('platform', null); Camera.touchLayout('twin', null);
+        Camera.cameras.filter((other) => other.canvas === c).forEach((other) => other.deleteCamera(other));
+    }
+});
+
 await test('gestures', async () => {
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
     const c = makeCanvas(200, 100, 'gestures');
