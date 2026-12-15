@@ -7,6 +7,7 @@ What changes for the games made with JSGE, version by version. The [migration gu
 ### Added
 
 - **Loading screen**: `Project.load()` takes a `loadingImage`, loaded first, and an `onProgress` function called after each file, to show a progress bar.
+- **Fonts**: `Font.load({ family, src, weight, style })` loads a font file, then its family can be used in the `font` of the texts. A project file can list its `fonts`, loaded by `Project.load()`.
 
 ## 1.0.0-beta.1.1 (2026-12-13)
 

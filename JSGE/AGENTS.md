@@ -119,6 +119,8 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Loading screen**: `Project.load(url, { loadingImage, onProgress })`: `loadingImage` is loaded first, then `onProgress({ loaded, total, ratio, file, image })` is called after each file. The engine draws nothing: draw the image and the bar yourself.
 
+**Fonts**: a font file is loaded with `await Font.load({ family: "Pixel", src: "assets/pixel.woff2" })` (or the `fonts` list of a project file), then used as `font: "16px Pixel"`. Load it before drawing the texts.
+
 **Sounds**: browsers stay silent until the first click or key. The engine handles it: call `play()` normally.
 
 ## Already in the engine, do not write it again

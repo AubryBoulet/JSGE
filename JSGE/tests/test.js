@@ -1,4 +1,4 @@
-import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Input, Light, Time, Save, Gadget, Path } from "../jsge.js";
+import { Camera, Sprite, Entity, Button, TextArea, Transition, Scene, GameElement, ParticleEmitter, Text, Project, TileMap, Sound, Font, Input, Light, Time, Save, Gadget, Path } from "../jsge.js";
 import JSGE from "../jsge.js";
 import { Gadget as GadgetModule } from "../classes/gadget.js";
 import { SpatialGrid } from "../classes/spatialGrid.js";
@@ -3161,6 +3161,68 @@ await test('loading progress', async () => {
     check('progression : options invalides refusées', (await rejects(() => Project.load(json, { loadingImage: 3 }))).includes('loadingImage') &&
         (await rejects(() => Project.load(json, { loadingImage: '' }))).includes('loadingImage') &&
         (await rejects(() => Project.load(json, { onProgress: 'go' }))).includes('onProgress'));
+});
+
+// ---------------------------------------------------------------- Fonts
+await test('fonts', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const SQUARE = 'fixtures/project/assets/square.ttf'; // "A" is a filled square, 1 em wide, 0.8 em high
+    // Draw "A" at 20px: with the square font, x 0..20, y 2..18 is filled
+    const drawA = (font) => {
+        const c = makeCanvas(30, 20, `police : ${font}`);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 30, 20);
+        ctx.fillStyle = '#f00'; ctx.font = font; ctx.textBaseline = 'alphabetic';
+        ctx.fillText('A', 0, 18);
+        return c;
+    };
+    const square = (c) => [[2, 4], [17, 4], [2, 16], [17, 16], [10, 10]].every(([x, y]) => eq(px(c, x, y), RED));
+
+    // ---- Font.load
+    check('police : pas encore chargée', !square(drawA('20px "JSGE Square 1"')));
+    const font = await Font.load({ family: 'JSGE Square 1', src: SQUARE });
+    check('police : chargée, propriétés', font.family === 'JSGE Square 1' && font.src === SQUARE && font.weight === 'normal' && font.style === 'normal' &&
+        font.face instanceof FontFace && document.fonts.has(font.face));
+    check('police : utilisée par le canvas', square(drawA('20px "JSGE Square 1"')));
+    check('police : toJSON', same(font.toJSON(), { family: 'JSGE Square 1', src: SQUARE, weight: 'normal', style: 'normal' }));
+    const bold = await Font.load({ family: 'JSGE Square 1', src: SQUARE, weight: 'bold', style: 'italic' });
+    check('police : variante grasse / italique', bold.weight === 'bold' && bold.style === 'italic' && square(drawA('italic bold 20px "JSGE Square 1"')));
+    const fw = await warnings(() => Font.load({ family: 'JSGE Square 9', src: SQUARE, size: 3 }));
+    check('police : option inconnue signalée', fw.some((m) => m.includes('"size"')), fw.join('|'));
+    check('police : options invalides refusées', (await rejects(() => Font.load({ src: SQUARE }))).includes('family') &&
+        (await rejects(() => Font.load({ family: 'X' }))).includes('src') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 0 }))).includes('weight') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 'heavy' }))).includes('weight') &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, weight: 1001 }))).includes('weight') && (await Font.load({ family: 'JSGE Square 8', src: SQUARE, weight: '300' })).weight === '300' &&
+        (await rejects(() => Font.load({ family: 'X', src: SQUARE, style: 'bold' }))).includes('style'));
+    check('police : fichier manquant', (await rejects(() => Font.load({ family: 'X', src: 'fixtures/missing.woff2' }))).includes('Failed to load font fixtures/missing.woff2'));
+
+    // ---- Project.load: loaded with the other files, counted in the progress, path relative to the JSON
+    const json = { format: 'jsge', version: 1, fonts: [{ family: 'JSGE Square 2', src: 'assets/square.ttf' }, { family: 'JSGE Square 2', src: 'assets/square.ttf', weight: 700 }],
+        sprites: [{ name: 'red', src: 'assets/red.png' }] };
+    const calls = [];
+    const project = await Project.load(json, { baseUrl: 'fixtures/project/level.json', onProgress: (p) => calls.push([p.loaded, p.total, p.file]) });
+    check('police : Project.load', project.fonts.length === 2 && project.fonts[0].family === 'JSGE Square 2' && project.fonts[1].weight === 700 &&
+        project.fonts[0].src.endsWith('/JSGE/tests/fixtures/project/assets/square.ttf') && square(drawA('20px "JSGE Square 2"')));
+    check('police : comptée dans la progression', calls.length === 4 && calls.every((c) => c[1] === 3) && calls.filter((c) => c[2] === 'assets/square.ttf').length === 2, JSON.stringify(calls));
+    const out = Project.create({ fonts: project.fonts, sprites: project.sprites, baseUrl: 'fixtures/project/level.json' }).toJSON();
+    check('police : export, chemins relatifs, défauts omis', same(out.fonts, [{ family: 'JSGE Square 2', src: 'assets/square.ttf' }, { family: 'JSGE Square 2', src: 'assets/square.ttf', weight: 700 }]), JSON.stringify(out.fonts));
+    const full = Project.create({ fonts: [font], defaults: true }).toJSON();
+    check('police : export avec defaults', same(full.fonts[0], { family: 'JSGE Square 1', src: full.fonts[0].src, weight: 'normal', style: 'normal' }) &&
+        !('fonts' in Project.create({}).toJSON()) && Array.isArray(Project.create({ defaults: true }).toJSON().fonts));
+
+    // ---- Errors
+    const base = { format: 'jsge', version: 1 };
+    const missing = await rejects(() => Project.load({ ...base, fonts: [{ family: 'Gone', src: 'missing.woff2' }] }));
+    check('police : fichier manquant dans le projet', missing.includes('fonts[0] ("Gone")') && missing.includes('Failed to load font'), missing);
+    check('police : entrée invalide dans le projet', (await rejects(() => Project.load({ ...base, fonts: [3] }))).includes('fonts[0]') &&
+        (await rejects(() => Project.load({ ...base, fonts: {} }))).includes('fonts must be an array'));
+    const twin = await rejects(() => Project.load({ ...base, fonts: [{ family: 'JSGE Square 3', src: SQUARE }, { family: 'JSGE Square 3', src: SQUARE, weight: '400' }] }));
+    check('police : doublon refusé au chargement (normal = 400)', twin.includes('fonts[0] and fonts[1] are the same font'), twin);
+    const dupExport = (() => { try { Project.create({ fonts: [font, font] }).toJSON(); return ''; } catch (e) { return e.message; } })();
+    check('police : doublon refusé à l\'export', dupExport.includes('same font'), dupExport);
+    check('police : Project.create fonts invalide', (() => { try { Project.create({ fonts: ['x'] }); return ''; } catch (e) { return e.message; } })().includes('Font'));
 });
 
 // ---------------------------------------------------------------- Sound groups, fades, music

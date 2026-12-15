@@ -5,6 +5,7 @@
 import { Camera } from "./camera.js";
 import { Sprite } from "./sprites.js";
 import { Sound } from "./sound.js";
+import { Font } from "./font.js";
 import { Input } from "./input.js";
 import { Display } from "./display.js";
 import { Light } from "./light.js";
@@ -46,7 +47,7 @@ const CALLBACKS = {
 };
 
 // Options holding an image path: relative to the JSON file
-const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
+const PATH_KEYS = { Sprite: ['src'], Sound: ['src'], Font: ['src'], Camera: ['backgroundImage'], Button: ['backgroundImage'], TextArea: ['backgroundImage'] };
 // Styles of the gadgets that can hold an image path too
 const STYLE_KEYS = { Button: ['hoverStyle', 'activeStyle', 'focusStyle'], TextArea: ['hoverStyle', 'activeStyle', 'focusStyle'] };
 
@@ -183,6 +184,14 @@ function loadLoadingImage(src) {
     });
 }
 
+// Two fonts of the same family, weight and style cannot be in a project
+function checkUniqueFonts(fonts, where) {
+    fonts.forEach((font, i) => {
+        const twin = fonts.findIndex((other) => other._sameFace(font));
+        if (twin !== i) throw new Error(`${where}: fonts[${twin}] and fonts[${i}] are the same font ("${font.family}", weight ${font.weight}, style ${font.style})`);
+    });
+}
+
 function checkUniqueNames(objects, what) {
     const seen = new Set();
     objects.forEach((obj) => {
@@ -233,6 +242,7 @@ class Project {
     static VERSION = 1;
     #sprites = [];
     #sounds = [];
+    #fonts = [];
     #inputs = {}; // Actions and their keys {action: [codes]}, bound by Project.load (see Input.bind)
     #display = null; // Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
     #cameras = [];
@@ -256,6 +266,7 @@ class Project {
      * @param {object} options
      * @param {Sprite[]} options.sprites - Sprites to export (the sprites used by the scenes objects are added automatically)
      * @param {Sound[]} options.sounds - Sounds to export (see Sound.load)
+     * @param {Font[]} options.fonts - Fonts to export (see Font.load)
      * @param {object} options.inputs - Actions and their keys {action: [codes]} to export (see Input.bind)
      * @param {object|null} options.display - Display settings of the game {mode, background, smoothing} (see Display.fit), null: none
      * @param {Camera[]} options.cameras - Cameras to export (the parents of child cameras are added automatically)
@@ -269,11 +280,11 @@ class Project {
      */
     static create(options) {
         options = checkOptions(options, 'Project');
-        return applyOptions(new Project(), options, ['sprites', 'sounds', 'inputs', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
+        return applyOptions(new Project(), options, ['sprites', 'sounds', 'fonts', 'inputs', 'display', 'cameras', 'scenes', 'startScene', 'handlers', 'templates', 'baseUrl', 'defaults'], 'Project');
     }
 
     /**
-     * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, cameras and scenes.
+     * Load a project from a JSON file (or an already parsed object) and create its sprites, sounds, fonts, cameras and scenes.
      * Its actions (inputs) are bound (Input.bind).
      * @param {string|object} source - URL of the JSON file, or the parsed JSON object
      * @param {object} options
@@ -283,11 +294,11 @@ class Project {
      * @param {string} options.loadingImage - Image of the loading screen, loaded first, alone (path relative as the
      *   project files). Given to onProgress; if it cannot be loaded, a warning is logged and the image is null
      * @param {function} options.onProgress - Called with {loaded, total, ratio, file, image}: once with loaded 0 when
-     *   the JSON and the loading image are ready, then after each file (sprite image or sound). loaded / total count
+     *   the JSON and the loading image are ready, then after each file (sprite image, sound or font). loaded / total count
      *   files; ratio is loaded / total, from 0 to 1 (1 when there is no file); file is the path of the file just loaded
      *   as written in the project (null on the first call); image is the loading image (null without loadingImage).
      *   The last call (ratio 1) comes before the promise resolves; no call after a failure
-     * @returns {Promise<Project>} Resolved once every sprite image and every sound is loaded
+     * @returns {Promise<Project>} Resolved once every sprite image, every sound and every font is loaded
      */
     static async load(source, options) {
         options = checkOptions(options, 'Project');
@@ -323,8 +334,8 @@ class Project {
     }
 
     /**
-     * Export the project: {format, version, startScene, sprites, sounds, inputs, display, cameras, scenes}, ready for JSON.stringify
-     * (sounds and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
+     * Export the project: {format, version, startScene, sprites, sounds, fonts, inputs, display, cameras, scenes}, ready for JSON.stringify
+     * (sounds, fonts and inputs only when there are some, or with defaults). Unnamed sprites, unnamed sounds, unnamed cameras used as parent or by a scene, and an unnamed start scene are given a name
      * (sprite1, camera1, scene1...) as they are referenced by name.
      * The options having their default value are not written, unless the project was created with defaults: true.
      * @returns {object}
@@ -343,6 +354,7 @@ class Project {
         }
         checkUniqueNames(sprites, 'sprites');
         checkUniqueNames(this.#sounds, 'sounds');
+        checkUniqueFonts(this.#fonts, 'Project.toJSON');
         checkUniqueNames(cameras.filter((cam) => cam.name !== null), 'cameras');
         checkUniqueNames(this.#scenes.filter((scene) => scene.name !== null), 'scenes');
 
@@ -402,6 +414,12 @@ class Project {
                 if (blanks && soundJSON.volume === 1) delete soundJSON.volume;
                 if (blanks && soundJSON.group === 'sfx') delete soundJSON.group;
                 return soundJSON;
+            });
+            if (this.#fonts.length || !blanks) json.fonts = this.#fonts.map((font) => {
+                const fontJSON = this.#exportPaths('Font', font.toJSON());
+                if (blanks && fontJSON.weight === 'normal') delete fontJSON.weight;
+                if (blanks && fontJSON.style === 'normal') delete fontJSON.style;
+                return fontJSON;
             });
             if (Object.keys(this.#inputs).length || !blanks) json.inputs = this.inputs;
             if (this.#display) json.display = this.display;
@@ -643,11 +661,11 @@ class Project {
             if (!Array.isArray(json[key])) throw new Error(`Project.load: ${key} must be an array`);
             return json[key];
         };
-        const spritesJSON = list('sprites'), soundsJSON = list('sounds'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
+        const spritesJSON = list('sprites'), soundsJSON = list('sounds'), fontsJSON = list('fonts'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
 
         // Progress of the loading (see the onProgress option of Project.load), counted in files
         const { image = null, onProgress } = loading;
-        const total = spritesJSON.filter((spriteJSON) => spriteJSON?.src !== undefined).length + soundsJSON.length;
+        const total = spritesJSON.filter((spriteJSON) => spriteJSON?.src !== undefined).length + soundsJSON.length + fontsJSON.length;
         let loadedFiles = 0, failed = false;
         const progress = (file) => {
             if (!onProgress || failed) return;
@@ -667,7 +685,7 @@ class Project {
         });
         progress(null);
 
-        // Sprites and sounds: every file is loaded in parallel
+        // Sprites, sounds and fonts: every file is loaded in parallel
         const sounds = Promise.all(soundsJSON.map((soundJSON, i) => {
             const where = `sounds[${i}]${soundJSON?.name ? ` ("${soundJSON.name}")` : ''}`;
             try {
@@ -680,6 +698,18 @@ class Project {
             }
         }));
         sounds.catch(() => {}); // Rejected while the sprites load: reported by the await below
+        const fonts = Promise.all(fontsJSON.map((fontJSON, i) => {
+            const where = `fonts[${i}]${fontJSON?.family ? ` ("${fontJSON.family}")` : ''}`;
+            try {
+                if (fontJSON === null || typeof fontJSON !== 'object') throw new Error('must be an object {family, src, weight, style}');
+                return counted(Font.load({ ...fontJSON, src: resolvePath(fontJSON.src, this.#baseUrl) }), fontJSON.src)
+                    .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
+            } catch (error) {
+                failed = true;
+                throw new Error(`Project.load: ${where}: ${error.message}`);
+            }
+        }));
+        fonts.catch(() => {});
         this.#sprites = await Promise.all(spritesJSON.map((spriteJSON, i) => {
             const where = `sprites[${i}]${spriteJSON?.name ? ` ("${spriteJSON.name}")` : ''}`;
             try {
@@ -695,6 +725,8 @@ class Project {
         checkUniqueNames(this.#sprites.filter((sprite) => sprite.name !== null), 'sprites');
         this.#sounds = await sounds;
         checkUniqueNames(this.#sounds.filter((sound) => sound.name !== null), 'sounds');
+        this.#fonts = await fonts;
+        checkUniqueFonts(this.#fonts, 'Project.load');
         if (json.inputs !== undefined) {
             this.#inputs = Input._checkBindings(json.inputs, 'Project.load: inputs');
             Object.entries(this.#inputs).forEach(([action, codes]) => Input.bind(action, codes));
@@ -1018,6 +1050,11 @@ class Project {
             throw new Error('Invalid sounds, must be an array of Sound');
         this.#sounds = [...sounds];
     }
+    set fonts(fonts) {
+        if (!Array.isArray(fonts) || !fonts.every((font) => font instanceof Font))
+            throw new Error('Invalid fonts, must be an array of Font');
+        this.#fonts = [...fonts];
+    }
     set inputs(inputs) {
         this.#inputs = Input._checkBindings(inputs, 'Invalid inputs');
     }
@@ -1059,6 +1096,8 @@ class Project {
     // Getters
     get sprites() { return [...this.#sprites]; }
     get sounds() { return [...this.#sounds]; }
+    /** Fonts of the project (a copy), see Font.load */
+    get fonts() { return [...this.#fonts]; }
     /** Actions of the project and their keys (a copy): {action: [codes]}, bound by Project.load */
     get inputs() { return Object.fromEntries(Object.entries(this.#inputs).map(([action, codes]) => [action, [...codes]])); }
     /** Display settings of the game {mode, background, smoothing} (a copy), null: none. Not applied by the project: give them to Display.fit(canvas, project.display) */
