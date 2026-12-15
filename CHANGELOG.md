@@ -2,6 +2,12 @@
 
 What changes for the games made with JSGE, version by version. The [migration guide](https://jsgedocumentation.netlify.app/pages/migration.html) tells how to adapt older code.
 
+## Unreleased (beta 2)
+
+### Added
+
+- **Loading screen**: `Project.load()` takes a `loadingImage`, loaded first, and an `onProgress` function called after each file, to show a progress bar.
+
 ## 1.0.0-beta.1.1 (2026-12-13)
 
 ### Changed

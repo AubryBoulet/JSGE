@@ -168,6 +168,21 @@ function nameObjects(objects, prefix, all = objects) {
     });
 }
 
+/**
+ * Load the loading screen image of Project.load. Never rejects: a missing image is reported and gives null
+ */
+function loadLoadingImage(src) {
+    return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => {
+            console.warn(`[JSGE] Project.load: loadingImage ${src} could not be loaded, loading without it`);
+            resolve(null);
+        };
+        image.src = src;
+    });
+}
+
 function checkUniqueNames(objects, what) {
     const seen = new Set();
     objects.forEach((obj) => {
@@ -265,30 +280,45 @@ class Project {
      * @param {HTMLCanvasElement|object} options.canvas - Canvas of the cameras, or {cameraName: canvas} (child cameras use their parent canvas)
      * @param {object} options.handlers - Callbacks by name {name: function}, used for the callbacks written as names in the file
      * @param {string} options.baseUrl - URL the image and sound paths are relative to (default: the JSON file URL, or the page URL for an object)
+     * @param {string} options.loadingImage - Image of the loading screen, loaded first, alone (path relative as the
+     *   project files). Given to onProgress; if it cannot be loaded, a warning is logged and the image is null
+     * @param {function} options.onProgress - Called with {loaded, total, ratio, file, image}: once with loaded 0 when
+     *   the JSON and the loading image are ready, then after each file (sprite image or sound). loaded / total count
+     *   files; ratio is loaded / total, from 0 to 1 (1 when there is no file); file is the path of the file just loaded
+     *   as written in the project (null on the first call); image is the loading image (null without loadingImage).
+     *   The last call (ratio 1) comes before the promise resolves; no call after a failure
      * @returns {Promise<Project>} Resolved once every sprite image and every sound is loaded
      */
     static async load(source, options) {
         options = checkOptions(options, 'Project');
-        const known = ['canvas', 'handlers', 'baseUrl'];
+        const known = ['canvas', 'handlers', 'baseUrl', 'loadingImage', 'onProgress'];
         Object.keys(options).forEach((key) => {
             if (!known.includes(key)) console.warn(`[JSGE] Project.load: unknown option "${key}" ignored`);
         });
-        let json, baseUrl = options.baseUrl;
+        const { loadingImage, onProgress } = options;
+        if (loadingImage !== undefined && (typeof loadingImage !== 'string' || loadingImage === ''))
+            throw new Error('Project.load: loadingImage must be a non empty string');
+        if (onProgress !== undefined && typeof onProgress !== 'function')
+            throw new Error('Project.load: onProgress must be a function');
+        let baseUrl = options.baseUrl, url = null;
         if (typeof source === 'string') {
-            const url = new URL(source, document.baseURI).href;
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Project.load: failed to load ${url} (${response.status})`);
-            json = await response.json();
+            url = new URL(source, document.baseURI).href;
             baseUrl ??= url;
-        } else if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
-            json = source;
-        } else {
+        } else if (source === null || typeof source !== 'object' || Array.isArray(source)) {
             throw new Error('Project.load: source must be a URL or a JSON object');
         }
         const project = new Project();
         if (baseUrl !== undefined) project.baseUrl = new URL(baseUrl, document.baseURI).href;
         if (options.handlers !== undefined) project.handlers = options.handlers;
-        await project.#load(json, options.canvas);
+        // The loading image is downloaded with the JSON, before the other files
+        const image = loadingImage === undefined ? Promise.resolve(null) : loadLoadingImage(resolvePath(loadingImage, project.#baseUrl));
+        let json = source;
+        if (url !== null) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Project.load: failed to load ${url} (${response.status})`);
+            json = await response.json();
+        }
+        await project.#load(json, options.canvas, { image: await image, onProgress });
         return project;
     }
 
@@ -603,7 +633,7 @@ class Project {
         return this.#exportPaths(type, json);
     }
 
-    async #load(json, canvas) {
+    async #load(json, canvas, loading = {}) {
         if (json === null || typeof json !== 'object' || json.format !== Project.FORMAT)
             throw new Error(`Project.load: not a JSGE project (format must be "${Project.FORMAT}")`);
         if (!Number.isInteger(json.version) || json.version < 1 || json.version > Project.VERSION)
@@ -615,14 +645,37 @@ class Project {
         };
         const spritesJSON = list('sprites'), soundsJSON = list('sounds'), camerasJSON = list('cameras'), scenesJSON = list('scenes');
 
+        // Progress of the loading (see the onProgress option of Project.load), counted in files
+        const { image = null, onProgress } = loading;
+        const total = spritesJSON.filter((spriteJSON) => spriteJSON?.src !== undefined).length + soundsJSON.length;
+        let loadedFiles = 0, failed = false;
+        const progress = (file) => {
+            if (!onProgress || failed) return;
+            try {
+                onProgress({ loaded: loadedFiles, total, ratio: total === 0 ? 1 : loadedFiles / total, file, image });
+            } catch (error) {
+                console.error('[JSGE] Project.load: error in onProgress', error); // The loading screen never stops the game
+            }
+        };
+        const counted = (promise, file) => promise.then((result) => {
+            loadedFiles++;
+            progress(file);
+            return result;
+        }, (error) => {
+            failed = true;
+            throw error;
+        });
+        progress(null);
+
         // Sprites and sounds: every file is loaded in parallel
         const sounds = Promise.all(soundsJSON.map((soundJSON, i) => {
             const where = `sounds[${i}]${soundJSON?.name ? ` ("${soundJSON.name}")` : ''}`;
             try {
                 if (soundJSON === null || typeof soundJSON !== 'object') throw new Error('must be an object {name, src, volume}');
-                return Sound.load({ ...soundJSON, src: resolvePath(soundJSON.src, this.#baseUrl) })
+                return counted(Sound.load({ ...soundJSON, src: resolvePath(soundJSON.src, this.#baseUrl) }), soundJSON.src)
                     .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
             } catch (error) {
+                failed = true;
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
         }));
@@ -631,10 +684,11 @@ class Project {
             const where = `sprites[${i}]${spriteJSON?.name ? ` ("${spriteJSON.name}")` : ''}`;
             try {
                 if (spriteJSON?.src !== undefined)
-                    return Sprite.load({ ...spriteJSON, src: resolvePath(spriteJSON.src, this.#baseUrl) })
+                    return counted(Sprite.load({ ...spriteJSON, src: resolvePath(spriteJSON.src, this.#baseUrl) }), spriteJSON.src)
                         .catch((error) => { throw new Error(`Project.load: ${where}: ${error.message}`); });
                 return Sprite.create(spriteJSON);
             } catch (error) {
+                failed = true;
                 throw new Error(`Project.load: ${where}: ${error.message}`);
             }
         }));

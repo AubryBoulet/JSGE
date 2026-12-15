@@ -117,6 +117,8 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Saves**: `await Save.load({ name: "my-game" })` once before anything else, then `Save.get(key, default)` and `Save.set(key, value)`.
 
+**Loading screen**: `Project.load(url, { loadingImage, onProgress })`: `loadingImage` is loaded first, then `onProgress({ loaded, total, ratio, file, image })` is called after each file. The engine draws nothing: draw the image and the bar yourself.
+
 **Sounds**: browsers stay silent until the first click or key. The engine handles it: call `play()` normally.
 
 ## Already in the engine, do not write it again

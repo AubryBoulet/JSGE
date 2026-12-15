@@ -3081,6 +3081,88 @@ await test('sound', async () => {
     check('son : fichier manquant signalé', failure.includes('sounds[0] ("gone")') && failure.includes('Failed to load sound'), failure);
 });
 
+// ---------------------------------------------------------------- Project.load: loading image and progress
+await test('loading progress', async () => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const rejects = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    // A short WAV file in a data URL (silence)
+    const wav = () => {
+        const count = 800, view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true);
+        view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const sound = wav();
+    const json = { format: 'jsge', version: 1,
+        sprites: [{ name: 'a', src: 'assets/red.png' }, { name: 'b', src: 'assets/red.png' }, { name: 'drawn', dimensions: { width: 2, height: 2 } }],
+        sounds: [{ name: 's', src: sound }] };
+
+    // Calls: the loading image is ready on the first call, before any project file starts loading
+    const order = [], calls = [];
+    const original = Sprite.load;
+    Sprite.load = (...args) => { order.push('sprite'); return original.apply(Sprite, args); };
+    let project;
+    try {
+        project = await Project.load(json, { baseUrl: 'fixtures/project/level.json', loadingImage: 'assets/red.png', onProgress: (p) => {
+            if (calls.length === 0) order.push('start');
+            calls.push({ ...p });
+        } });
+    } finally { Sprite.load = original; }
+    const first = calls[0], last = calls.at(-1);
+    check('progression : image prête au premier appel', first.loaded === 0 && first.file === null && first.image instanceof HTMLImageElement &&
+        first.image.complete && first.image.naturalWidth > 0 && first.image.src.endsWith('/JSGE/tests/fixtures/project/assets/red.png'), first.image?.src);
+    check('progression : image chargée avant les fichiers du projet', order[0] === 'start' && order.filter((o) => o === 'sprite').length === 2, order.join(','));
+    check('progression : un appel par fichier (sprite créé non compté)', calls.length === 4 && calls.every((c) => c.total === 3) &&
+        same(calls.map((c) => c.loaded), [0, 1, 2, 3]) && same(calls.map((c) => c.ratio), [0, 1 / 3, 2 / 3, 1]), JSON.stringify(calls.map((c) => [c.loaded, c.total])));
+    check('progression : file = chemin écrit dans le projet', same(calls.slice(1).map((c) => c.file).sort(), ['assets/red.png', 'assets/red.png', sound].sort()) &&
+        calls.every((c) => c.image === first.image));
+    check('progression : projet chargé', last.ratio === 1 && project.sprite('a').width === 4 && project.sound('s') !== null);
+
+    // From a file: the loading image is relative to the JSON file
+    const fileCalls = [];
+    const lw = await warnings(async () => {
+        const fromFile = await Project.load('fixtures/project/level.json', { canvas: makeCanvas(40, 20, 'progression (fichier)'), loadingImage: 'assets/red.png', onProgress: (p) => fileCalls.push(p) });
+        fromFile.scene('level1').get('play').destroy();
+        fromFile.cameras.forEach((camera) => camera.deleteCamera(camera));
+    });
+    check('progression : fichier JSON, image relative au JSON', fileCalls.length === 2 && fileCalls[0].image?.naturalWidth > 0 && fileCalls[1].ratio === 1 && fileCalls[1].file === 'assets/red.png',
+        JSON.stringify(fileCalls.map((c) => [c.loaded, c.total, c.file])) + lw.join('|'));
+
+    // Without a loading image, without any file
+    const bare = [];
+    await Project.load({ format: 'jsge', version: 1 }, { onProgress: (p) => bare.push(p) });
+    check('progression : sans fichier, un appel ratio 1, image null', bare.length === 1 && bare[0].total === 0 && bare[0].ratio === 1 && bare[0].image === null, JSON.stringify(bare));
+
+    // Missing loading image: warning, the game still loads
+    const missing = [];
+    const mw = await warnings(() => Project.load(json, { baseUrl: 'fixtures/project/level.json', loadingImage: 'assets/nope.png', onProgress: (p) => missing.push(p) }));
+    check('progression : image introuvable -> warning, image null', mw.some((m) => m.includes('loadingImage') && m.includes('nope.png')) && missing.length === 4 &&
+        missing.every((c) => c.image === null), mw.join('|'));
+
+    // An error in onProgress does not stop the loading
+    const errors = [], originalError = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    let survived;
+    try {
+        survived = await Project.load(json, { baseUrl: 'fixtures/project/level.json', onProgress: () => { throw new Error('boom'); } });
+    } finally { console.error = originalError; }
+    check('progression : erreur dans onProgress signalée, chargement continué', survived.sprite('b') !== null && errors.length === 4 && errors[0].includes('onProgress'), errors.join('|'));
+
+    // Failed file: rejected as before, no call after the failure
+    const failing = [];
+    const failure = await rejects(() => Project.load({ format: 'jsge', version: 1, sprites: [{ name: 'gone', src: 'missing.png' }] }, { onProgress: (p) => failing.push(p) }));
+    check('progression : fichier manquant, rejet, pas d\'appel après', failure.includes('sprites[0] ("gone")') && failing.length === 1 && failing[0].loaded === 0, failure);
+
+    // Invalid options
+    check('progression : options invalides refusées', (await rejects(() => Project.load(json, { loadingImage: 3 }))).includes('loadingImage') &&
+        (await rejects(() => Project.load(json, { loadingImage: '' }))).includes('loadingImage') &&
+        (await rejects(() => Project.load(json, { onProgress: 'go' }))).includes('onProgress'));
+});
+
 // ---------------------------------------------------------------- Sound groups, fades, music
 await test('sound groups', async () => {
     const wav = (seconds, frequency = 440) => {
