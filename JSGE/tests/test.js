@@ -3324,6 +3324,131 @@ await test('sound groups', async () => {
     check('groupes : chargés par Project.load', loaded.sound('song').group === 'music');
 });
 
+// ---------------------------------------------------------------- Sound speed, pan, place in the world
+await test('sound speed position', async () => {
+    const wav = (seconds, frequency = 440) => {
+        const rate = 8000, count = Math.round(seconds * rate);
+        const view = new DataView(new ArrayBuffer(44 + count * 2));
+        const text = (offset, value) => [...value].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, 36 + count * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+        view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, count * 2, true);
+        for (let i = 0; i < count; i++) view.setInt16(44 + i * 2, Math.round(Math.sin(i / rate * frequency * 2 * Math.PI) * 8000), true);
+        let binary = '';
+        new Uint8Array(view.buffer).forEach((byte) => { binary += String.fromCharCode(byte); });
+        return 'data:audio/wav;base64,' + btoa(binary);
+    };
+    const throws = async (fn) => { try { await fn(); return ''; } catch (e) { return e.message; } };
+    const near = (a, b, eps = 0.01) => Math.abs(a - b) <= eps;
+    const tone = await Sound.load({ src: wav(2) });
+    // Speed
+    const plain = tone.play();
+    check('vitesse : 1 par défaut, pan 0, pas placée', plain.speed === 1 && plain.pan === 0 && plain.at === null && plain.range === 0 && plain.distanceVolume === 1);
+    plain.stop();
+    const fast = tone.play({ speed: 2 });
+    await sleep(200);
+    const p1 = fast.position;
+    check('vitesse : 2 avance deux fois plus vite', fast.speed === 2 && p1 > 0.3 && p1 < 0.6, p1);
+    fast.speed = 0.5;
+    const p2 = fast.position;
+    await sleep(200);
+    const p3 = fast.position;
+    check('vitesse : changée en cours, repart de sa position', near(p2, p1, 0.06) && p3 - p2 > 0.05 && p3 - p2 < 0.16, `${p1} ${p2} ${p3}`);
+    fast.pause();
+    fast.speed = 3;
+    const pausedAt = fast.position;
+    fast.resume();
+    await sleep(100);
+    check('vitesse : changée en pause, appliquée à la reprise', fast.speed === 3 && fast.position - pausedAt > 0.2, `${pausedAt} ${fast.position}`);
+    fast.stop();
+    const speeds = Array.from({ length: 20 }, () => { const pb = tone.play({ speed: [0.8, 1.2], volume: 0 }); pb.stop(); return pb.speed; });
+    check('vitesse : [min, max] tirée au hasard', speeds.every((v) => v >= 0.8 && v <= 1.2) && new Set(speeds).size > 1, speeds.join());
+    check('vitesse : valeurs vérifiées', (await throws(() => tone.play({ speed: 0 }))).includes('speed') && (await throws(() => tone.play({ speed: 11 }))).includes('speed') &&
+        (await throws(() => tone.play({ speed: [2, 1] }))).includes('speed') && (await throws(() => tone.play({ speed: '2' }))).includes('speed') &&
+        (await throws(() => { plain.speed = 20; })).includes('speed'));
+    // Pan
+    const left = tone.play({ pan: -0.5, volume: 0 });
+    check('pan : option', left.pan === -0.5);
+    left.pan = 1;
+    const later = tone.play({ volume: 0 });
+    later.pan = -1;
+    check('pan : propriété (aussi sur une lecture sans pan au départ)', left.pan === 1 && later.pan === -1 && later.playing);
+    check('pan : valeurs vérifiées', (await throws(() => tone.play({ pan: 2 }))).includes('pan') && (await throws(() => { left.pan = -1.5; })).includes('pan'));
+    left.stop(); later.stop();
+    // Place in the world, listener: the main camera (center 200, 100)
+    const savedCameras = Camera.cameras;
+    const c = makeCanvas(400, 200, 'sound at');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 400, height: 200 }, backgroundColor: '#000' });
+    Camera.cameras = [cam];
+    try {
+        const point = { x: 500, y: 100 };
+        const right = tone.play({ at: point, loop: true });
+        check('position : volume et pan depuis le centre de la caméra', right.at === point && right.range === 600 && near(right.distanceVolume, 0.5) && near(right.pan, 0.5),
+            `${right.distanceVolume} ${right.pan}`);
+        point.x = -100;
+        await frame(cam);
+        check('position : suit le point à chaque frame', near(right.distanceVolume, 0.5) && near(right.pan, -0.5), `${right.distanceVolume} ${right.pan}`);
+        point.x = 900;
+        await frame(cam);
+        check('position : au-delà de la portée, volume 0', right.distanceVolume === 0 && right.pan === 1);
+        cam.scroll.x = 500;
+        await frame(cam);
+        check('position : suit la caméra', near(right.distanceVolume, 1 - 200 / 600) && near(right.pan, 200 / 600), `${right.distanceVolume} ${right.pan}`);
+        cam.scroll.x = 0;
+        Time.pause();
+        point.x = 200;
+        await frame(cam);
+        check('position : mise à jour aussi en pause', right.distanceVolume === 1 && right.pan === 0);
+        Time.resume();
+        check('position : pan en lecture seule', (await throws(() => { right.pan = 0; })).includes('pan'));
+        right.stop();
+        point.x = 500;
+        await frame(cam);
+        check('position : arrêtée, plus mise à jour', right.distanceVolume === 1 && right.ended);
+        // Entity followed (center of its hitbox), range, falloffs
+        const enemy = Entity.create({ sprite: rectSprite(20, 20, 'red'), position: { x: 290, y: 90 } });
+        const step = tone.play({ at: enemy, range: 200, volume: 0 });
+        check('position : entité (centre de la hitbox), range', near(step.distanceVolume, 0.5) && near(step.pan, 0.5), `${step.distanceVolume} ${step.pan}`);
+        enemy.position = { x: 90, y: 90 };
+        await frame(cam);
+        check('position : entité suivie', near(step.distanceVolume, 0.5) && near(step.pan, -0.5), `${step.distanceVolume} ${step.pan}`);
+        step.stop();
+        const quad = tone.play({ at: { x: 500, y: 100 }, falloff: 'quadratic', volume: 0 });
+        const custom = tone.play({ at: { x: 500, y: 100 }, falloff: (distance, range) => distance / range / 10, volume: 0 });
+        check('position : falloff "quadratic" et fonction', near(quad.distanceVolume, 0.25) && near(custom.distanceVolume, 0.05), `${quad.distanceVolume} ${custom.distanceVolume}`);
+        quad.stop(); custom.stop();
+        // Defaults and listener
+        Sound.range = 300; Sound.falloff = 'quadratic';
+        const def = tone.play({ at: { x: 350, y: 100 }, volume: 0 });
+        check('position : Sound.range et Sound.falloff par défaut', def.range === 300 && near(def.distanceVolume, 0.25), def.distanceVolume);
+        Sound.listener = { x: 350, y: 100 };
+        await frame(cam);
+        check('position : Sound.listener', def.distanceVolume === 1 && def.pan === 0);
+        Sound.listener = enemy;
+        await frame(cam);
+        check('position : Sound.listener entité', near(def.distanceVolume, (1 - 250 / 300) ** 2), def.distanceVolume);
+        Sound.listener = null;
+        Camera.cameras = [];
+        await frame(cam);
+        check('position : sans caméra ni listener, entendu au listener', def.distanceVolume === 1 && def.pan === 0 && Sound.listener === null);
+        def.stop();
+        Sound.range = 600; Sound.falloff = 'linear';
+        const warned = await warnings(() => tone.play({ range: 100, volume: 0 }).stop());
+        const errors = [
+            await throws(() => tone.play({ at: { x: 1, y: 1 }, pan: 0 })), await throws(() => tone.play({ at: 'player' })),
+            await throws(() => tone.play({ at: { x: 1, y: 1 }, range: 0 })), await throws(() => tone.play({ at: { x: 1, y: 1 }, falloff: 'log' })),
+            await throws(() => { Sound.listener = { x: 0, y: 0 }; try { tone.play({ at: { x: 250, y: 100 }, falloff: () => NaN }); } finally { Sound.listener = null; } }), await throws(() => { Sound.range = -1; }),
+            await throws(() => { Sound.falloff = 3; }), await throws(() => { Sound.listener = 'cam'; })];
+        const expected = ['pan', 'at', 'range', 'falloff', 'falloff', 'Sound.range', 'Sound.falloff', 'Sound.listener'];
+        check('position : valeurs vérifiées', errors.every((error, i) => error.includes(expected[i])), errors.join(' | '));
+        check('position : range sans at, avertissement', warned.some((w) => w.includes('range')), warned.join());
+    } finally {
+        Sound.listener = null; Sound.range = 600; Sound.falloff = 'linear';
+        Camera.cameras = savedCameras;
+        Sound.stopAll();
+    }
+});
+
 await test('templates', async () => {
     const roundTrip = (json) => JSON.parse(JSON.stringify(json));
     const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };

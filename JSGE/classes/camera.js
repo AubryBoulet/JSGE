@@ -1171,6 +1171,10 @@ class Camera {
     get scroll() {
         return this.#scroll;
     }
+    // A child camera (internal use: Sound, the main camera is the first camera that is not a child)
+    get _isChild() {
+        return this.#childCamera;
+    }
     get ctx() {
         return this.#ctx;
     }

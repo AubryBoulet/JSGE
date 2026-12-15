@@ -8,9 +8,19 @@
 // runs them (they go on while the game is paused, like the sounds).
 // Browsers refuse to play any sound before the first interaction of the user with the page (click, key, touch): the
 // audio is unlocked by the engine at the first one, and the sounds played before wait for it (see play()).
+// Speed (playbackRate: the pitch changes with it), pan (StereoPannerNode, -1 left .. 1 right) and position in the world
+// (play at: pan and volume computed on each frame from the listener, see Sound.listener) are opt-in: a playback
+// without them has the same nodes as before.
 import { checkOptions, applyOptions, checkName } from "./options.js";
+import { Camera } from "./camera.js";
+import { Time } from "./time.js";
 
 const UNLOCK_EVENTS = ['pointerdown', 'mousedown', 'keydown', 'touchend'];
+const MIN_SPEED = 0.1, MAX_SPEED = 10;
+const FALLOFFS = {
+    linear: (distance, range) => 1 - distance / range,
+    quadratic: (distance, range) => (1 - distance / range) ** 2,
+};
 
 function checkVolume(volume, what) {
     if (typeof volume !== 'number' || !(volume >= 0)) throw new Error(`Invalid ${what}, must be a number >= 0 (1: unchanged)`);
@@ -23,6 +33,54 @@ function checkSeconds(seconds, what) {
 function checkGroupName(name) {
     if (typeof name !== 'string' || name === '') throw new Error('Invalid sound group, must be a non empty string');
     return name;
+}
+const isSpeed = (speed) => typeof speed === 'number' && speed >= MIN_SPEED && speed <= MAX_SPEED;
+function checkSpeed(speed, what) {
+    if (!isSpeed(speed)) throw new Error(`Invalid ${what}, must be a number from ${MIN_SPEED} to ${MAX_SPEED} (1: normal)`);
+    return speed;
+}
+// A speed, or [min, max]: a random speed between them
+function pickSpeed(speed) {
+    if (Array.isArray(speed)) {
+        const [min, max] = speed;
+        if (speed.length !== 2 || !isSpeed(min) || !isSpeed(max) || min > max)
+            throw new Error(`Invalid speed, must be a number or [min, max] from ${MIN_SPEED} to ${MAX_SPEED}, min <= max`);
+        return min + Math.random() * (max - min);
+    }
+    return checkSpeed(speed, 'speed');
+}
+function checkPan(pan, what) {
+    if (typeof pan !== 'number' || !(pan >= -1 && pan <= 1)) throw new Error(`Invalid ${what}, must be a number from -1 (left) to 1 (right)`);
+    return pan;
+}
+function checkRange(range, what) {
+    if (typeof range !== 'number' || !Number.isFinite(range) || range <= 0) throw new Error(`Invalid ${what}, must be a number of pixels > 0`);
+    return range;
+}
+function checkFalloff(falloff, what) {
+    if (typeof falloff !== 'function' && !Object.hasOwn(FALLOFFS, falloff))
+        throw new Error(`Invalid ${what}, must be ${Object.keys(FALLOFFS).map((name) => `"${name}"`).join(', ')} or a function (distance, range) => volume`);
+    return falloff;
+}
+// A point of the world: {x, y}, an object with a position (Entity, GameElement...) or a hitBox (its center), a camera
+// (the center of its view)
+function checkPlace(place, what) {
+    const ok = place !== null && typeof place === 'object' && (place instanceof Camera || 'hitBox' in place ||
+        (place.position && typeof place.position.x === 'number') || (typeof place.x === 'number' && typeof place.y === 'number'));
+    if (!ok) throw new Error(`Invalid ${what}, must be an entity, an element, a camera or a point {x, y}`);
+    return place;
+}
+function pointOf(place) {
+    if (place instanceof Camera) {
+        const { scroll, dimensions, zoom } = place;
+        return { x: scroll.x + dimensions.width / zoom / 2, y: scroll.y + dimensions.height / zoom / 2 };
+    }
+    if ('hitBox' in place) {
+        const box = place.hitBox;
+        if (box) return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+    }
+    if (place.position && typeof place.position.x === 'number') return place.position;
+    return place;
 }
 
 /**
@@ -43,22 +101,94 @@ class SoundPlayback {
     #state = 'waiting'; // waiting (audio locked), playing, paused, ended
     #fade = null;     // {to, end (audio clock), stop}: fade running (see fadeTo, fadeOut), null: none
     #stopping = false; // A fadeOut stops it at its end: the end of the source is a stop
+    #speed = 1;
+    #output;          // Gain of the sound: the playback chain ends there
+    #panner = null;   // StereoPannerNode, created by pan (option or property) or at
+    #pan = 0;
+    #distance = null; // Gain of the distance, created by at
+    #distanceVolume = 1;
+    #at = null;       // Place of the sound in the world (see play at), null: not placed
+    #range = 0;
+    #falloff = null;
+    #placed = false;  // The pan and the distance gain were set once (then they glide to the new values)
 
     // Internal use: see Sound.play()
-    constructor(sound, gainInput, { loop, volume, onEnd, fadeIn = 0 }) {
+    constructor(sound, gainInput, { loop, volume, onEnd, fadeIn = 0, speed = 1, pan = null, at = null, range, falloff }) {
         this.#sound = sound;
         this.#loop = loop;
         this.#onEnd = onEnd;
+        this.#speed = speed;
+        this.#output = gainInput;
         this.#gain = Sound._context.createGain();
         this.#volume = volume;
         this.#gain.gain.value = volume;
-        this.#gain.connect(gainInput);
+        if (at) {
+            this.#at = at;
+            this.#range = range;
+            this.#falloff = falloff;
+            this.#distance = Sound._context.createGain();
+            this.#gain.connect(this.#distance);
+            this.#distance.connect(this.#addPanner());
+            this._place(Sound._listenerPoint());
+        } else if (pan !== null) {
+            this.#gain.connect(this.#addPanner());
+            this.#setPan(pan);
+        } else {
+            this.#gain.connect(gainInput);
+        }
         this.#requested = performance.now();
         // The audio clock does not run while the audio is locked: a fade in waiting for the unlock starts with the sound
         if (fadeIn > 0) {
             this.#gain.gain.value = 0;
             this.#ramp(volume, fadeIn);
         }
+    }
+    // The panner between the playback and the sound (null without StereoPannerNode: the pan is not heard)
+    #addPanner() {
+        const context = Sound._context;
+        if (typeof context.createStereoPanner !== 'function') {
+            Sound._warnNoPan();
+            return this.#output;
+        }
+        this.#panner = context.createStereoPanner();
+        this.#panner.connect(this.#output);
+        return this.#panner;
+    }
+    #setPan(pan) {
+        this.#pan = pan;
+        if (!this.#panner) return;
+        this.#panner.pan.cancelScheduledValues(0);
+        this.#panner.pan.value = pan;
+    }
+    // A value of a node set at once the first time, then gliding to it (no click heard when the place changes)
+    #glide(param, value) {
+        if (!this.#placed) { param.value = value; return; }
+        param.setTargetAtTime(value, Sound._context.currentTime, 0.02);
+    }
+    /**
+     * Internal use (Sound, each frame): the pan and the volume of a placed playback from the listener. The volume falls
+     * from 1 at the listener to 0 at the range (see falloff), the pan goes from -1 (range on the left) to 1.
+     * Without listener (no camera): heard as at the listener.
+     */
+    _place(listener) {
+        if (!this.#at || this.#state === 'ended') return;
+        let volume = 1, pan = 0;
+        if (listener) {
+            const point = pointOf(this.#at);
+            const dx = point.x - listener.x, distance = Math.hypot(dx, point.y - listener.y);
+            pan = Math.max(-1, Math.min(1, dx / this.#range));
+            if (distance >= this.#range) volume = 0;
+            else {
+                const falloff = typeof this.#falloff === 'function' ? this.#falloff : FALLOFFS[this.#falloff];
+                volume = falloff(distance, this.#range);
+                if (typeof volume !== 'number' || !(volume >= 0)) throw new Error(`Sound: the falloff function must return a number >= 0 (got ${volume})`);
+            }
+        }
+        this.#pan = pan;
+        this.#distanceVolume = volume;
+        if (this.#panner) this.#glide(this.#panner.pan, pan);
+        this.#glide(this.#distance.gain, volume);
+        this.#placed = true;
     }
     // The gain goes from its current value to a volume in some seconds (audio clock)
     #ramp(volume, seconds) {
@@ -89,7 +219,7 @@ class SoundPlayback {
             offset = this.#resumeAt;
             this.#resumeAt = null;
         } else if (!this.#loop) {
-            offset = (performance.now() - this.#requested) / 1000;
+            offset = (performance.now() - this.#requested) / 1000 * this.#speed;
             if (offset < 0.05) offset = 0; // Asked just now: from the beginning
             if (offset >= this.#sound.duration) { this.#end(false); return; }
         }
@@ -100,6 +230,7 @@ class SoundPlayback {
         const source = Sound._context.createBufferSource();
         source.buffer = this.#sound._buffer;
         source.loop = this.#loop;
+        source.playbackRate.value = this.#speed;
         source.connect(this.#gain);
         source.onended = () => this.#end(this.#stopping);
         this.#source = source;
@@ -120,6 +251,8 @@ class SoundPlayback {
         this.#state = 'ended';
         this.#dropSource();
         this.#gain.disconnect();
+        this.#distance?.disconnect();
+        this.#panner?.disconnect();
         this.#sound._removePlayback(this);
         if (this.#onEnd) this.#onEnd(this.#sound, stopped);
     }
@@ -162,9 +295,51 @@ class SoundPlayback {
         if (this.#state === 'paused') return this.#pausedAt;
         if (this.#state !== 'playing') return 0;
         const duration = this.#sound.duration;
-        const position = this.#startOffset + Sound._context.currentTime - this.#startTime;
+        const position = this.#rawPosition();
         return this.#loop ? position % duration : Math.min(position, duration);
     }
+    // Position of a playing source, not wrapped by the loop (the source moves at its speed)
+    #rawPosition() {
+        return this.#startOffset + (Sound._context.currentTime - this.#startTime) * this.#speed;
+    }
+    /**
+     * Speed of this playback, from 0.1 to 10 (1: as recorded; 2: twice as fast and an octave higher). Set: changes at
+     * once, from where it is.
+     */
+    get speed() { return this.#speed; }
+    set speed(speed) {
+        checkSpeed(speed, 'speed');
+        if (this.#state === 'playing') {
+            this.#startOffset = this.#rawPosition();
+            this.#startTime = Sound._context.currentTime;
+            this.#source.playbackRate.value = speed;
+        }
+        this.#speed = speed;
+    }
+    /**
+     * Left / right balance of this playback, from -1 (left) to 1 (right), 0: centered (default). A playback placed in
+     * the world (play at) computes it on each frame: read only then.
+     */
+    get pan() { return this.#pan; }
+    set pan(pan) {
+        checkPan(pan, 'pan');
+        if (this.#at) throw new Error('Invalid pan: this playback is placed in the world (play at), its pan follows its place');
+        if (this.#state === 'ended') return;
+        if (!this.#panner) {
+            const panner = this.#addPanner();
+            if (panner !== this.#output) {
+                this.#gain.disconnect();
+                this.#gain.connect(panner);
+            }
+        }
+        this.#setPan(pan);
+    }
+    /** Place of the sound in the world (play option at), null when it is not placed */
+    get at() { return this.#at; }
+    /** Distance in pixels where a placed playback is no longer heard (play option range), 0 when it is not placed */
+    get range() { return this.#range; }
+    /** Volume given by the distance to the listener, from 0 (1 when the playback is not placed), see play at */
+    get distanceVolume() { return this.#distanceVolume; }
     /**
      * Change the volume of this playback little by little (lower the music during a dialog...). A pause during the fade
      * ends it at once.
@@ -298,6 +473,11 @@ class Sound {
     static #pausedByAll = new Set(); // Playbacks paused by pauseAll(), resumed by resumeAll()
     static #groups = new Map();  // SoundGroup by name
     static #music = null;        // Playback of the music (see playMusic)
+    static #placed = new Set();  // Playbacks placed in the world (play at): pan and volume computed on each frame
+    static #range = 600;
+    static #falloff = 'linear';
+    static #listener = null;     // null: the center of the main camera
+    static #noPanWarned = false;
     #buffer;
     #src;
     #name = null;
@@ -384,20 +564,42 @@ class Sound {
      * @param {Function} options.onEnd - Called once the playback is over: onEnd(sound, stopped), stopped true when
      *   stop() interrupted it (a loop only ends with stop())
      * @param {number} options.fadeIn - Seconds over which the volume goes up from 0 (default 0: at once)
+     * @param {number|number[]} options.speed - Speed from 0.1 to 10 (default 1; 2: twice as fast and higher), or
+     *   [min, max]: a random speed for each playback (footsteps, hits that do not all sound the same)
+     * @param {number} options.pan - Left / right balance from -1 (left) to 1 (right), default 0 (not with at)
+     * @param {Entity|GameElement|Camera|{x: number, y: number}} options.at - Place of the sound in the world: on each
+     *   frame its pan and its volume follow its place from the listener (see Sound.listener), an entity is followed
+     * @param {number} options.range - With at: distance in pixels where it is no longer heard (default Sound.range, 600)
+     * @param {string|Function} options.falloff - With at: how the volume falls with the distance, "linear" (default
+     *   Sound.falloff), "quadratic" (falls faster near the listener) or a function (distance, range) => volume
      * @returns {SoundPlayback}
      */
     play(options) {
         options = checkOptions(options, 'Sound.play');
-        const known = ['loop', 'volume', 'onEnd', 'fadeIn'];
+        const known = ['loop', 'volume', 'onEnd', 'fadeIn', 'speed', 'pan', 'at', 'range', 'falloff'];
         Object.keys(options).forEach((key) => {
             if (!known.includes(key)) console.warn(`[JSGE] Sound.play: unknown option "${key}" ignored`);
         });
-        const { loop = false, volume = 1, onEnd = null, fadeIn = 0 } = options;
+        const { loop = false, volume = 1, onEnd = null, fadeIn = 0, speed = 1, pan = null, at = null } = options;
+        let { range = Sound.#range, falloff = Sound.#falloff } = options;
         checkSeconds(fadeIn, 'fadeIn');
         if (typeof loop !== 'boolean') throw new Error('Invalid loop, must be a boolean');
         checkVolume(volume, 'volume');
         if (onEnd !== null && typeof onEnd !== 'function') throw new Error('Invalid onEnd, must be a function or null');
-        const playback = new SoundPlayback(this, this.#gain, { loop, volume, onEnd, fadeIn });
+        if (pan !== null) checkPan(pan, 'pan');
+        if (at !== null) {
+            if (pan !== null) throw new Error('Sound.play: pan and at cannot be used together (at computes the pan)');
+            checkPlace(at, 'at');
+            checkRange(range, 'range');
+            checkFalloff(falloff, 'falloff');
+        } else if ('range' in options || 'falloff' in options) {
+            console.warn('[JSGE] Sound.play: range and falloff are used with at only, ignored');
+        }
+        const playback = new SoundPlayback(this, this.#gain, { loop, volume, onEnd, fadeIn, speed: pickSpeed(speed), pan, at, range, falloff });
+        if (at !== null) {
+            Sound.#placed.add(playback);
+            Time._addSystem(Sound.#updatePlaced);
+        }
         this.#playbacks.add(playback);
         Sound.#all.add(this);
         if (Sound.#context.state === 'running') playback._start();
@@ -423,11 +625,11 @@ class Sound {
     _removePlayback(playback) {
         this.#playbacks.delete(playback);
         Sound.#waiting.delete(playback);
+        Sound.#placed.delete(playback);
         Sound.#pausedByAll.delete(playback);
         if (!this.#playbacks.size) Sound.#all.delete(this);
     }
 
-    /** Stop every playback of every sound (a game over, a change of level...) */
     // Number of playbacks playing now (internal use: the Stats overlay of the JSGEE editor)
     static get _playing() {
         let count = 0;
@@ -494,6 +696,7 @@ class Sound {
     static get music() {
         return Sound.#music && !Sound.#music.ended ? Sound.#music : null;
     }
+    /** Stop every playback of every sound (a game over, a change of level...) */
     static stopAll() {
         [...Sound.#all].forEach((sound) => sound.stop());
     }
@@ -560,6 +763,37 @@ class Sound {
         Sound.#muted = muted;
         if (Sound.#master) Sound.#master.gain.value = muted ? 0 : Sound.#masterVolume;
     }
+    // The placed playbacks follow their place and the listener (a Time system: also while the game is paused)
+    static #updatePlaced() {
+        if (!Sound.#placed.size) return;
+        const listener = Sound._listenerPoint();
+        [...Sound.#placed].forEach((playback) => playback._place(listener));
+    }
+    // Internal use: the point of the listener in the world, null without listener (no camera)
+    static _listenerPoint() {
+        const listener = Sound.#listener ?? Camera.cameras.find((cam) => !cam._isChild);
+        return listener ? pointOf(listener) : null;
+    }
+    // Internal use: the browser has no StereoPannerNode
+    static _warnNoPan() {
+        if (Sound.#noPanWarned) return;
+        Sound.#noPanWarned = true;
+        console.warn('[JSGE] Sound: this browser cannot pan the sounds (no StereoPannerNode), pan ignored');
+    }
+    /**
+     * Who hears the sounds placed in the world (play at): a camera (the center of its view), an entity or an element
+     * (the player in a split screen...), a point {x, y}; null (default): the center of the main camera
+     */
+    static get listener() { return Sound.#listener; }
+    static set listener(listener) {
+        Sound.#listener = listener === null ? null : checkPlace(listener, 'Sound.listener');
+    }
+    /** Default range of the sounds placed in the world, in pixels (default 600), see play range */
+    static get range() { return Sound.#range; }
+    static set range(range) { Sound.#range = checkRange(range, 'Sound.range'); }
+    /** Default falloff of the sounds placed in the world: "linear" (default), "quadratic" or a function, see play falloff */
+    static get falloff() { return Sound.#falloff; }
+    static set falloff(falloff) { Sound.#falloff = checkFalloff(falloff, 'Sound.falloff'); }
     /**
      * True once the browser lets the page play sounds (after the first interaction of the user). Before, the sounds
      * played wait for it.

@@ -123,6 +123,8 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Sounds**: browsers stay silent until the first click or key. The engine handles it: call `play()` normally.
 
+**Sound speed and place**: `play({ speed: [0.9, 1.1] })` changes the speed and the pitch (a random one between min and max), `play({ pan: -1 })` plays on the left, `play({ at: enemy })` follows the enemy: pan and volume from the center of the main camera (`Sound.listener` to change it), silent beyond `range` (default 600 pixels).
+
 ## Already in the engine, do not write it again
 
 Pathfinding (`map.findPath()`, `map.flowField()` for many enemies), patrols and moving platforms (`Path`, `followPath()`), slopes and one-way platforms (`slopes`, `oneWay` of a tileset), objects attached to others (`attachTo()`), copies (`clone()`), easing (`Transition`), keyboard and gamepad menus (`navigation` of a scene), touch buttons (`touchControls` of a camera), night and shadows (`Light`), zoom, shake and fades (`camera`), parallax, spatial grid for the collisions.
@@ -133,7 +135,7 @@ It still works for some of it, so you may meet it in old code: `addColisionWithE
 
 ## Not in the engine
 
-No rigid body physics, polygon shape, raycast, isometric map, animated tile, WebGL, Tiled import, slow motion, positional sound or text field. Read the `limitations` page before promising one: it gives a workaround for most of them.
+No rigid body physics, polygon shape, raycast, isometric map, animated tile, WebGL, Tiled import, slow motion or text field. Read the `limitations` page before promising one: it gives a workaround for most of them.
 
 ## Projects made with JSGEE
 
