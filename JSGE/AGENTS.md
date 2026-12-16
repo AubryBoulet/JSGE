@@ -127,9 +127,11 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Sound speed and place**: `play({ speed: [0.9, 1.1] })` changes the speed and the pitch (a random one between min and max), `play({ pan: -1 })` plays on the left, `play({ at: enemy })` follows the enemy: pan and volume from the center of the main camera (`Sound.listener` to change it), silent beyond `range` (default 600 pixels).
 
+**Rays and fast objects**: `enemy.canSee(player)` (walls between their centers, `range` default 2 screens, `null` no limit), `entity.raycast(to, { groups: ["enemy"] })` for a laser (first hit `{object, x, y, distance, normal, cell}`), `camera.raycast / raycastAll / lineOfSight(from, to, { blockedAt, plane, groups, ignore })`. A bullet faster than its targets are thin gets `fast: true`: its overlaps are tested along its way, `contact.at` tells where it touched.
+
 ## Already in the engine, do not write it again
 
-Pathfinding (`map.findPath()`, `map.flowField()` for many enemies), patrols and moving platforms (`Path`, `followPath()`), slopes and one-way platforms (`slopes`, `oneWay` of a tileset), objects attached to others (`attachTo()`), copies (`clone()`), easing (`Transition`), keyboard and gamepad menus (`navigation` of a scene), touch buttons (`touchControls` of a camera), night and shadows (`Light`), zoom, shake and fades (`camera`), parallax, spatial grid for the collisions.
+Pathfinding (`map.findPath()`, `map.flowField()` for many enemies), patrols and moving platforms (`Path`, `followPath()`), slopes and one-way platforms (`slopes`, `oneWay` of a tileset), objects attached to others (`attachTo()`), copies (`clone()`), easing (`Transition`), keyboard and gamepad menus (`navigation` of a scene), touch buttons (`touchControls` of a camera), line of sight (`canSee()`, `raycast()`), night and shadows (`Light`), zoom, shake and fades (`camera`), parallax, spatial grid for the collisions.
 
 ## Old API, do not use it
 
@@ -137,7 +139,7 @@ It still works for some of it, so you may meet it in old code: `addColisionWithE
 
 ## Not in the engine
 
-No rigid body physics, polygon shape, raycast, isometric map, animated tile, WebGL, Tiled import, slow motion or text field. Read the `limitations` page before promising one: it gives a workaround for most of them.
+No rigid body physics, polygon shape, isometric map, animated tile, WebGL, Tiled import, slow motion or text field. Read the `limitations` page before promising one: it gives a workaround for most of them.
 
 ## Projects made with JSGEE
 

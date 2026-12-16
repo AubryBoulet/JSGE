@@ -7,7 +7,8 @@ import {Camera} from './camera.js'
 import {GameElement} from './element.js'
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, copyState, cloneState, checkGroup, deprecate, defineObjectMeta, checkOneWay, checkOpacity, checkSpace, checkParallax, parallaxJSON } from "./options.js";
 import { normalizeAngle, checkOrigin, drawSprite } from "./rotation.js";
-import { checkShape, hitBoxOf, shapeOf, shapeBounds, publicShape, contactOf, blockedContact } from "./shapes.js";
+import { checkShape, hitBoxOf, shapeOf, moveShape, shapeBounds, publicShape, shapeContact, contactOf, blockedContact } from "./shapes.js";
+import { castRay, checkRayOptions, rayPoint } from "./raycast.js";
 import { checkAnchor, sameSpace, placeEntity, anchorJSON } from "./anchor.js";
 import { FrameStats } from "./frameStats.js";
 import { FlowField } from "./pathfinding.js";
@@ -36,6 +37,9 @@ class Entity {
     #blockers = new Map(); // Elements that stopped the entity during the last update -> side of the entity stopped (their onCollision is called)
     #blockingEntities = new Map(); // Entities that stopped this one during its last update -> side stopped (count as a collision)
     #shape = 'box'; // Collision shape for the overlaps (see shape), the blocking uses the hitBox
+    #fast = false; // Overlaps tested along the way of each update, not only where it arrives (see fast)
+    #sweepFrom = null; // Fast: position before the moves of the update
+    #sweep = null; // Fast: way of the last update {dx, dy, steps}, null: it did not move
     #contact = false; // An onCollision was called for it during its last update (debug drawing of the hitboxes)
     #elevation = null; // Height of the entity for the other entities (see blockedAt), null: blocks no entity
     #plane = 0; // Entities block each other only on the same plane
@@ -119,6 +123,8 @@ class Entity {
      * @param {Function} options.onCollision - Called while the entity touches an object of these groups: onCollision(entity, other, contact) (default null)
      * @param {string} options.shape - Collision shape for the overlaps: "box" (default, the hitbox turning with the angle),
      *   "fixedBox" (the hitBox: only its center follows the rotation) or "circle" (inscribed in the hitbox), see shape
+     * @param {boolean} options.fast - The overlaps (onCollision) are tested along the whole way of each update, not only
+     *   where it arrives: a fast bullet does not jump over a thin target (default false, see fast)
      * @param {Function} options.onUpdate - Behaviour of the entity, called at the start of each update (before it moves):
      *   onUpdate(entity) (default null, see onUpdate)
      * @param {object} options.acceleration - Acceleration {x,y} (default {x:0,y:0})
@@ -144,7 +150,7 @@ class Entity {
             throw new Error('Error creating entity, assigns must be an Array of objects');
         }
         const entity = new Entity(options);
-        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onArrive', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'script', 'name', 'space', 'parallax', 'anchor', 'path'], 'Entity',
+        applyOptions(entity, options, ['currentAnimation', 'flippedX', 'flippedY', 'origin', 'autoUpdate', 'visible', 'opacity', 'blockedAt', 'elevation', 'plane', 'oneWay', 'carries', 'gravity', 'maxFallSpeed', 'onLand', 'onArrive', 'onUpdate', 'group', 'collidesWith', 'onCollision', 'shape', 'fast', 'script', 'name', 'space', 'parallax', 'anchor', 'path'], 'Entity',
             ['sprite', 'position', 'scale', 'physic', 'acceleration', 'velocity', 'angle']);
         if (options.angle !== undefined) entity.rotate(options.angle, { relative: false });
 
@@ -174,7 +180,7 @@ class Entity {
             velocity: copyState(this.velocity), currentAnimation: this.currentAnimation?.animationName,
             flippedX: this.flippedX, flippedY: this.flippedY, angle: this.angle, origin: copyState(this.origin),
             autoUpdate: this.autoUpdate, visible: this.visible, opacity: this.opacity, space: this.space, parallax: this.parallax, onLand: this.onLand, onArrive: this.onArrive, onUpdate: this.onUpdate,
-            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, shape: this.shape, script: this.script,
+            group: this.group, collidesWith: [...this.collidesWith], onCollision: this.onCollision, shape: this.shape, fast: this.fast, script: this.script,
         };
         return cloneState(this, Entity.create({...base, ...options}), assigns);
     }
@@ -214,6 +220,7 @@ class Entity {
             group: this.group,
             collidesWith: this.collidesWith.length ? [...this.collidesWith] : undefined,
             shape: this.#shape,
+            fast: this.#fast || undefined,
             anchor: this.#anchorJSON(),
             path: this.#pathJSON(),
             assigns: exportAssigns(this, 'Entity'),
@@ -643,6 +650,7 @@ class Entity {
         this.#blockingEntities.clear();
         this.#contact = false;
         this.#forgetCameras();
+        this.#sweepFrom = this.#fast ? {x: this.position.x, y: this.position.y} : null;
         if(this.#anchor){
             placeEntity(this, this.#anchor);
             this.#setStandingOn(null);
@@ -661,6 +669,7 @@ class Entity {
         this.#updateDropping();
         this.#carryRiders();
         if(this.sprite.animate) this.#updateAnimationFrame();
+        this.#setSweep();
         this.#movedInGrids();
         if(this.physic && !this.#decor){ // No collision in screen space nor for a decor (parallax)
             this.#checkEntityCollision();
@@ -1054,8 +1063,9 @@ class Entity {
         // Objects near it (1 pixel around: an entity stopped by another one touches it), see Camera._groupCandidates
         const near = () => {
             const box = this._collisionBounds, hit = Entity.#hitBox(this);
-            return { left: Math.min(box.left, hit.left) - 1, right: Math.max(box.right, hit.right) + 1,
-                top: Math.min(box.top, hit.top) - 1, bottom: Math.max(box.bottom, hit.bottom) + 1 };
+            const dx = this.#sweep ? this.#sweep.dx : 0, dy = this.#sweep ? this.#sweep.dy : 0; // Fast: the whole way
+            return { left: Math.min(box.left, hit.left, box.left - dx) - 1, right: Math.max(box.right, hit.right, box.right - dx) + 1,
+                top: Math.min(box.top, hit.top, box.top - dy) - 1, bottom: Math.max(box.bottom, hit.bottom, box.bottom - dy) + 1 };
         };
         for(const [cam] of this.#cameras){
             for(const group of this.#collidesWith){
@@ -1130,7 +1140,7 @@ class Entity {
     // Contact with another object, or null: their shapes overlap, or one stopped the other during its last update
     // (depth 0, normal of the side stopped). The normal points toward this entity.
     #touching(other){
-        const contact = contactOf(this, other);
+        const contact = this.#fast ? this.#sweptContact(other) : contactOf(this, other);
         if(contact) return contact;
         if(other instanceof Entity){
             const side = this.#blockingEntities.get(other);
@@ -1141,6 +1151,46 @@ class Entity {
         }
         const side = this.#blockers.get(other);
         return side ? blockedContact(side) : null;
+    }
+    // Fast: the way of this update, in steps shorter than half the smallest side of its hitbox (see #sweptContact)
+    #setSweep(){
+        const from = this.#sweepFrom;
+        this.#sweepFrom = null;
+        this.#sweep = null;
+        if(!from || this.#destroyed) return;
+        const dx = this.position.x - from.x, dy = this.position.y - from.y, length = Math.hypot(dx, dy);
+        if(!(length > 0)) return;
+        const box = Entity.#hitBox(this);
+        const step = Math.max(1, Math.min(box.right - box.left, box.bottom - box.top) / 2);
+        this.#sweep = {dx, dy, steps: Math.min(1000, Math.ceil(length / step))};
+    }
+    // Fast: the first overlap along the way of the last update (from just after its start to where it arrived), with
+    // at: the center of the hitbox at that moment. Where it started was tested by the update before.
+    #sweptContact(other){
+        const end = shapeOf(this), target = shapeOf(other), box = Entity.#hitBox(this);
+        const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+        const sweep = this.#sweep ?? {dx: 0, dy: 0, steps: 1};
+        for(let i = 1; i <= sweep.steps; i++){
+            const back = i / sweep.steps - 1; // -1 at the start, 0 where it arrived
+            const ox = sweep.dx * back, oy = sweep.dy * back;
+            const contact = shapeContact(i === sweep.steps ? end : moveShape(end, ox, oy), target);
+            if(contact) return {...contact, at: {x: cx + ox, y: cy + oy}};
+        }
+        return null;
+    }
+    /**
+     * Overlaps tested along the whole way of each update (onCollision, collidesWith), not only where the entity arrives:
+     * a fast bullet does not jump over a thin target. The way is cut in steps shorter than half the smallest side of its
+     * hitbox; the first overlap met is the contact, its `at` {x, y} is the center of the hitbox at that moment (the
+     * entity is not moved back). Costs more: keep it for the small fast objects. The blocking always checks the whole way.
+     */
+    get fast(){
+        return this.#fast;
+    }
+    set fast(fast){
+        if(typeof fast !== 'boolean') throw new Error('Invalid fast, must be a boolean');
+        this.#fast = fast;
+        if(!fast) this.#sweep = null;
     }
     /**
      * Collision shape for the overlaps (onCollision, overlaps()): "box" (default) is the hitbox turning with the angle
@@ -1173,6 +1223,58 @@ class Entity {
     overlaps(other){
         if(!(other instanceof Entity) && !(other instanceof GameElement)) throw new Error('Entity.overlaps: other must be an Entity or a GameElement');
         return contactOf(this, other) !== null;
+    }
+    /**
+     * First object met by a ray from the center of this entity (see Camera raycast), in the scenes of the cameras
+     * drawing it. The entity itself is never met.
+     * @param {object|Entity|GameElement} to - A point {x, y} of the world, or an object (the center of its hitBox, never met)
+     * @param {object} options - As Camera raycast: blockedAt (default: the blockedAt of the entity, 1 when it has none;
+     *   null: no wall), plane (default: its plane), groups, ignore
+     * @returns {object|null} {object, x, y, distance, normal, cell}, null: nothing met
+     */
+    raycast(to, options){
+        return this.#cast(to, options, 'raycast')[0] ?? null;
+    }
+    /**
+     * Nothing stops the view from the center of this entity to a target (see raycast(), its options): the walls blocking
+     * it by default. A target farther than range is not seen.
+     * @param {object|Entity|GameElement} target - A point {x, y} or an object (its center)
+     * @param {object} options - Options of raycast(), and range: distance seen in pixels (default: twice the larger side
+     *   of the view of its cameras, null: no limit)
+     * @returns {boolean} false too when the entity is drawn by no camera
+     */
+    canSee(target, options){
+        const where = 'Entity.canSee';
+        const range = options?.range;
+        if(range !== undefined && range !== null && (typeof range !== 'number' || !(range >= 0))) throw new Error(`${where}: invalid range, must be a number >= 0 or null`);
+        if(!this.#cameras.size) {
+            checkRayOptions(options, where, ['range']);
+            rayPoint(target, where, 'target');
+            return false;
+        }
+        const from = rayPoint(this, where, 'from'), to = rayPoint(target, where, 'target');
+        let limit = range;
+        if(limit === undefined){ // Two screens: a forgotten range does not cost long rays
+            limit = 0;
+            this.#cameras.forEach((frameId, cam)=>{ limit = Math.max(limit, 2 * Math.max(cam.dimensions.width, cam.dimensions.height) / cam.zoom); });
+        }
+        if(limit !== null && Math.hypot(to.x - from.x, to.y - from.y) > limit){
+            checkRayOptions(options, where, ['range']);
+            return false;
+        }
+        return this.#cast(target, options, 'canSee', ['range']).length === 0;
+    }
+    #cast(to, options, name, extra = []){
+        const where = `Entity.${name}`;
+        checkRayOptions(options, where, extra);
+        const {range, ...rest} = options ?? {};
+        const settings = {...rest};
+        if(settings.blockedAt === undefined) settings.blockedAt = this.#blockedAt ?? 1;
+        if(settings.plane === undefined) settings.plane = this.#plane;
+        const skip = [this];
+        if(to?.constructor?.jsonType === 'Entity' || to?.constructor?.jsonType === 'GameElement') skip.push(to);
+        const from = rayPoint(this, where, 'from'), end = rayPoint(to, where, name === 'canSee' ? 'target' : 'to');
+        return castRay([...this.#cameras.keys()], from, end, settings, false, skip);
     }
 
     /**

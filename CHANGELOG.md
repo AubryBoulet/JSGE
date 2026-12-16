@@ -10,6 +10,12 @@ What changes for the games made with JSGE, version by version. The [migration gu
 - **Fonts**: `Font.load({ family, src, weight, style })` loads a font file, then its family can be used in the `font` of the texts. A project file can list its `fonts`, loaded by `Project.load()`.
 - **Touch controls per screen**: `Camera.touchLayout(name, config)` names a layout of touch buttons and sticks; a scene gets `touchControls` (a layout name, its own controls, or `false` for none) that replace those of its camera while it is shown (`goTo`, `openScene`). A project file lists its `touchLayouts`.
 - **Sound speed and place**: `play()` takes a `speed` (0.1 to 10, the pitch changes too, or `[min, max]` for a random one), a `pan` (-1 left to 1 right), or `at`: an entity or a point of the world whose sound gets lower with the distance and moves from left to right with its place (`range`, `falloff`). `Sound.listener` tells who hears them, the main camera by default. `speed` and `pan` can be changed while the sound plays.
+- **Rays and line of sight**: `camera.raycast(from, to, options)` gives the first wall or object met on a line (`{object, x, y, distance, normal, cell}`), `camera.raycastAll()` every one, `camera.lineOfSight()` whether nothing stops it. The walls are those of a `blockedAt` (tile cells with their slopes, elements, entities), the objects those of `groups`. On an entity: `entity.raycast(to, options)` and `entity.canSee(target, { range })`, with its own `blockedAt` and `plane`.
+- **Fast objects**: an entity with `fast: true` has its overlaps tested along its whole way in each frame, so a fast bullet no longer jumps over a thin target; its `contact.at` tells where it touched.
+
+### Fixed
+
+- **Fullscreen from a touch button**: the first tap did nothing, because browsers do not count a finger pressing down as an action of the player. When the fullscreen is refused while a finger is down, it is now asked again when the finger is lifted.
 
 ## 1.0.0-beta.1.1 (2026-12-13)
 

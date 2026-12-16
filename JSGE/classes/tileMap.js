@@ -423,6 +423,61 @@ class TileMap {
         return obstacles;
     }
     /**
+     * First blocking cell met by a segment (internal use: rays, see raycast.js), visiting the cells along it in order
+     * @param {number} x0, y0, dx, dy - The segment, from (x0, y0) to (x0 + dx, y0 + dy)
+     * @param {number} blockedAt, plane - As for _obstaclesIn
+     * @param {number} limit - Part of the segment to search (0..1)
+     * @param {function} enter - enter(x0, y0, dx, dy, rect, oneWay): {t, nx, ny} or null
+     * @returns {object|null} {t, nx, ny, cell: {column, row}}
+     */
+    _raycast(x0, y0, dx, dy, blockedAt, plane, limit, enter) {
+        if (!this.#layers.some((layer) => layer.blocking)) return null;
+        const w = this.cellWidth, h = this.cellHeight, mx = this.#position.x, my = this.#position.y;
+        // Part of the segment over the map (slabs)
+        let t0 = 0, t1 = limit;
+        for (const [o, d, min, max] of [[x0, dx, mx, mx + this.#columns * w], [y0, dy, my, my + this.#rows * h]]) {
+            if (d === 0) {
+                if (o < min || o > max) return null;
+                continue;
+            }
+            let a = (min - o) / d, b = (max - o) / d;
+            if (a > b) [a, b] = [b, a];
+            t0 = Math.max(t0, a);
+            t1 = Math.min(t1, b);
+        }
+        if (t0 > t1) return null;
+        // Walk the cells from the one at t0 (Amanatides & Woo)
+        const clamp = (v, n) => Math.min(n - 1, Math.max(0, v));
+        let column = clamp(Math.floor((x0 + dx * t0 - mx) / w), this.#columns);
+        let row = clamp(Math.floor((y0 + dy * t0 - my) / h), this.#rows);
+        const stepX = Math.sign(dx), stepY = Math.sign(dy);
+        const nextX = (c) => stepX ? ((mx + (c + (stepX > 0 ? 1 : 0)) * w) - x0) / dx : Infinity;
+        const nextY = (r) => stepY ? ((my + (r + (stepY > 0 ? 1 : 0)) * h) - y0) / dy : Infinity;
+        let tx = nextX(column), ty = nextY(row);
+        for (let guard = this.#columns + this.#rows + 2; guard > 0; guard--) {
+            const index = row * this.#columns + column;
+            const blocks = this.#cellBlocks(index, blockedAt, plane);
+            if (blocks.length) {
+                const left = mx + column * w, top = my + row * h;
+                const rect = { left, right: left + w, top, bottom: top + h };
+                const full = blocks.some((b) => b.oneWay === null && b.slope === null);
+                let best = null;
+                for (const { oneWay, slope } of full ? [{ oneWay: null, slope: null }] : blocks) {
+                    const hit = enter(x0, y0, dx, dy, { ...rect, slope }, oneWay);
+                    if (hit && hit.t <= limit && (!best || hit.t < best.t)) best = hit;
+                }
+                if (best) return { ...best, cell: { column, row } };
+            }
+            // Next cell: across the nearest grid line (both at a corner)
+            const t = Math.min(tx, ty);
+            if (t > t1) return null;
+            if (tx <= ty) { column += stepX; tx = nextX(column); }
+            if (ty <= t) { row += stepY; ty = nextY(row); }
+            if (column < 0 || row < 0 || column >= this.#columns || row >= this.#rows) return null;
+        }
+        return null;
+    }
+    /**
      * Cell under a point of the world
      * @returns {object|null} {column, row}, null outside the map
      */

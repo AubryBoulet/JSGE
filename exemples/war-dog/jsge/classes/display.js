@@ -111,9 +111,23 @@ class Display {
         try {
             await request.call(page, { navigationUI: 'hide' });
         } catch {
-            return false;
+            // A finger pressing down is not an action of the player for the browsers, lifting it is: ask again then
+            return Input._touchDown ? Display.#fullscreenAtRelease(page, request) : false;
         }
         return Display.isFullscreen;
+    }
+    // Asks the fullscreen again when a finger is lifted (the next pointerup), false if the touch is cancelled
+    static #fullscreenAtRelease(page, request) {
+        return new Promise((resolve) => {
+            const done = (e) => {
+                window.removeEventListener('pointerup', done, true);
+                window.removeEventListener('pointercancel', done, true);
+                if (e.type === 'pointercancel') return resolve(false);
+                Promise.resolve(request.call(page, { navigationUI: 'hide' })).then(() => resolve(Display.isFullscreen), () => resolve(false));
+            };
+            window.addEventListener('pointerup', done, true);
+            window.addEventListener('pointercancel', done, true);
+        });
     }
     /** Leave the fullscreen */
     static async exitFullscreen() {

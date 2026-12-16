@@ -626,6 +626,10 @@ class Input {
         window.addEventListener('blur', () => Input.#releaseAll());
         document.addEventListener('visibilitychange', () => { if (document.hidden) Input.#releaseAll(); });
     }
+    /** A finger (or pen) is down, on the game or on a touch control (internal use: Display retries the fullscreen at its release) */
+    static get _touchDown() {
+        return Input.#touches.size > 0 || Input.#claimed.size > 0;
+    }
     // A pointer event for the touch controls: true when they take it (it is then not a mouse button / touch)
     static #touchPointer(e) {
         const layer = Input.#claimed.get(e.pointerId);
