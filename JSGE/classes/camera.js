@@ -13,6 +13,7 @@ import { FrameStats } from "./frameStats.js";
 import { drawCameraHitboxes } from "./debugDraw.js";
 import { Time } from "./time.js";
 import { navigate } from "./navigation.js";
+import { castRay, checkRayOptions, rayPoint } from "./raycast.js";
 // Box of a tile map in the grid of the obstacles: kept apart, always returned
 const UNBOUNDED = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
 
@@ -64,6 +65,7 @@ class Camera {
     #grids = new Map();  // Spatial grid of the big groups, built at the first collision test of the frame (see _groupCandidates)
     #obstacleGrid = null; // Spatial grid of the obstacles when they are many, built at the first blocking test of the frame
     #fallers = [];       // Entities with a gravity of the drawn scenes (riders a moving platform can catch)
+    #rays = [];          // Rays cast during this frame, for the debug drawing of the hitboxes {from, to, hit}
     #toleranceDelta = 2; // Number of ms the camera will tolerate to consider a frame must be redraw (avoid imprecision of requestAnimationFrame)
     #childCamera = false;
     #parentCamera = null;
@@ -552,7 +554,7 @@ class Camera {
                 const objects = [];
                 this.#scenes.forEach(({items})=>items.forEach((item)=>objects.push(item.el)));
                 this.#drawList.forEach((item)=>objects.push(item.el));
-                drawCameraHitboxes(this, objects);
+                drawCameraHitboxes(this, objects, this.#rays);
                 this.#removeScroll();
             }
             if(this.#childCameras.length){ // Draw the childCamera to the main camera's canvas
@@ -788,6 +790,7 @@ class Camera {
         this.#grids = new Map();
         this.#obstacleGrid = null;
         this.#fallers = [];
+        this.#rays = [];
         const addToGroup = (el)=>{
             const group = el?.group;
             if(typeof group !== 'string') return;
@@ -983,6 +986,49 @@ class Camera {
      * @param {object} point - {x, y} in the world
      * @returns {object} {x, y} in pixels of the camera
      */
+    /**
+     * First object met by a ray going from a point to another one, in the scenes drawn by this camera (during the
+     * current frame). The ray meets the walls (blockedAt) and the objects of groups; a shape holding its start is not
+     * met, nor the objects given as from and to.
+     * @param {object|Entity|GameElement} from - A point {x, y} of the world, or an object (the center of its hitBox)
+     * @param {object|Entity|GameElement} to - Same
+     * @param {object} options
+     * @param {number} options.blockedAt - Meets the walls blocking an entity with this blockedAt: elements, entities
+     *   (elevation), tile map cells of elevation >= blockedAt, their hitBox (slopes: their line). A one way obstacle only
+     *   from its blocking side. null or absent: no wall
+     * @param {number} options.plane - With blockedAt, the walls of this plane only (see Entity plane), absent: every plane
+     * @param {string[]} options.groups - Meets the entities and elements of these groups, by their collision shape
+     * @param {object|object[]} options.ignore - Objects never met (the shooter)
+     * @returns {object|null} {object, x, y, distance, normal: {x, y}, cell: {column, row} for a tile map, else null},
+     *   null: nothing met
+     */
+    raycast(from, to, options){
+        return this.#cast(from, to, options, false, 'raycast')[0] ?? null;
+    }
+    /**
+     * Every object met by a ray (see raycast()), the nearest first: each object once (a tile map at its first cell met)
+     * @returns {object[]} The hits
+     */
+    raycastAll(from, to, options){
+        return this.#cast(from, to, options, true, 'raycastAll');
+    }
+    /**
+     * Nothing stops a ray between two points or objects (see raycast(), its options): a guard sees the player
+     * @returns {boolean}
+     */
+    lineOfSight(from, to, options){
+        return this.#cast(from, to, options, false, 'lineOfSight').length === 0;
+    }
+    #cast(from, to, options, all, name){
+        const where = `Camera.${name}`;
+        checkRayOptions(options, where);
+        const skip = [from, to].filter((value) => value?.constructor?.jsonType === 'Entity' || value?.constructor?.jsonType === 'GameElement');
+        return castRay([this], rayPoint(from, where, 'from'), rayPoint(to, where, 'to'), options ?? {}, all, skip);
+    }
+    // A ray cast during this frame (internal use: debug drawing of the hitboxes)
+    _debugRay(from, to, hit){
+        if(Camera._debug.hitboxes && this.#rays.length < 1000) this.#rays.push({from, to, hit});
+    }
     worldToScreen(point){
         Camera.#checkPoint(point, 'worldToScreen');
         return {x: (point.x - this.#scroll.x) * this.#zoom, y: (point.y - this.#scroll.y) * this.#zoom};

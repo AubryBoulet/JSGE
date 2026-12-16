@@ -6727,6 +6727,174 @@ await test('objects added while the scene is drawn', async () => {
     cam.deleteCamera(cam); c.remove();
 });
 
+await test('raycast', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
+    // Tiles of 16: 0 wall (elevation 1), 1 floor slope ◢ [0, 1], 2 platform one way "top", 3 high wall (elevation 3)
+    const tileset = Sprite.create({ dimensions: { width: 64, height: 16 }, tiles: { width: 16, height: 16, elevations: { 0: 1, 1: 1, 2: 1, 3: 3 }, slopes: { 1: [0, 1] }, oneWay: { 2: 'top' } } });
+    const c = makeCanvas(320, 128, 'raycast');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 320, height: 128 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const map = TileMap.create({ tileset, columns: 20, rows: 8 });
+    map.fill(0, { column: 10, columns: 1, row: 0, rows: 8 }); // Wall x 160-176
+    map.setTile(5, 7, 1);  // Slope x 80-96, y 112-128
+    map.setTile(2, 3, 2);  // One way platform x 32-48, y 48-64
+    map.setTile(14, 0, 3); // High wall x 224-240, y 0-16
+    const zombie = Entity.create({ sprite: rectSprite(16, 16), position: { x: 240, y: 32 }, shape: 'circle', group: 'zombie' }); // Center 248, 40, radius 8
+    const crate = GameElement.create({ sprite: rectSprite(20, 20), position: { x: 260, y: 80 }, angle: 45, group: 'crate', elevation: 0 }); // Center 270, 90
+    const pillar = GameElement.create({ sprite: rectSprite(8, 16), position: { x: 120, y: 96 }, elevation: 2, plane: 1 }); // x 120-128, y 96-112
+    scene.add(map); scene.add(zombie); scene.add(crate); scene.add(pillar);
+    const draw = () => frame(cam, () => scene.draw(cam));
+    try {
+        await draw();
+        // ---- Options
+        check('rayon : options invalides refusées', throws(() => cam.raycast({ x: 0, y: 0 }, { x: 1, y: 1 }, { far: 1 })).includes('unknown option far') &&
+            throws(() => cam.raycast({ x: 0, y: 0 }, { x: 1, y: 1 }, { blockedAt: 0 })).includes('blockedAt') &&
+            throws(() => cam.raycast({ x: 0, y: 0 }, { x: 1, y: 1 }, { groups: 'zombie' })).includes('groups') &&
+            throws(() => cam.raycast({ x: 0 }, { x: 1, y: 1 })).includes('from') && throws(() => cam.lineOfSight({ x: 0, y: 0 }, 3)).includes('to'));
+        check('rayon : sans blockedAt ni groups, ne touche rien', cam.raycast({ x: 20, y: 40 }, { x: 300, y: 40 }) === null && cam.lineOfSight({ x: 20, y: 40 }, { x: 300, y: 40 }));
+
+        // ---- Walls of the tile map
+        let hit = cam.raycast({ x: 20, y: 40 }, { x: 300, y: 40 }, { blockedAt: 1 });
+        check('rayon : mur de la map', hit && hit.object === map && hit.x === 160 && hit.y === 40 && hit.distance === 140 && hit.normal.x === -1 && hit.normal.y === 0 &&
+            hit.cell.column === 10 && hit.cell.row === 2, JSON.stringify(hit && { ...hit, object: undefined }));
+        hit = cam.raycast({ x: 300, y: 40 }, { x: 20, y: 40 }, { blockedAt: 1 });
+        check('rayon : mur de la map, de l\'autre côté', hit && hit.x === 176 && hit.normal.x === 1 && hit.cell.column === 10);
+        check('rayon : lineOfSight', !cam.lineOfSight({ x: 20, y: 40 }, { x: 300, y: 40 }, { blockedAt: 1 }) && cam.lineOfSight({ x: 20, y: 40 }, { x: 150, y: 40 }, { blockedAt: 1 }));
+        hit = cam.raycast({ x: 200, y: 8 }, { x: 300, y: 8 }, { blockedAt: 2 });
+        check('rayon : blockedAt, seuls les murs assez hauts', hit && hit.x === 224 && hit.cell.column === 14 && cam.raycast({ x: 20, y: 40 }, { x: 300, y: 40 }, { blockedAt: 2 }) === null);
+        check('rayon : départ dans un mur, pas rencontré', cam.raycast({ x: 165, y: 40 }, { x: 200, y: 40 }, { blockedAt: 1 }) === null);
+        check('rayon : le long d\'un mur sans y entrer', cam.raycast({ x: 160, y: 140 }, { x: 160, y: -10 }, { blockedAt: 1 }) === null);
+        const end = { x: 319, y: 127 };
+        hit = cam.raycast({ x: 0, y: 0 }, end, { blockedAt: 1 });
+        check('rayon : en diagonale', hit && hit.object === map && near(hit.x, 160) && near(hit.y, 160 * 127 / 319) && hit.cell.column === 10, JSON.stringify(hit && hit.cell));
+        hit = cam.raycast({ x: 30, y: 300 }, { x: 30, y: -200 }, { blockedAt: 1 });
+        check('rayon : départ et fin hors de la map', hit === null);
+        hit = cam.raycast({ x: -50, y: 40 }, { x: 400, y: 40 }, { blockedAt: 1 });
+        check('rayon : entre dans la map par le côté', hit && hit.x === 160);
+
+        // ---- Slope: its line, not its cell
+        hit = cam.raycast({ x: 92, y: 70 }, { x: 92, y: 127 }, { blockedAt: 1 });
+        check('rayon : pente, sur sa ligne', hit && near(hit.y, 116) && near(hit.normal.x, -Math.SQRT1_2) && near(hit.normal.y, -Math.SQRT1_2), JSON.stringify(hit && { ...hit, object: undefined }));
+        check('rayon : pente, la partie vide est traversée', cam.raycast({ x: 81, y: 113 }, { x: 81, y: 100 }, { blockedAt: 1 }) === null &&
+            cam.raycast({ x: 70, y: 114 }, { x: 90, y: 114 }, { blockedAt: 1 }) === null);
+
+        // ---- One way platform: only from its blocking side
+        hit = cam.raycast({ x: 40, y: 20 }, { x: 40, y: 100 }, { blockedAt: 1 });
+        check('rayon : sens unique, par le dessus', hit && hit.y === 48 && hit.normal.y === -1);
+        check('rayon : sens unique, traversé par dessous et de côté', cam.raycast({ x: 40, y: 100 }, { x: 40, y: 20 }, { blockedAt: 1 }) === null &&
+            cam.raycast({ x: 20, y: 56 }, { x: 60, y: 56 }, { blockedAt: 1 }) === null);
+
+        // ---- Elements and planes
+        hit = cam.raycast({ x: 100, y: 104 }, { x: 150, y: 104 }, { blockedAt: 1 });
+        check('rayon : élément obstacle', hit && hit.object === pillar && hit.x === 120);
+        check('rayon : plan de l\'élément', cam.raycast({ x: 100, y: 104 }, { x: 150, y: 104 }, { blockedAt: 1, plane: 0 }) === null &&
+            cam.raycast({ x: 100, y: 104 }, { x: 150, y: 104 }, { blockedAt: 1, plane: 1 })?.object === pillar &&
+            cam.raycast({ x: 100, y: 104 }, { x: 150, y: 104 }, { blockedAt: 3 }) === null);
+
+        // ---- Groups: their collision shape
+        hit = cam.raycast({ x: 200, y: 40 }, { x: 300, y: 40 }, { groups: ['zombie'] });
+        check('rayon : groupe, cercle', hit && hit.object === zombie && near(hit.x, 240) && near(hit.normal.x, -1) && hit.cell === null);
+        hit = cam.raycast({ x: 200, y: 33 }, { x: 300, y: 33 }, { groups: ['zombie'] });
+        check('rayon : groupe, bord du cercle', hit && near(hit.x, 248 - Math.sqrt(64 - 49)), JSON.stringify(hit && hit.x));
+        hit = cam.raycast({ x: 200, y: 88 }, { x: 300, y: 88 }, { groups: ['crate'] });
+        check('rayon : groupe, boîte tournée', hit && hit.object === crate && near(hit.x, 270 - 10 * Math.SQRT2 + 2) && near(hit.normal.x, -Math.SQRT1_2) && near(hit.normal.y, -Math.SQRT1_2),
+            JSON.stringify(hit && { ...hit, object: undefined }));
+        check('rayon : à côté du cercle', cam.raycast({ x: 200, y: 20 }, { x: 300, y: 20 }, { groups: ['zombie'] }) === null);
+        const all = cam.raycastAll({ x: 20, y: 40 }, { x: 300, y: 40 }, { blockedAt: 1, groups: ['zombie'] });
+        check('rayon : raycastAll, du plus proche au plus loin', all.length === 2 && all[0].object === map && all[1].object === zombie && near(all[1].distance, 220));
+        check('rayon : le premier seulement avec raycast', cam.raycast({ x: 20, y: 40 }, { x: 300, y: 40 }, { blockedAt: 1, groups: ['zombie'] }).object === map);
+        check('rayon : ignore', cam.raycast({ x: 200, y: 40 }, { x: 300, y: 40 }, { groups: ['zombie'], ignore: zombie }) === null &&
+            cam.raycast({ x: 200, y: 40 }, { x: 300, y: 40 }, { groups: ['zombie'], ignore: [crate, zombie] }) === null);
+        check('rayon : les objets de départ et d\'arrivée ignorés', cam.raycast(zombie, { x: 300, y: 40 }, { groups: ['zombie'] }) === null &&
+            cam.raycast({ x: 200, y: 40 }, zombie, { groups: ['zombie'] }) === null && cam.raycast(crate, { x: 200, y: 90 }, { groups: ['crate'] }) === null);
+        zombie.destroy();
+        check('rayon : objet détruit pendant la frame, pas rencontré', cam.raycast({ x: 200, y: 40 }, { x: 300, y: 40 }, { groups: ['zombie'] }) === null);
+
+        // ---- Entity: raycast, canSee
+        const guard = Entity.create({ sprite: rectSprite(8, 8), position: { x: 16, y: 36 }, physic: true }); // Center 20, 40
+        const player = Entity.create({ sprite: rectSprite(8, 8), position: { x: 296, y: 36 }, physic: true, elevation: 1 }); // Center 300, 40
+        const near1 = Entity.create({ sprite: rectSprite(8, 8), position: { x: 96, y: 36 }, physic: true, elevation: 1 });
+        check('rayon : canSee, entité non dessinée', guard.canSee(near1) === false);
+        scene.add(guard); scene.add(player); scene.add(near1);
+        await draw();
+        check('rayon : canSee, mur (blockedAt 1 par défaut)', !guard.canSee(player) && guard.canSee(near1) && guard.canSee(player, { blockedAt: null }));
+        check('rayon : canSee, range', !guard.canSee(near1, { range: 50 }) && guard.canSee(near1, { range: 80 }) &&
+            throws(() => guard.canSee(near1, { range: -1 })).includes('range') && throws(() => guard.canSee(near1, { far: 1 })).includes('unknown option far'));
+        check('rayon : canSee, portée par défaut 2 écrans', guard.canSee({ x: 20 + 639, y: 40 }, { blockedAt: null }) && !guard.canSee({ x: 20 + 641, y: 40 }, { blockedAt: null }) &&
+            guard.canSee({ x: 20 + 2000, y: 40 }, { blockedAt: null, range: null }));
+        guard.blockedAt = 2;
+        check('rayon : canSee, blockedAt de l\'entité', guard.canSee(player) && !guard.canSee({ x: 300, y: 8 }));
+        guard.plane = 1;
+        guard.position = { x: 16, y: 100 }; // Center 20, 104: the pillar on the way
+        check('rayon : canSee, plan de l\'entité', guard.canSee({ x: 150, y: 104 }, { blockedAt: 1 }) === false && guard.canSee({ x: 150, y: 104 }, { blockedAt: 1, plane: 0 }) &&
+            guard.raycast({ x: 150, y: 104 }, { blockedAt: 1 })?.object === pillar);
+        guard.blockedAt = null; guard.plane = 0; guard.position = { x: 16, y: 36 };
+        hit = guard.raycast({ x: 300, y: 40 }, { blockedAt: null, groups: ['zombie'] });
+        check('rayon : Entity.raycast, rien sans mur', hit === null);
+        hit = guard.raycast(player);
+        check('rayon : Entity.raycast, l\'entité obstacle d\'abord', hit && hit.object === near1 && hit.x === 96);
+        hit = guard.raycast(player, { ignore: near1 });
+        check('rayon : Entity.raycast, le mur', hit && hit.object === map && hit.x === 160);
+
+        // ---- Debug drawing of the rays of the frame
+        Camera._debug.hitboxes = true;
+        guard.onUpdate = (e) => { e.raycast({ x: 300, y: 40 }); e.raycast({ x: 20, y: 120 }, { blockedAt: null }); };
+        await draw();
+        // Lines of one pixel between two rows / columns: two half tinted pixels
+        const red = ([r, g]) => r > 80 && r > 2 * g, green = ([r, g]) => g > 60 && g > 1.5 * r;
+        check('rayon : debug, rouge jusqu\'à l\'obstacle, vert sans rien', red(px(c, 60, 40)) && green(px(c, 20, 100)) && eq(px(c, 130, 40), BLACK),
+            `${px(c, 60, 40)} ${px(c, 20, 100)} ${px(c, 130, 40)}`);
+    } finally {
+        Camera._debug.hitboxes = false;
+        cam.deleteCamera(cam);
+    }
+});
+
+await test('fast entities', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const c = makeCanvas(320, 100, 'fast');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 320, height: 100 }, backgroundColor: '#000' });
+    const scene = Scene.create();
+    const target = GameElement.create({ sprite: rectSprite(2, 40), position: { x: 100, y: 20 }, group: 'target', elevation: 0 }); // x 100-102
+    scene.add(target);
+    const shoot = async (fast, velocity = 40, frames = 4) => {
+        const hits = [];
+        const bullet = Entity.create({ sprite: rectSprite(4, 4), position: { x: 50, y: 30 }, physic: true, velocity: { x: velocity, y: 0 }, fast,
+            collidesWith: ['target'], onCollision: (e, other, contact) => hits.push({ other, contact, x: e.position.x }) });
+        scene.add(bullet);
+        for (let i = 0; i < frames; i++) await frame(cam, () => scene.draw(cam));
+        bullet.destroy();
+        return hits;
+    };
+    try {
+        check('rapide : option', Entity.create({ sprite: rectSprite(4, 4) }).fast === false && throws(() => Entity.create({ sprite: rectSprite(4, 4), fast: 1 })).includes('fast'));
+        const fastOne = Entity.create({ sprite: rectSprite(4, 4), fast: true });
+        check('rapide : clone et toJSON', fastOne.clone().fast === true && fastOne.toJSON().fast === true && !('fast' in Entity.create({ sprite: rectSprite(4, 4) }).toJSON()));
+        let hits = await shoot(false);
+        check('rapide : sans fast, la cible fine est sautée', hits.length === 0, JSON.stringify(hits.map((h) => h.x)));
+        hits = await shoot(true);
+        check('rapide : avec fast, touchée une fois', hits.length === 1 && hits[0].other === target && hits[0].x === 130, JSON.stringify(hits.map((h) => h.x)));
+        const contact = hits[0]?.contact;
+        check('rapide : contact.at sur le trajet', contact && contact.at.x === 100 && contact.at.y === 32 && contact.normal.x === -1 && contact.depth > 0, JSON.stringify(contact));
+        hits = await shoot(true, -40);
+        check('rapide : dans l\'autre sens, pas de cible', hits.length === 0);
+        hits = await shoot(true, 3, 20);
+        check('rapide : lente, touchée pendant le chevauchement', hits.length >= 1 && hits.every((h) => h.contact.at.x <= h.x + 2 && h.contact.at.x > h.x + 2 - 3), JSON.stringify(hits.map((h) => h.x)));
+        // An element with onCollision (not a group)
+        let touched = 0;
+        const wire = GameElement.create({ sprite: rectSprite(2, 40), position: { x: 200, y: 20 }, elevation: 0, onCollision: () => { touched++; } });
+        scene.add(wire);
+        const runner = Entity.create({ sprite: rectSprite(4, 4), position: { x: 150, y: 30 }, physic: true, velocity: { x: 40, y: 0 }, fast: true });
+        scene.add(runner);
+        for (let i = 0; i < 3; i++) await frame(cam, () => scene.draw(cam));
+        check('rapide : élément avec onCollision', touched === 1, String(touched));
+        runner.destroy();
+    } finally {
+        cam.deleteCamera(cam);
+    }
+});
+
 await test('easing functions', async () => {
     const names = Object.getOwnPropertyNames(Bezier).filter((name) => typeof Bezier[name] === 'function');
     check('Bezier : 31 fonctions', names.length === 31, String(names.length));

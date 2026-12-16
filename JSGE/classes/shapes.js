@@ -60,6 +60,13 @@ function shapeOf(obj) {
     return { type: 'box', aligned: false, points, center,
         bounds: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) } };
 }
+/** The same shape moved by (dx, dy) (internal form, see shapeOf) */
+function moveShape(shape, dx, dy) {
+    const bounds = shape.bounds && { left: shape.bounds.left + dx, right: shape.bounds.right + dx, top: shape.bounds.top + dy, bottom: shape.bounds.bottom + dy };
+    if (shape.type === 'circle') return { ...shape, x: shape.x + dx, y: shape.y + dy, bounds };
+    if (shape.aligned) return { ...shape, left: shape.left + dx, right: shape.right + dx, top: shape.top + dy, bottom: shape.bottom + dy };
+    return { ...shape, points: shape.points.map((p) => ({ x: p.x + dx, y: p.y + dy })), center: { x: shape.center.x + dx, y: shape.center.y + dy }, bounds };
+}
 /** Box {left, right, top, bottom} holding the whole shape (spatial grids) */
 function shapeBounds(shape) {
     return shape.aligned ? { left: shape.left, right: shape.right, top: shape.top, bottom: shape.bottom } : { ...shape.bounds };
@@ -160,4 +167,4 @@ function blockedContact(side, toward = true) {
     return { normal: toward ? { ...n } : { x: -n.x || 0, y: -n.y || 0 }, depth: 0 };
 }
 
-export { SHAPES, checkShape, rawBox, hitBoxOf, shapeOf, shapeBounds, publicShape, shapeContact, contactOf, blockedContact };
+export { SHAPES, checkShape, rawBox, hitBoxOf, shapeOf, moveShape, shapeBounds, publicShape, shapeContact, contactOf, blockedContact };

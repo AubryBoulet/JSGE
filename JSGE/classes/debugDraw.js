@@ -10,12 +10,13 @@
 //   TileMaps: the blocking cells in view, red; a slope (Sprite tiles slopes) as its solid part.
 //   One way objects (oneWay): dashed, the blocking side drawn thick.
 //   Paths: the line followed, a dot on each point, the first one bigger.
+//   Rays cast during the frame (Camera raycast...): green, red up to the object met.
 //   A collision shape other than the hitBox (a circle, a turned box) is drawn as it is; the hitBox, used for the
 //     blocking, is then also drawn dotted for the objects that block or are blocked.
 import { shapeOf } from "./shapes.js";
 import { isDecorLayer } from "./options.js";
 
-const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d', path: '#5ce0a0' };
+const COLORS = { physic: '#4da3ff', obstacle: '#ff9f43', entity: '#c8c8c8', element: '#ff5c5c', decor: '#9a9a9a', tile: '#ff5c5c', blocked: '#ffd84d', path: '#5ce0a0', ray: '#5ce0a0', rayHit: '#ff4d6d' };
 
 // Collision shape other than the hitBox (a circle or a turned box), filled if asked; false when it is the hitBox
 function shape(ctx, px, el, color, { fill = false } = {}) {
@@ -173,12 +174,34 @@ function drawHitboxes(ctx, view, objects, px = 1) {
     ctx.restore();
 }
 
+// Rays cast during the frame (see raycast.js): green when nothing was met, red to the hit with a cross on it
+function drawRays(ctx, rays, px) {
+    if (!rays.length) return;
+    ctx.save();
+    ctx.lineWidth = px;
+    for (const { from, to, hit } of rays) {
+        ctx.strokeStyle = hit ? COLORS.rayHit : COLORS.ray;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(hit ? hit.x : to.x, hit ? hit.y : to.y);
+        ctx.stroke();
+        if (!hit) continue;
+        const r = 3 * px;
+        ctx.beginPath();
+        ctx.moveTo(hit.x - r, hit.y - r); ctx.lineTo(hit.x + r, hit.y + r);
+        ctx.moveTo(hit.x + r, hit.y - r); ctx.lineTo(hit.x - r, hit.y + r);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
 /**
  * Draw the hitboxes of the objects drawn by a camera (scroll applied by the camera; internal use: Camera). The objects
  * in screen space (see Entity space) are drawn without the scroll.
  */
-function drawCameraHitboxes(camera, objects) {
+function drawCameraHitboxes(camera, objects, rays = []) {
     const { x, y, width, height, zoom } = camera._view, ctx = camera.cameraCtx;
+    drawRays(ctx, rays, 1 / zoom);
     // The decors drawn moved by a parallax or repeated block nothing and collide with nothing: no hitbox
     objects = objects.filter((el) => el.space === 'screen' || !isDecorLayer(el));
     // Lines of one pixel of the camera whatever the zoom
