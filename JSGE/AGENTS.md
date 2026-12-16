@@ -129,6 +129,8 @@ ES modules do not load from `file://`: serve the folder (`npx serve`, `python3 -
 
 **Rays and fast objects**: `enemy.canSee(player)` (walls between their centers, `range` default 2 screens, `null` no limit), `entity.raycast(to, { groups: ["enemy"] })` for a laser (first hit `{object, x, y, distance, normal, cell}`), `camera.raycast / raycastAll / lineOfSight(from, to, { blockedAt, plane, groups, ignore })`. A bullet faster than its targets are thin gets `fast: true`: its overlaps are tested along its way, `contact.at` tells where it touched.
 
+**Flipped and turned tiles**: `map.setTile(column, row, tile, layer, { flippedX, flippedY, rotation })` (rotation 0, 90, 180, 270 clockwise, the flips first; 90 / 270 only with square tiles), `map.getTileTransform(column, row, layer)`, same options in `fill()`. Do not draw a mirrored copy of a tile in the tileset. One-way sides and slopes follow the transform; a slope turned by 90 / 270 blocks as a full square. In `project.json`, a layer's `transforms` holds a code per cell (flippedX 1 + flippedY 2 + quarter turns x 4).
+
 ## Already in the engine, do not write it again
 
 Pathfinding (`map.findPath()`, `map.flowField()` for many enemies), patrols and moving platforms (`Path`, `followPath()`), slopes and one-way platforms (`slopes`, `oneWay` of a tileset), objects attached to others (`attachTo()`), copies (`clone()`), easing (`Transition`), keyboard and gamepad menus (`navigation` of a scene), touch buttons (`touchControls` of a camera), line of sight (`canSee()`, `raycast()`), night and shadows (`Light`), zoom, shake and fades (`camera`), parallax, spatial grid for the collisions.

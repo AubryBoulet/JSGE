@@ -4,6 +4,7 @@
 
 // Pathfinding on the grid of a TileMap (see TileMap.findPath and Entity.followPath)
 import { checkOptions } from "./options.js";
+import { transformSide } from "./tileTransform.js";
 
 // Bits of a cell in a passability mask: blocked from every side, or from one side only (one-way tiles)
 const FULL = 1, TOP = 2, BOTTOM = 4, LEFT = 8, RIGHT = 16;
@@ -53,9 +54,10 @@ class Navigation {
     #counts(layer, plane) {
         return layer.blocking && (layer.plane === null || layer.plane === plane);
     }
-    static #bits(tileset, tile, blockedAt) {
+    // Sides a tile blocks from, with the transform of its cell (a one-way side turns with the tile)
+    static #bits(tileset, tile, code, blockedAt) {
         if (tileset.tileElevation(tile) < blockedAt) return 0;
-        return SIDE_BITS[tileset.tileOneWay(tile)] ?? FULL;
+        return SIDE_BITS[transformSide(tileset.tileOneWay(tile), code)] ?? FULL;
     }
     #cellBits(index, blockedAt, plane) {
         if (blockedAt === null) return 0;
@@ -63,7 +65,7 @@ class Navigation {
         for (const layer of this.#layers()) {
             if (!this.#counts(layer, plane)) continue;
             const tile = layer._cells[index];
-            if (tile >= 0) bits |= Navigation.#bits(layer.drawnTileset, tile, blockedAt);
+            if (tile >= 0) bits |= Navigation.#bits(layer.drawnTileset, tile, layer._transforms[index], blockedAt);
         }
         return bits;
     }
@@ -103,12 +105,13 @@ class Navigation {
         if (blockedAt !== null) {
             for (const layer of this.#layers()) {
                 if (!this.#counts(layer, plane)) continue;
-                const tileset = layer.drawnTileset, cells = layer._cells, bitsOf = [];
+                const tileset = layer.drawnTileset, cells = layer._cells, transforms = layer._transforms, bitsOf = [];
                 for (let i = 0; i < count; i++) {
                     const tile = cells[i];
                     if (tile < 0) continue;
-                    let bits = bitsOf[tile];
-                    if (bits === undefined) bits = bitsOf[tile] = Navigation.#bits(tileset, tile, blockedAt);
+                    const key = tile * 16 + transforms[i]; // A tile and its transform code (0 to 15)
+                    let bits = bitsOf[key];
+                    if (bits === undefined) bits = bitsOf[key] = Navigation.#bits(tileset, tile, transforms[i], blockedAt);
                     mask[i] |= bits;
                 }
             }

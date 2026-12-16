@@ -6895,6 +6895,122 @@ await test('fast entities', async () => {
     }
 });
 
+await test('tile transforms', async () => {
+    const throws = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const roundTrip = (json) => JSON.parse(JSON.stringify(json));
+    const GREEN = [0, 255, 0, 255], YELLOW = [255, 255, 0, 255];
+    // Tile 0: four quarters, red top left, green top right, blue bottom left, yellow bottom right; tile 1 plain white
+    const tileset = Sprite.create({ name: 'quarters', dimensions: { width: 20, height: 10 }, tiles: { width: 10, height: 10 } });
+    [['#f00', 0, 0], ['#0f0', 5, 0], ['#00f', 0, 5], ['#ff0', 5, 5]].forEach(([color, x, y]) => { tileset.ctx.fillStyle = color; tileset.ctx.fillRect(x, y, 5, 5); });
+    tileset.ctx.fillStyle = '#fff'; tileset.ctx.fillRect(10, 0, 10, 10);
+    const c = makeCanvas(100, 20, 'tile transforms');
+    const cam = Camera.create({ canvas: c, dimensions: { width: 100, height: 20 }, backgroundColor: '#000' });
+    try {
+        // ---- API
+        const map = TileMap.create({ tileset, columns: 5, rows: 1, scale: 2, name: 'turned' });
+        map.setTile(0, 0, 0);
+        map.setTile(1, 0, 0, 0, { flippedX: true });
+        map.setTile(2, 0, 0, 0, { flippedY: true });
+        map.setTile(3, 0, 0, 0, { rotation: 90 });
+        map.setTile(4, 0, 0, 0, { flippedX: true, rotation: 90 });
+        check('transform : getTileTransform', same(map.getTileTransform(0, 0), { flippedX: false, flippedY: false, rotation: 0 }) &&
+            same(map.getTileTransform(1, 0), { flippedX: true, flippedY: false, rotation: 0 }) && same(map.getTileTransform(4, 0, 0), { flippedX: true, flippedY: false, rotation: 90 }) &&
+            map.getTile(4, 0) === 0, JSON.stringify(map.getTileTransform(4, 0)));
+        check('transform : codes du calque', same(map.layer(0).transforms, [0, 1, 2, 4, 5]), JSON.stringify(map.layer(0).transforms));
+        check('transform : valeurs invalides refusées', throws(() => map.setTile(0, 0, 0, 0, { rotation: 45 })).includes('0, 90, 180 or 270') &&
+            throws(() => map.setTile(0, 0, 0, 0, { flippedX: 1 })).includes('booleans') && throws(() => map.setTile(0, 0, 0, 0, 'x')).includes('must be an object') &&
+            throws(() => { map.layer(0).transforms = [0, 0, 0, 0, 16]; }).includes('from 0 to 15') && throws(() => { map.layer(0).transforms = [0]; }).includes('5 cells'));
+        const unknown = await warnings(() => map.setTile(0, 0, 0, 0, { flip: true }));
+        check('transform : option inconnue signalée', unknown.length === 1 && unknown[0].includes('"flip"'), JSON.stringify(unknown));
+        const tall = Sprite.create({ dimensions: { width: 10, height: 20 }, tiles: { width: 10, height: 20 } });
+        const tallMap = TileMap.create({ tileset: tall, columns: 2, rows: 1 });
+        check('transform : quart de tour refusé pour des tuiles non carrées', throws(() => tallMap.setTile(0, 0, 0, 0, { rotation: 90 })).includes('square') &&
+            throws(() => tallMap.fill(0, { rotation: 270 })).includes('square') && throws(() => tallMap.addLayer({ tiles: [0, 0], transforms: [4, 0] })).includes('square') &&
+            (tallMap.setTile(0, 0, 0, 0, { rotation: 180, flippedX: true }), tallMap.layer(0).transforms[0] === 9));
+
+        // ---- Drawing: the quarters of each cell (20 px)
+        const scene = Scene.create();
+        scene.add(map);
+        await frame(cam, () => scene.draw(cam));
+        const quarters = (column) => [[5, 5], [15, 5], [5, 15], [15, 15]].map(([x, y]) => px(c, column * 20 + x, y));
+        const expect = [
+            [RED, GREEN, BLUE, YELLOW], // as in the tileset
+            [GREEN, RED, YELLOW, BLUE], // flippedX
+            [BLUE, YELLOW, RED, GREEN], // flippedY
+            [BLUE, RED, YELLOW, GREEN], // rotation 90: the top left quarter goes top right
+            [YELLOW, GREEN, BLUE, RED], // flippedX then rotation 90
+        ];
+        expect.forEach((colors, column) => check(`transform : dessin de la cellule ${column}`, quarters(column).every((p, i) => eq(p, colors[i])), JSON.stringify(quarters(column))));
+
+        // ---- Changes: a new tile without transform resets it, an empty cell keeps none, fill, resize
+        map.setTile(1, 0, 1);
+        map.setTile(2, 0, -1, 0, { flippedY: true });
+        check('transform : setTile sans transform la retire, cellule vide sans transform', map.layer(0).transforms[1] === 0 && map.layer(0).transforms[2] === 0);
+        map.fill(0, { column: 1, columns: 2, rotation: 180 });
+        check('transform : fill', same(map.layer(0).transforms, [0, 8, 8, 4, 5]), JSON.stringify(map.layer(0).transforms));
+        map.layer(0).tiles = [0, -1, 0, 0, 0];
+        check('transform : tiles vide la transform des cellules vides', same(map.layer(0).transforms, [0, 0, 8, 4, 5]));
+        map.resize(6, 2);
+        check('transform : resize les garde', same(map.layer(0).transforms, [0, 0, 8, 4, 5, 0, 0, 0, 0, 0, 0, 0]), JSON.stringify(map.layer(0).transforms));
+        map.resize(5, 1);
+
+        // ---- JSON: left out without transform, loaded back
+        const plain = TileMap.create({ tileset, columns: 2, rows: 1, layers: [{ tiles: [0, 1] }] });
+        check('transform : pas de transforms dans le JSON sans transformation', !('transforms' in plain.toJSON().layers[0]));
+        const level = Scene.create({ name: 'level' });
+        level.add(map);
+        let json;
+        await warnings(() => { json = roundTrip(Project.create({ scenes: [level] })); });
+        check('transform : transforms exporté', same(json.scenes[0].objects[0].layers[0].transforms, [0, 0, 8, 4, 5]), JSON.stringify(json.scenes[0].objects[0].layers[0]));
+        let loaded;
+        await warnings(async () => { loaded = await Project.load(json); });
+        const back = loaded.scene('level').get('turned');
+        check('transform : relu', same(back.getTileTransform(4, 0), { flippedX: true, flippedY: false, rotation: 90 }) &&
+            same(back.layer(0).transforms, [0, 0, 8, 4, 5]) && same(back.layer(0).tiles, [0, -1, 0, 0, 0]), JSON.stringify(roundTrip(back).layers));
+
+        // ---- Collisions: one-way side and slopes turned with the tile
+        // Tiles of 10 px: 0 full, 1 one-way from the top, 2 slope [0, 1]
+        const blocks = Sprite.create({ name: 'tblocks', dimensions: { width: 30, height: 10 }, tiles: { width: 10, height: 10, elevations: { 0: 1, 1: 1, 2: 1 }, oneWay: { 1: 'top' }, slopes: { 2: [0, 1] } } });
+        const cell = TileMap.create({ tileset: blocks, columns: 1, rows: 1 });
+        const obstacle = (tile, transform) => { cell.setTile(0, 0, tile, 0, transform); const [o] = cell._obstaclesIn(0, 0, 10, 10, 1); return o; };
+        const sides = [undefined, { rotation: 90 }, { rotation: 180 }, { rotation: 270 }, { flippedX: true }, { flippedY: true }, { flippedX: true, rotation: 90 }].map((t) => obstacle(1, t).oneWay);
+        check('transform : côté oneWay tourné', same(sides, ['top', 'right', 'bottom', 'left', 'top', 'bottom', 'right']), JSON.stringify(sides));
+        const slopeOf = (transform) => obstacle(2, transform).slope;
+        check('transform : pente flippedX, heights échangées', same(slopeOf({ flippedX: true }), { kind: 'floor', left: 1, right: 0 }), JSON.stringify(slopeOf({ flippedX: true })));
+        check('transform : pente flippedY, plafond', same(slopeOf({ flippedY: true }), { kind: 'ceiling', left: 0, right: 1 }));
+        check('transform : pente demi-tour', same(slopeOf({ rotation: 180 }), { kind: 'ceiling', left: 1, right: 0 }) && same(slopeOf({ flippedX: true, rotation: 180 }), slopeOf({ flippedY: true })) &&
+            slopeOf({ flippedX: true }) === slopeOf({ flippedX: true }) && same(slopeOf(), { kind: 'floor', left: 0, right: 1 }));
+        let turned;
+        const warned = await warnings(() => { turned = obstacle(2, { rotation: 90 }); obstacle(2, { rotation: 270 }); });
+        check('transform : pente en quart de tour, carré plein et un seul avertissement', turned.slope === null && turned.oneWay === null && warned.length === 1 && warned[0].includes('full square'), JSON.stringify(warned));
+
+        // Pathfinding: a one-way floor turned upside down is crossed downward only
+        const floors = TileMap.create({ tileset: blocks, columns: 3, rows: 3 });
+        floors.fill(1, { row: 1, rows: 1, rotation: 180 });
+        check('transform : findPath suit le côté tourné', floors.findPath({ x: 15, y: 5 }, { x: 15, y: 25 }) !== null && floors.findPath({ x: 15, y: 25 }, { x: 15, y: 5 }) === null);
+        floors.setTile(1, 1, 1);
+        check('transform : findPath après setTile', floors.findPath({ x: 15, y: 25 }, { x: 15, y: 5 }) !== null);
+
+        // An entity falling on a flipped slope lands on the mirrored line
+        const ramps = Sprite.create({ name: 'tramps', dimensions: { width: 32, height: 16 }, tiles: { width: 16, height: 16, elevations: { 0: 1, 1: 1 }, slopes: { 1: [0, 1] } } });
+        const land = async (transform) => {
+            const ground = TileMap.create({ tileset: ramps, columns: 6, rows: 8 });
+            ground.fill(0, { row: 7, rows: 1 });
+            ground.setTile(2, 6, 1, 0, transform);
+            const s = Scene.create();
+            const e = Entity.create({ sprite: rectSprite(8, 8), physic: true, blockedAt: 1, position: { x: 34, y: 60 }, gravity: { y: 1 } });
+            s.add(ground); s.add(e);
+            for (let i = 0; i < 30; i++) await frame(cam, () => s.draw(cam));
+            return e.hitBox.bottom;
+        };
+        const normal = await land(), flipped = await land({ flippedX: true });
+        check('transform : entité posée sur la pente retournée', Math.abs(normal - 106) < 0.01 && Math.abs(flipped - 102) < 0.01, `${normal} ${flipped}`);
+    } finally {
+        cam.deleteCamera(cam);
+    }
+});
+
 await test('easing functions', async () => {
     const names = Object.getOwnPropertyNames(Bezier).filter((name) => typeof Bezier[name] === 'function');
     check('Bezier : 31 fonctions', names.length === 31, String(names.length));

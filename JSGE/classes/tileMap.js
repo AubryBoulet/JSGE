@@ -7,6 +7,7 @@ import { Camera } from "./camera.js";
 import { applyOptions, checkOptions, checkName, exportAssigns, compact, defineObjectMeta, checkOpacity, checkParallax, parallaxJSON } from "./options.js";
 import { FrameStats } from "./frameStats.js";
 import { findPath, Navigation, FlowField } from "./pathfinding.js";
+import { FLIP_X, FLIP_Y, transformCode, transformOf, checkTurn, checkCode, transformSide, transformSlope } from "./tileTransform.js";
 
 // Number of a cell without tile
 const EMPTY = -1;
@@ -34,6 +35,7 @@ function checkTile(tile, tileset, what = 'tile') {
 class TileLayer {
     #map;
     #tiles;
+    #transforms; // Transform code of each cell (see transformCode), 0: none
     #name = null;
     #tileset = null;
     #visible = true;
@@ -46,10 +48,10 @@ class TileLayer {
         this.#map = map;
         options = checkOptions(options, 'TileLayer');
         Object.keys(options).forEach((key) => {
-            if (!['name', 'tileset', 'visible', 'opacity', 'blocking', 'plane', 'tiles'].includes(key))
+            if (!['name', 'tileset', 'visible', 'opacity', 'blocking', 'plane', 'tiles', 'transforms'].includes(key))
                 console.warn(`[JSGE] TileMap layer: unknown option "${key}" ignored`);
         });
-        const { name = null, tileset = null, visible = true, opacity = 1, blocking = true, plane = null, tiles = null } = options;
+        const { name = null, tileset = null, visible = true, opacity = 1, blocking = true, plane = null, tiles = null, transforms = null } = options;
         this.blocking = blocking;
         this.plane = plane;
         this.name = name;
@@ -57,14 +59,19 @@ class TileLayer {
         this.visible = visible;
         this.opacity = opacity;
         this.#tiles = new Int32Array(map.columns * map.rows).fill(EMPTY);
+        this.#transforms = new Uint8Array(map.columns * map.rows);
         if (tiles !== null) this.tiles = tiles;
+        if (transforms !== null) this.transforms = transforms;
     }
     /**
-     * Export the layer: {name, tileset, visible, opacity, blocking, plane, tiles}, the tileset given by its name (null: the tileset of
-     * the map), tiles being the tile numbers of the cells row by row (-1: empty cell)
+     * Export the layer: {name, tileset, visible, opacity, blocking, plane, tiles, transforms}, the tileset given by its name (null:
+     * the tileset of the map), tiles being the tile numbers of the cells row by row (-1: empty cell), transforms their
+     * transform codes (see transforms), left out when no cell is flipped or turned
      */
     toJSON() {
-        return { name: this.#name, tileset: this.#tileset?.name ?? null, visible: this.#visible, opacity: this.#opacity, blocking: this.#blocking, plane: this.#plane, tiles: this.tiles };
+        const json = { name: this.#name, tileset: this.#tileset?.name ?? null, visible: this.#visible, opacity: this.#opacity, blocking: this.#blocking, plane: this.#plane, tiles: this.tiles };
+        if (this.#transforms.some((code) => code !== 0)) json.transforms = this.transforms;
+        return json;
     }
     /** Name of the layer (string or null), used by tileMap.layer(name) */
     set name(name) { this.#name = checkName(name); }
@@ -127,20 +134,43 @@ class TileLayer {
         const tileset = this.drawnTileset;
         tiles.forEach((tile, i) => checkTile(tile, tileset, `tile (cell ${i})`));
         this.#tiles = Int32Array.from(tiles);
+        this.#tiles.forEach((tile, i) => { if (tile === EMPTY) this.#transforms[i] = 0; }); // An empty cell has no transform
         this.#map._blockingChanged();
     }
     get tiles() { return Array.from(this.#tiles); }
+    /**
+     * Transforms of the cells, row by row (columns x rows codes from 0 to 15: flippedX 1 + flippedY 2 + quarter turns
+     * clockwise x 4, the flips applied first; 0: as in the tileset). The getter returns a copy: change a cell with
+     * tileMap.setTile(), read it with tileMap.getTileTransform(). An empty cell keeps no transform.
+     */
+    set transforms(transforms) {
+        const count = this.#map.columns * this.#map.rows;
+        if (!Array.isArray(transforms) && !ArrayBuffer.isView(transforms))
+            throw new Error('Invalid transforms, must be an array of transform codes');
+        if (transforms.length !== count)
+            throw new Error(`Invalid transforms, ${transforms.length} codes given for ${count} cells (columns x rows)`);
+        const tileset = this.drawnTileset;
+        transforms.forEach((code, i) => checkTurn(checkCode(code, `transform (cell ${i})`), tileset, `TileMap layer transforms (cell ${i})`));
+        this.#transforms = Uint8Array.from(transforms);
+        this.#tiles.forEach((tile, i) => { if (tile === EMPTY) this.#transforms[i] = 0; });
+        this.#map._blockingChanged();
+    }
+    get transforms() { return Array.from(this.#transforms); }
     /** Tileset the layer is drawn with: its own tileset, or the tileset of the map */
     get drawnTileset() { return this.#tileset ?? this.#map.tileset; }
 
     // Internal use (TileMap)
     get _cells() { return this.#tiles; }
+    get _transforms() { return this.#transforms; }
     _resize(columns, rows) {
-        const previous = this.#tiles, oldColumns = this.#map.columns, oldRows = this.#map.rows;
+        const previous = this.#tiles, previousTransforms = this.#transforms, oldColumns = this.#map.columns, oldRows = this.#map.rows;
         this.#tiles = new Int32Array(columns * rows).fill(EMPTY);
+        this.#transforms = new Uint8Array(columns * rows);
         for (let row = 0; row < Math.min(rows, oldRows); row++)
-            for (let column = 0; column < Math.min(columns, oldColumns); column++)
+            for (let column = 0; column < Math.min(columns, oldColumns); column++) {
                 this.#tiles[row * columns + column] = previous[row * oldColumns + column];
+                this.#transforms[row * columns + column] = previousTransforms[row * oldColumns + column];
+            }
     }
 }
 
@@ -250,6 +280,8 @@ class TileMap {
      * @param {boolean} options.blocking - The tiles of the layer block the entities (default true)
      * @param {number} options.plane - The layer blocks only the entities of this plane (default null: every plane)
      * @param {number[]} options.tiles - Tile numbers of the cells row by row, -1 for an empty cell (default: empty)
+     * @param {number[]} options.transforms - Transform codes of the cells row by row, see TileLayer transforms (default:
+     *   none)
      * @param {number} index - Position of the layer, 0 being the bottom one (default: on top of the others)
      * @returns {TileLayer}
      */
@@ -311,17 +343,38 @@ class TileMap {
         return this.layer(layer)._cells[row * this.#columns + column];
     }
     /**
+     * Flips and rotation of a cell (see setTile)
+     * @param {number} column
+     * @param {number} row
+     * @param {number|string} layer - Index or name of the layer (default 0)
+     * @returns {object} {flippedX, flippedY, rotation}, no flip and rotation 0 for an empty cell
+     */
+    getTileTransform(column, row, layer = 0) {
+        this.#checkCell(column, row);
+        return transformOf(this.layer(layer)._transforms[row * this.#columns + column]);
+    }
+    /**
      * Change the tile of a cell
      * @param {number} column
      * @param {number} row
      * @param {number} tile - Tile number, -1 to empty the cell
      * @param {number|string} layer - Index or name of the layer (default 0)
+     * @param {object} transform - How the tile is drawn, flipped first then turned (default: as in the tileset). The
+     *   collisions follow: a one-way side turns with the tile, a slope flips (flippedX swaps its heights, flippedY makes
+     *   a floor a ceiling); a slope turned by 90 / 270 blocks as a full square (with a warning)
+     * @param {boolean} transform.flippedX - Mirror the tile from left to right (default false)
+     * @param {boolean} transform.flippedY - Mirror the tile from top to bottom (default false)
+     * @param {number} transform.rotation - Turn the tile clockwise: 0, 90, 180 or 270 degrees (default 0), 90 and 270
+     *   only with square tiles
      */
-    setTile(column, row, tile, layer = 0) {
+    setTile(column, row, tile, layer = 0, transform) {
         this.#checkCell(column, row);
         const found = this.layer(layer);
+        const tileset = found.drawnTileset;
+        const code = checkTurn(transformCode(transform, 'TileMap.setTile'), tileset, 'TileMap.setTile');
         const index = row * this.#columns + column;
-        found._cells[index] = checkTile(tile, found.drawnTileset);
+        found._cells[index] = checkTile(tile, tileset);
+        found._transforms[index] = tile === EMPTY ? 0 : code;
         this.#navigation.cellChanged(index);
     }
     /**
@@ -333,17 +386,22 @@ class TileMap {
      * @param {number} options.row - First row (default 0)
      * @param {number} options.columns - Number of columns (default: up to the right edge)
      * @param {number} options.rows - Number of rows (default: up to the bottom edge)
+     * @param {boolean} options.flippedX, options.flippedY - Mirror the tiles (default false), see setTile
+     * @param {number} options.rotation - Turn the tiles clockwise: 0, 90, 180 or 270 (default 0), see setTile
      */
-    fill(tile, { layer = 0, column = 0, row = 0, columns = this.#columns - column, rows = this.#rows - row } = {}) {
+    fill(tile, { layer = 0, column = 0, row = 0, columns = this.#columns - column, rows = this.#rows - row, flippedX = false, flippedY = false, rotation = 0 } = {}) {
         const found = this.layer(layer);
         checkTile(tile, found.drawnTileset);
+        const code = tile === EMPTY ? 0 : checkTurn(transformCode({ flippedX, flippedY, rotation }, 'TileMap.fill'), found.drawnTileset, 'TileMap.fill');
         if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 1 || rows < 1)
             throw new Error('TileMap.fill: columns and rows must be integers > 0');
         this.#checkCell(column, row);
         this.#checkCell(column + columns - 1, row + rows - 1);
-        const cells = found._cells;
-        for (let r = row; r < row + rows; r++)
+        const cells = found._cells, transforms = found._transforms;
+        for (let r = row; r < row + rows; r++) {
             cells.fill(tile, r * this.#columns + column, r * this.#columns + column + columns);
+            transforms.fill(code, r * this.#columns + column, r * this.#columns + column + columns);
+        }
         this.#navigation.invalidate();
     }
     /**
@@ -394,7 +452,8 @@ class TileMap {
             const tile = layer._cells[index];
             const tileset = layer.drawnTileset;
             if (tile < 0 || tileset.tileElevation(tile) < blockedAt) return;
-            const oneWay = tileset.tileOneWay(tile), slope = tileset._tileSlope(tile);
+            const code = layer._transforms[index];
+            const oneWay = transformSide(tileset.tileOneWay(tile), code), slope = transformSlope(tileset._tileSlope(tile), code, tileset, tile);
             if (!blocks.some((b) => b.oneWay === oneWay && b.slope === slope)) blocks.push({ oneWay, slope });
         });
         return blocks;
@@ -585,7 +644,7 @@ class TileMap {
             if (!tileset.imageLoaded) return;
             const { width: tileWidth, height: tileHeight, margin, spacing } = tileset.tiles;
             const tileColumns = tileset.tileColumns, count = tileset.tileCount, image = tileset.image;
-            const cells = layer._cells;
+            const cells = layer._cells, transforms = layer._transforms;
             const alpha = layer.opacity < 1;
             if (alpha) { ctx.save(); ctx.globalAlpha *= layer.opacity; }
             for (let row = top; row <= bottom; row++) {
@@ -593,10 +652,22 @@ class TileMap {
                 for (let column = left; column <= right; column++) {
                     const tile = cells[row * this.#columns + column];
                     if (tile < 0 || tile >= count) continue;
-                    const x = xs[column - left];
-                    ctx.drawImage(image,
-                        margin + (tile % tileColumns) * (tileWidth + spacing), margin + Math.floor(tile / tileColumns) * (tileHeight + spacing), tileWidth, tileHeight,
-                        x, y, xs[column - left + 1] - x, h);
+                    const x = xs[column - left], w = xs[column - left + 1] - x;
+                    const sx = margin + (tile % tileColumns) * (tileWidth + spacing), sy = margin + Math.floor(tile / tileColumns) * (tileHeight + spacing);
+                    const code = transforms[row * this.#columns + column];
+                    if (code === 0) {
+                        ctx.drawImage(image, sx, sy, tileWidth, tileHeight, x, y, w, h);
+                        continue;
+                    }
+                    // Flipped / turned: drawn around the center of the cell (turned by a quarter, its sides swap)
+                    const turns = code >> 2;
+                    ctx.save();
+                    ctx.translate(x + w / 2, y + h / 2);
+                    if (turns) ctx.rotate(turns * Math.PI / 2);
+                    ctx.scale(code & FLIP_X ? -1 : 1, code & FLIP_Y ? -1 : 1);
+                    const dw = turns % 2 ? h : w, dh = turns % 2 ? w : h;
+                    ctx.drawImage(image, sx, sy, tileWidth, tileHeight, -dw / 2, -dh / 2, dw, dh);
+                    ctx.restore();
                 }
             }
             if (alpha) ctx.restore();
