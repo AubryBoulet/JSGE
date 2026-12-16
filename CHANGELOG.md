@@ -11,6 +11,10 @@ What changes for the games made with JSGE, version by version. The [migration gu
 - **Touch controls per screen**: `Camera.touchLayout(name, config)` names a layout of touch buttons and sticks; a scene gets `touchControls` (a layout name, its own controls, or `false` for none) that replace those of its camera while it is shown (`goTo`, `openScene`). A project file lists its `touchLayouts`.
 - **Sound speed and place**: `play()` takes a `speed` (0.1 to 10, the pitch changes too, or `[min, max]` for a random one), a `pan` (-1 left to 1 right), or `at`: an entity or a point of the world whose sound gets lower with the distance and moves from left to right with its place (`range`, `falloff`). `Sound.listener` tells who hears them, the main camera by default. `speed` and `pan` can be changed while the sound plays.
 
+### Fixed
+
+- **Fullscreen from a touch button**: the first tap did nothing, because browsers do not count a finger pressing down as an action of the player. When the fullscreen is refused while a finger is down, it is now asked again when the finger is lifted.
+
 ## 1.0.0-beta.1.1 (2026-12-13)
 
 ### Changed

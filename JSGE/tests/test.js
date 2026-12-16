@@ -5383,6 +5383,35 @@ await test('display', async () => {
         check('display : fullscreenKey', Display.fullscreenKey === 'KeyF' && throws(() => { Display.fullscreenKey = 3; }).includes('fullscreenKey'));
         Display.fullscreenKey = null;
         check('display : plein écran refusé sans geste', await Display.fullscreen() === false && Display.isFullscreen === false && typeof Display.fullscreenEnabled === 'boolean');
+        // Refused while a finger is down (a touch press is not an action of the player): asked again at its release
+        {
+            const page = win.document.documentElement;
+            const calls = [];
+            page.requestFullscreen = function () { calls.push(this === page); return Promise.reject(new Error('no gesture')); };
+            const touch = (type, id = 7) => win.dispatchEvent(new win.PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: 1, clientY: 1 }));
+            check('display : refusé sans doigt, pas de nouvel essai', await Display.fullscreen() === false && calls.length === 1);
+            calls.length = 0;
+            touch('pointerdown');
+            let result = 'pending';
+            Display.fullscreen().then((r) => { result = r; });
+            await sleep(20);
+            const before = calls.length;
+            touch('pointerup');
+            await sleep(20);
+            check('display : redemandé au lever du doigt', before === 1 && calls.length === 2 && calls[1] === true && result === false, `${before} ${calls.length} ${result}`);
+            touch('pointerup');
+            await sleep(20);
+            check('display : un seul nouvel essai', calls.length === 2);
+            calls.length = 0;
+            touch('pointerdown', 8);
+            result = 'pending';
+            Display.fullscreen().then((r) => { result = r; });
+            await sleep(20);
+            touch('pointercancel', 8);
+            await sleep(20);
+            check('display : toucher annulé, pas de nouvel essai', calls.length === 1 && result === false && !win.JSGE.Input._touchDown);
+            delete page.requestFullscreen;
+        }
 
         // none and release: the page is restored
         Display.mode = 'none';
